@@ -14,7 +14,7 @@
       <form id="match">
         <label>Game <select id="game"></select></label>
         <label>Seed <input id="seed" type="number" min="0" max="4294967295" value="42" required></label>
-        <button type="submit" name="mode" value="watch">Watch practice</button>
+        <button type="submit" name="mode" value="watch">Watch self-play</button>
         <button type="submit" name="mode" value="play" class="primary">Play vs your bot</button>
       </form>
     </header>
@@ -36,32 +36,18 @@
       <h2 id="training-title">Bot training</h2>
       <p class="skill-score">Skill score <output id="skill-score">0</output> / 100</p>
       <p>Finished games train your bot. The score measures performance against fixed opponents.</p>
-      <button id="reset-training" type="button">Reset this browser’s bot</button>
+      <button id="reset-training" type="button">Reset bot</button>
       <p id="training-feedback" role="status"></p>
     </section>
     <section id="account" aria-labelledby="account-title" hidden>
       <h2 id="account-title">Your account</h2>
       <a id="sign-in" href="/auth/google">Sign in with Google</a>
       <div id="account-actions" class="match-actions" hidden>
-        <button id="save-account" type="button">Save training</button>
-        <button id="load-account" type="button">Load training</button>
         <button id="history-open" type="button">Match history</button>
         <button id="sign-out" type="button">Sign out</button>
       </div>
       <p id="account-status" role="status"></p>
     </section>
-    <details id="bot-saves" aria-labelledby="bot-saves-title">
-      <summary id="bot-saves-title">Transfer with a recovery code</summary>
-      <button id="save-bot" type="button">Save bot</button>
-      <form id="load-bot">
-        <label>Recovery code
-          <input id="recovery-code" type="text" required minlength="48" maxlength="48"
-                 pattern="[A-Fa-f0-9]{48}" autocomplete="off" spellcheck="false">
-        </label>
-        <button id="load-bot-button">Load bot</button>
-      </form>
-      <p id="bot-save-status" role="status">Save a copy after training. Loading a code replaces this browser’s current bot.</p>
-    </details>
     </aside>
     <div class="match-view">
     <section id="catalog-board" hidden>

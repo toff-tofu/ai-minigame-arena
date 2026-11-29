@@ -18,31 +18,27 @@ Two players take turns at the same terminal. Enter a column from 1 to 9 and one 
 
 Run `npm run watch` and open `http://127.0.0.1:4173`. Choose a seed and press **Play**. Each bot tests one placement at a time during its turn. The piece moves and rotates in the preview area while the bot evaluates placements, then falls into the chosen spot. The newest blocks are highlighted, and the board reports the reason for a bust.
 
-**Pause** freezes the current search or drop. **Step** plays through the next turn and pauses. **Back** and the timeline review positions the bots have already played. **Watch practice** starts a fresh game with the chosen seed. The browser runs the bots and rules locally.
+**Pause** freezes the current search or drop. **Step** plays through the next turn and pauses. **Back** and the timeline review positions the bots have already played. **Watch self-play** starts a fresh game with the chosen seed. The browser runs the bots and rules locally.
 
 ### Invite someone to a battle
 
-Start the arena with `npm start`. Open it in two browser windows. Use a private window for the second player if you want separate saved weights. Click **Invite a friend** in the first window, copy the displayed code into the second window, and click **Join battle**. The battle starts automatically. Use **Back**, **Step**, or the timeline to review finished moves. **Watch practice** or **Play vs your bot** returns you to local play.
+Start the arena with `npm start`. Open it in two browser windows. Use a private window for the second player if you want separate saved weights. Click **Invite a friend** in the first window, copy the displayed code into the second window, and click **Join battle**. The battle starts automatically. Use **Back**, **Step**, or the timeline to review finished moves. **Watch self-play** or **Play vs your bot** returns you to local play.
 
 Each browser submits its current two weights when its bot enters. The server keeps those weights for the battle and computes one move at a time. Both viewers receive the same placements and can reconnect while the room is available. Anyone with the code can take the open seat or watch through the room endpoint. Rooms expire after 30 minutes and are stored in memory. Restarting the server clears them.
 
-### Save a bot across devices
+### Sync your bot across devices
 
-With PostgreSQL connected, click **Save bot** and copy the private recovery code. Open the same arena on your other device, enter the code, and click **Load bot**. Loading replaces that browser’s current bot and takes effect the next time it enters a battle or starts a local match.
-
-A code restores a snapshot of the weights at the time of saving. Save again for a new code after further coaching. Either device can keep training its copy. Keep recovery codes private because anyone with a code can load its saved weights.
-
-On Railway, add a PostgreSQL service to the existing project. In the Node service’s **Variables**, add a reference named `DATABASE_URL` to the database service’s `DATABASE_URL` (for example, `${{Postgres.DATABASE_URL}}` if the service is named Postgres). Deploy the changes. The Node service creates the save table on startup. For local PostgreSQL, run `npm ci`, supply your connection string as the `DATABASE_URL` environment variable, and run `npm start`. With no database URL, local coaching and invite battles still work.
+Sign in with the same Google account on each device. The saved bot loads automatically, and completed-game training syncs automatically. Training that is waiting for a connection is queued in this browser. Guest training stays in the browser and is imported the first time an account initializes its bot.
 
 ## Games and matchmaking
 
-Pick **Tic-tac-toe**, **Four in a Row**, **Takeaway**, **Three Heaps**, or **Number Draft**. Use **Watch practice** to watch the local bots or **Play vs your bot** to take your own turns. **Find opponent** pairs you with another waiting player who chose the same game. Cancel whenever you like, or use **Invite a friend** and send them the code. A friend’s code opens the game chosen by the host.
+Pick **Tic-tac-toe**, **Four in a Row**, **Takeaway**, **Three Heaps**, or **Number Draft**. Use **Watch self-play** to watch your bot play both sides or **Play vs your bot** to take your own turns. **Find opponent** pairs you with another waiting player who chose the same game. Cancel whenever you like, or use **Invite a friend** and send them the code. A friend’s code opens the game chosen by the host.
 
-The five games share a search policy. In **Play vs your bot**, click an empty tile, a column, or a take button when it is your turn. The rules are below the board. The bot reviews completed practice, human, and online games. It learns from the winning side’s moves, or its own moves in a draw. Replay playback never trains it. For online games, keep the tab open through the result to apply local training. Use **Save training** to sync the weights to your account. Block Stacking has been retired from live play, and its old account replays and terminal prototype are still available.
+The five games share a search policy. In **Play vs your bot**, click an empty tile, a column, or a take button when it is your turn. The rules are below the board. The bot reviews completed practice, human, and online games. It learns from the winning side’s moves, or its own moves in a draw. Replay playback never trains it. For online games, keep the tab open through the result to apply local training. Training syncs automatically after sign-in. Block Stacking has been retired from live play, and its old account replays and terminal prototype are still available.
 
 The **Skill score** compares performance against fixed opponents in every game. It starts at zero relative to a fresh bot, and can rise, fall, or stay flat after training. It measures benchmark results and does not track matchmaking rank.
 
-Fresh bots begin with two zero weights and choose among legal moves at random. When they learn, they increasingly use the move scorer. Existing saved weights carry forward. **Reset this browser’s bot** starts the local training over. To carry new training across devices, save it to your account.
+Fresh bots begin with two zero weights and choose among legal moves at random. When they learn, they increasingly use the move scorer. Existing saved weights carry forward. **Reset bot** starts training over. If signed in, it resets your account’s bot. Sign in to sync training across devices.
 
 ## Enable Google sign-in
 
@@ -52,7 +48,7 @@ With PostgreSQL already configured, create a **Web application** OAuth client in
 - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` come from the web application OAuth client.
 - `DATABASE_URL` is the existing database reference.
 
-If Google is in testing mode, add everyone trying sign-in as a test user. Sign in from the arena and click **Save training**. On another device, sign in with the same account and click **Load training**. A save checks the revision so it cannot silently overwrite a newer save from another device. Recovery codes remain available under **Transfer with a recovery code**.
+If Google is in testing mode, add everyone trying sign-in as a test user. Sign in from the arena to enable automatic training sync.
 
 ### Review past matches
 

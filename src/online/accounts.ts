@@ -1,8 +1,10 @@
+import { games } from "../game/catalog.ts";
+import { learnFromGame } from "../ai/progression.ts";
 import { validateReplay, type Replay } from "../game/replays.ts";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import pg from "pg";
-import { isWeights } from "../ai/coaching.ts";
+import { isWeights, starter } from "../ai/coaching.ts";
 
 const token = () => randomBytes(32).toString("base64url");
 const hash = (value: string) => createHash("sha256").update(value).digest("base64url");
@@ -35,6 +37,11 @@ export async function connectAccounts() {
       google_sub text PRIMARY KEY,
       weights jsonb,
       version integer NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS arena_training_receipts (
+      google_sub text NOT NULL REFERENCES arena_accounts(google_sub),
+      id text NOT NULL,
+      PRIMARY KEY (google_sub, id)
     );
     CREATE TABLE IF NOT EXISTS arena_sessions (
       digest text PRIMARY KEY,
@@ -124,7 +131,7 @@ export async function connectAccounts() {
 
     if (path === "/api/account" && request.method === "GET") {
       const row = await account(request);
-      return json(response, 200, { enabled: true, signedIn: Boolean(row), weights: row?.weights, version: row?.version });
+      return json(response, 200, { enabled: true, signedIn: Boolean(row), weights: row?.weights, version: row?.version, account: row ? hash("training:" + row.google_sub) : undefined });
     }
     if (path === "/api/account/replays" && request.method === "GET") {
       const row = await account(request);
@@ -166,6 +173,67 @@ export async function connectAccounts() {
       response.setHeader("Set-Cookie", setCookie("arena_session", "", 0));
       return json(response, 200, { signedIn: false });
     }
+    if (path === "/api/account/training" && request.method === "POST" && request.headers.origin === origin.origin) {
+      const row = await account(request);
+      if (!row) return json(response, 401, { error: "Sign in to sync training." });
+      let raw = "";
+      for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+        raw += chunk.toString();
+        if (raw.length > 4096) return json(response, 400, { error: "Invalid training update." });
+      }
+      let body;
+      try { body = JSON.parse(raw); } catch { return json(response, 400, { error: "Invalid training update." }); }
+      if (!body || body.account !== hash("training:" + row.google_sub)) {
+        return json(response, 409, { error: "The signed-in account changed." });
+      }
+      if (typeof body.id !== "string" || !/^[a-f0-9-]{36}$|^online-[A-F0-9]{12}-[01]$/.test(body.id) ||
+          !["reset", "initialize", "game"].includes(body.kind)) {
+        return json(response, 400, { error: "Invalid training update." });
+      }
+      if (body.kind === "initialize" && !isWeights(body.weights)) {
+        return json(response, 400, { error: "Invalid initial training." });
+      }
+
+      const verified = body.kind === "game" ? validateReplay({ ...body,
+        id: "00000000-0000-0000-0000-000000000000", mode: "training" }) : undefined;
+      if (body.kind === "game" && (!verified || verified.replay.game === "stacking")) {
+        return json(response, 400, { error: "Training requires a completed game." });
+      }
+
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const { rows: [saved] } = await client.query(
+          "SELECT weights, version FROM arena_accounts WHERE google_sub = $1 FOR UPDATE", [row.google_sub],
+        );
+        const receipt = await client.query(`INSERT INTO arena_training_receipts VALUES ($1, $2)
+          ON CONFLICT DO NOTHING RETURNING id`, [row.google_sub, body.id]);
+        let weights = isWeights(saved.weights) ? saved.weights : starter;
+        let version = saved.version;
+        if (receipt.rowCount) {
+          if (body.kind === "reset") weights = starter;
+          else if (body.kind === "initialize" && saved.weights == null) weights = body.weights;
+          else if (verified && verified.replay.game !== "stacking") {
+            const { game, seed, moves, seat } = verified.replay;
+            const rules = games[game];
+            const positions = [rules.start(seed)];
+            for (const move of moves) positions.push(rules.apply(positions.at(-1)!, move));
+            weights = learnFromGame(game, positions, moves, seat, weights).weights;
+          }
+          const result = await client.query(`UPDATE arena_accounts SET weights = $1, version = version + 1
+            WHERE google_sub = $2 RETURNING version`, [JSON.stringify(weights), row.google_sub]);
+          version = result.rows[0].version;
+        }
+        await client.query("COMMIT");
+        return json(response, 200, { weights, version });
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+    }
+
     if (path === "/api/account" && request.method === "PUT" && request.headers.origin === origin.origin) {
       const row = await account(request);
       if (!row) return json(response, 401, { error: "Sign in first." });

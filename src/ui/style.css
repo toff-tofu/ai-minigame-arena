@@ -36,9 +36,8 @@ input[type=number] { width: 6.5rem; }
 .primary, #play { background: #a9caff; color: #101e36; font-weight: 650; }
 #controls label { display: inline-flex; align-items: center; gap: 6px; }
 #status { min-height: 1.5em; color: var(--muted); }
-#join-battle, #load-bot { margin-top: 12px; }
+#join-battle { margin-top: 12px; }
 #battle-code { width: 8.5rem; }
-#recovery-code { width: min(15rem, 100%); }
 @media (max-width: 740px) {
   .arena-layout { grid-template-columns: 1fr; }
   .lobby { display: contents; }
@@ -50,7 +49,6 @@ input[type=number] { width: 6.5rem; }
 [hidden] { display: none !important; }
 a { color: var(--accent); }
 summary { cursor: pointer; }
-#bot-saves button { margin-top: 6px; }
 
 #catalog-grid {
   display: grid;

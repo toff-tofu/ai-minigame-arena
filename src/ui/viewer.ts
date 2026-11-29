@@ -213,7 +213,10 @@ function trainFromCompletedMatch(match: CatalogMatch) {
   trainedThisMatch = true;
   const code = online?.code;
   if (code && learnedRooms.has(code)) return;
-  const learned = learnFromGame(match.id, match.positions, match.moves, currentSeat(), weights);
+  const seat = currentSeat();
+  const learned = learnFromGame(match.id, match.positions, match.moves, seat, weights);
+  if (accountKey) enqueueTraining({ id: code ? `online-${code}-${seat}` : crypto.randomUUID(), kind: "game", game: match.id,
+    seed: online?.seed ?? practiceSeed, moves: [...match.moves], seat });
   const before = currentSkill;
   if (learned.updates) {
     const persistence = saveLearnedWeights(learned.weights);
@@ -244,7 +247,7 @@ function renderCatalog(match: CatalogMatch) {
   const last = match.moves.length;
   const live = cursor === last;
   const labels = sparring ? ["Your bot", "You"] :
-    online || archivedSeat !== undefined ? ["Player 1", "Player 2"] : ["Your bot", "Practice bot"];
+    online || archivedSeat !== undefined ? ["Player 1", "Player 2"] : ["Your bot · Side 1", "Your bot · Side 2"];
   if (online || archivedSeat !== undefined) labels[currentSeat()] += " · Your bot";
   element("catalog-title").textContent = rules.title;
   element("catalog-rules").textContent = rules.instructions;
@@ -324,7 +327,7 @@ function advanceCatalog(match: CatalogMatch) {
     const position = match.positions[cursor];
     if (position.outcome !== "playing" || (sparring && position.active === 1)) mode = "paused";
     else {
-      match.search ??= searchGame(match.id, position, position.active === 0 ? matchWeights : [2, 7], practiceSeed, cursor);
+      match.search ??= searchGame(match.id, position, matchWeights, practiceSeed, cursor);
       const next = match.search.next();
       if (next.done) {
         appendCatalogMove(match, next.value);
@@ -503,15 +506,19 @@ element<HTMLFormElement>("match").onsubmit = (event) => {
   } else render();
 };
 element("reset-training").onclick = () => {
-  if (!window.confirm("Reset this browser’s bot training to zero? Your account save can still be loaded.")) return;
+  if (!window.confirm(accountKey ? "Reset your account’s bot training to zero on all devices?"
+    : "Reset this browser’s bot training to zero?")) return;
+  if (accountKey) enqueueTraining({ id: crypto.randomUUID(), kind: "reset" });
   const persistence = saveLearnedWeights(starter);
   feedback.textContent = `Bot reset to zero. Start a new match to use it. ${persistence}`;
 };
 
 function saveLearnedWeights(updated: Weights) {
   weights = updated;
+  if (!online && !catalog?.moves.length && !catalog?.search) matchWeights = updated;
   currentSkill = skillScore(weights);
   skill.textContent = String(currentSkill);
+  if (accountKey) return "Syncing to your account.";
   try {
     localStorage.setItem(storageKey, JSON.stringify(weights));
     return "Saved in this browser.";
@@ -519,57 +526,6 @@ function saveLearnedWeights(updated: Weights) {
     return "Saved for this page session.";
   }
 }
-
-const recoveryCode = element<HTMLInputElement>("recovery-code");
-const saveBot = element<HTMLButtonElement>("save-bot");
-const loadBot = element<HTMLButtonElement>("load-bot-button");
-const saveStatus = element("bot-save-status");
-let savePending = false;
-
-async function sendBotSave(path: string, body: unknown) {
-  const response = await fetch(path, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error);
-  return data;
-}
-
-async function runSaveAction(action: () => Promise<void>) {
-  if (savePending) return;
-  savePending = true;
-  saveBot.disabled = true;
-  loadBot.disabled = true;
-  saveStatus.textContent = "Working…";
-  try {
-    await action();
-  } catch (error) {
-    saveStatus.textContent = error instanceof Error ? error.message : "Could not complete the request.";
-  } finally {
-    savePending = false;
-    saveBot.disabled = false;
-    loadBot.disabled = false;
-  }
-}
-
-saveBot.onclick = () => void runSaveAction(async () => {
-  const { code } = await sendBotSave("/api/bot-saves", weights);
-  recoveryCode.value = code;
-  recoveryCode.select();
-  saveStatus.textContent = "Saved. Copy this private code and enter it on your other device.";
-});
-
-element<HTMLFormElement>("load-bot").onsubmit = (event) => {
-  event.preventDefault();
-  void runSaveAction(async () => {
-    const { weights: restored } = await sendBotSave("/api/bot-saves/load", recoveryCode.value.trim().toLowerCase());
-    if (!isWeights(restored)) throw new Error("The server returned an invalid bot.");
-    const persistence = saveLearnedWeights(restored);
-    saveStatus.textContent = `Bot loaded. Your next match will use its training. ${persistence}`;
-    recoveryCode.value = "";
-    feedback.textContent = "";
-  });
-};
 
 let accountVersion: number | undefined;
 const accountStatus = element("account-status");
@@ -583,7 +539,7 @@ async function accountRequest(method = "GET", path = "/api/account", body?: unkn
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error);
+  if (!response.ok) throw Object.assign(new Error(data.error), { status: response.status });
   return data;
 }
 
@@ -689,7 +645,7 @@ async function showHistory(reset: boolean) {
       const title = replay.game === "stacking" ? "Block Stacking" : games[replay.game].title;
       const result = outcome === "draw" ? "Draw" : outcome === (replay.mode === "training" ? 1 : replay.seat) ? "Win" : "Loss";
       const date = new Date(item.saved_at).toLocaleDateString();
-      button.textContent = `${title} · ${result} · ${replay.mode === "online" ? "Online" : replay.mode === "training" ? "Vs your bot" : "Practice"} · ${date}`;
+      button.textContent = `${title} · ${result} · ${replay.mode === "online" ? "Online" : replay.mode === "training" ? "Vs your bot" : "Self-play"} · ${date}`;
       button.onclick = () => openReplay(replay);
       listItem.append(button);
       historyList.append(listItem);
@@ -712,46 +668,117 @@ element("history-open").onclick = () => {
 };
 historyMore.onclick = () => void showHistory(false);
 
-async function loadAccount(restore: boolean) {
+type TrainingOperation = { id: string } & (
+  { kind: "reset" } | { kind: "initialize"; weights: Weights } |
+  { kind: "game"; game: GameId; seed: number; moves: number[]; seat: 0 | 1 }
+);
+let accountKey: string | undefined;
+let operations: TrainingOperation[] = [];
+let syncBusy = false;
+let retry: number | undefined;
+
+const operationKey = (account: string, id = "") => `arena-training-${account}:${id}`;
+
+function enqueueTraining(operation: TrainingOperation) {
+  operations.push(operation);
+  if (accountKey) {
+    try {
+      localStorage.setItem(operationKey(accountKey, operation.id), JSON.stringify({ at: Date.now(), operation }));
+    } catch {}
+  }
+  void syncTraining();
+}
+
+async function syncTraining() {
+  if (!accountKey || syncBusy || !operations.length) return;
+  const key = accountKey;
+  syncBusy = true;
+  window.clearTimeout(retry);
+  accountStatus.textContent = "Syncing training…";
+  try {
+    while (accountKey === key && operations.length) {
+      const result = await accountRequest("POST", "/api/account/training", { account: key, ...operations[0] });
+      if (accountKey !== key) return;
+      const completed = operations.shift()!;
+      try { localStorage.removeItem(operationKey(key, completed.id)); } catch {}
+      accountVersion = result.version;
+      if (isWeights(result.weights) && operations.length === 0) saveLearnedWeights(result.weights);
+    }
+    if (accountKey === key) accountStatus.textContent = "Training synced.";
+  } catch (error) {
+    if (accountKey !== key) return;
+    const status = (error as { status?: number }).status;
+    if (status === 401 || status === 409) {
+      accountStatus.textContent = "Sign in again to resume training sync.";
+    } else {
+      accountStatus.textContent = "Training is waiting to sync. Retrying automatically.";
+      retry = window.setTimeout(() => void syncTraining(), 5000);
+    }
+  } finally {
+    syncBusy = false;
+    if (accountKey && accountKey !== key) void syncTraining();
+  }
+}
+
+async function loadAccount() {
   const data = await accountRequest();
   accountPanel.hidden = !data.enabled;
   accountActions.hidden = !data.signedIn;
   signIn.hidden = Boolean(data.signedIn);
   accountVersion = data.version;
-  maybeSaveReplay();
-  if (restore && isWeights(data.weights)) {
-    saveLearnedWeights(data.weights);
-    accountStatus.textContent = "Training loaded. It will apply to your next match.";
-  } else if (data.signedIn) {
-    accountStatus.textContent = isWeights(data.weights)
-      ? "Load saved training or save this device’s current bot."
-      : "Save your training to use this bot on another device.";
+  accountKey = data.signedIn ? data.account : undefined;
+  operations = [];
+  if (accountKey) {
+    try {
+      const pending: { at: number; operation: TrainingOperation }[] = [];
+      for (let index = 0; index < localStorage.length; index++) {
+        const key = localStorage.key(index);
+        if (!key?.startsWith(operationKey(accountKey))) continue;
+        const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+        if (saved?.operation) pending.push(saved);
+      }
+      operations = pending.sort((left, right) => left.at - right.at).map((entry) => entry.operation);
+    } catch {}
+    if (isWeights(data.weights)) {
+      saveLearnedWeights(data.weights);
+      accountStatus.textContent = "Training synced.";
+    } else if (!operations.length) {
+      enqueueTraining({ id: crypto.randomUUID(), kind: "initialize", weights: loadWeights() });
+    }
+    void syncTraining();
   } else {
+    saveLearnedWeights(loadWeights());
     accountStatus.textContent = new URLSearchParams(location.search).get("signin") === "failed"
       ? "Google sign-in did not complete. Try again." : "";
   }
+  maybeSaveReplay();
 }
 
-function accountAction(action: () => Promise<void>) {
-  return async (event: MouseEvent) => {
-    const button = event.currentTarget as HTMLButtonElement;
-    button.disabled = true;
-    try { await action(); }
-    catch (error) { accountStatus.textContent = error instanceof Error ? error.message : "Account request failed."; }
-    finally { button.disabled = false; }
-  };
-}
-element("save-account").onclick = accountAction(async () => {
-  const data = await accountRequest("PUT", "/api/account", { weights, version: accountVersion });
-  accountVersion = data.version;
-  accountStatus.textContent = "Training saved to your account.";
+element("sign-out").onclick = async (event) => {
+  const button = event.currentTarget as HTMLButtonElement;
+  button.disabled = true;
+  try {
+    await accountRequest("POST", "/api/account/logout");
+    await loadAccount();
+  } catch {
+    accountStatus.textContent = "Couldn’t sign out. Try again.";
+  } finally {
+    button.disabled = false;
+  }
+};
+window.addEventListener("online", () => void syncTraining());
+window.addEventListener("focus", () => {
+  const key = accountKey;
+  if (!key || syncBusy || operations.length) return;
+  void accountRequest().then((data) => {
+    if (data.account !== key || accountKey !== key || syncBusy || operations.length ||
+        !isWeights(data.weights) || data.version <= (accountVersion ?? -1)) return;
+    accountVersion = data.version;
+    saveLearnedWeights(data.weights);
+    accountStatus.textContent = "Training synced.";
+  }).catch(() => {});
 });
-element("load-account").onclick = accountAction(async () => loadAccount(true));
-element("sign-out").onclick = accountAction(async () => {
-  await accountRequest("POST", "/api/account/logout");
-  await loadAccount(false);
-});
-void loadAccount(false).catch(() => {});
+void loadAccount().catch(() => {});
 gameSelect.onchange = () => {
   if (!online && !sparring && !requestPending) element<HTMLFormElement>("match").requestSubmit();
 };
