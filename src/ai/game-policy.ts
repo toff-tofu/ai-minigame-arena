@@ -65,6 +65,20 @@ export function tierFor(points: number) {
   return Math.min(10, 1 + Math.floor(points / 100));
 }
 
+const featureLabels = [
+  "Your position", "Opponent threat penalty", "Strong positions", "Large opponent threat penalty",
+  "Mutual threats", "Mobility penalty", "Your position × mobility", "Opponent threats × mobility penalty",
+  "Position advantage", "High mobility",
+];
+
+export function describeWeightChanges(before: Weights, after: Weights) {
+  return featureLabels.flatMap((label, index) => {
+    const delta = (after[index] ?? 0) - (before[index] ?? 0);
+    if (Math.abs(delta) < 1e-10) return [];
+    return [{ label, delta }];
+  }).sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+}
+
 export function tierFeatures(game: GameId, next: Position, player: Seat) {
   const rules = games[game];
   const own = rules.potential(next, player);

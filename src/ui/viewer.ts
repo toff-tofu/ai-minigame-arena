@@ -1,6 +1,6 @@
 import { isTrainingPoints, trainTier } from "../ai/progression.ts";
 import type { Replay } from "../game/replays.ts";
-import { searchTier, tierFor } from "../ai/game-policy.ts";
+import { describeWeightChanges, searchTier, tierFor } from "../ai/game-policy.ts";
 import { games, isGameId, type GameId, type Position } from "../game/catalog.ts";
 import { isWeights, starter, type Weights } from "../ai/coaching.ts";
 import { searchMoves, type Move } from "../ai/baselines.ts";
@@ -254,11 +254,21 @@ function trainFromCompletedMatch(match: CatalogMatch) {
   const learned = trainTier(match.id, match.positions, match.moves, seat, weights, points);
   if (accountKey) enqueueTraining({ id: code ? `online-${code}-${seat}` : crypto.randomUUID(), kind: "game", game: match.id,
     seed: online?.seed ?? practiceSeed, moves: [...match.moves], seat });
+  const changes = describeWeightChanges(weights, learned.weights);
   const oldTier = tierFor(points);
   const advanced = learned.points > points;
   saveLearnedWeights(learned.weights, learned.points);
-  feedback.textContent = tierFor(points) > oldTier ? `Promoted to Tier ${tierFor(points)}.`
+  const result = tierFor(points) > oldTier ? `Promoted to Tier ${tierFor(points)}.`
     : advanced ? "Game complete. +1 Training XP." : "Game complete. Tier 10 training XP is maxed out.";
+  feedback.textContent = changes.length ? `${result} Updated ${changes.length} model ${changes.length === 1 ? "weight" : "weights"}.`
+    : `${result} No model weights changed this game.`;
+  element("weight-changes").replaceChildren(...changes.map(({ label, delta }) => {
+    const item = document.createElement("li");
+    const amount = Math.abs(delta);
+    const formatted = amount < 0.001 ? amount.toPrecision(2) : amount.toFixed(3);
+    item.textContent = `${label} ${delta > 0 ? "+" : "−"}${formatted}`;
+    return item;
+  }));
   if (code) {
     learnedRooms.add(code);
     try { localStorage.setItem(learnedRoomsKey, JSON.stringify([...learnedRooms].slice(-200))); } catch {}
@@ -591,6 +601,7 @@ function resetReplaySave() {
   sparring = false;
   trainedThisMatch = false;
   feedback.textContent = "";
+  element("weight-changes").replaceChildren();
   saveAttempted = false;
   replayGeneration++;
   archivedSeat = undefined;

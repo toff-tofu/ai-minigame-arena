@@ -46,3 +46,10 @@ test("tier training caps progress and total weight movement for each completed g
   while (!result.done) result = search.next();
   assert.equal(result.value, 7);
 });
+
+test("model feedback names changed weights and keeps their direction", async () => {
+  const { describeWeightChanges } = await import("../src/ai/game-policy.ts");
+  assert.deepEqual(describeWeightChanges([0, 0], [0.04, 0]), [{ label: "Your position", delta: 0.04 }]);
+  assert.deepEqual(describeWeightChanges([0, 0], [0, -0.03]), [{ label: "Opponent threat penalty", delta: -0.03 }]);
+  assert.deepEqual(describeWeightChanges([0, 0], [0, 0, 0]), []);
+});
