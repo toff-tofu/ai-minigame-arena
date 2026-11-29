@@ -36,8 +36,6 @@ input[type=number] { width: 6.5rem; }
 .primary, #play { background: #a9caff; color: #101e36; font-weight: 650; }
 #controls label { display: inline-flex; align-items: center; gap: 6px; }
 #status { min-height: 1.5em; color: var(--muted); }
-#coach-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
-#coach-column { width: 3.3rem; }
 #join-battle, #load-bot { margin-top: 12px; }
 #battle-code { width: 8.5rem; }
 #recovery-code { width: min(15rem, 100%); }
@@ -61,19 +59,16 @@ summary { cursor: pointer; }
   max-width: 440px;
   margin: 16px auto;
 }
-#catalog-grid span {
+#catalog-grid .game-tile {
   display: grid;
   place-items: center;
-  min-height: 42px;
+  min-height: 48px;
   background: #222e41;
   border: 2px solid transparent;
   border-radius: 7px;
   font-size: clamp(1rem, 4vw, 1.6rem);
 }
-#catalog-grid span[data-candidate] { border-color: #ffbc69; }
-#catalog-grid span[data-last] { border-color: #65b6ff; }
 
-#catalog-grid span[data-lesson] { border-color: #a9f1ad; }
 
 dialog { width: min(560px, calc(100% - 24px)); max-height: 80vh; background: var(--panel); color: inherit;
   border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
@@ -85,4 +80,11 @@ dialog::backdrop { background: #080c16cf; }
 #replay-save-status { color: var(--muted); font-size: .88rem; }
 
 #reset-training { margin-top: 12px; }
-#human-feedback { min-height: 1.3em; }
+
+#catalog-columns { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: 6px; max-width: 440px; margin: 12px auto 0; }
+#catalog-grid button.game-tile { border-color: #607da5; }
+#catalog-grid .game-tile[data-candidate] { border-color: #ffbc69; }
+#catalog-grid .game-tile[data-last] { border-color: #65b6ff; }
+#catalog-board h3 { font-size: .95rem; margin: 12px 0 0; }
+.pile { display: grid; align-content: start; gap: 6px; }
+.pile button { padding-inline: 4px; }

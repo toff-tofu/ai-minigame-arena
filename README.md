@@ -18,17 +18,11 @@ Two players take turns at the same terminal. Enter a column from 1 to 9 and one 
 
 Run `npm run watch` and open `http://127.0.0.1:4173`. Choose a seed and press **Play**. Each bot tests one placement at a time during its turn. The piece moves and rotates in the preview area while the bot evaluates placements, then falls into the chosen spot. The newest blocks are highlighted, and the board reports the reason for a bust.
 
-**Pause** freezes the current search or drop. **Step** plays through the next turn and pauses. **Back** and the timeline review positions the bots have already played. **New match** starts a fresh duel with the chosen seed. The browser runs the bots and rules locally.
-
-### Teach a move
-
-Step through one of **Your bot**’s turns, then press **Back** once. In **Coach your bot**, choose a column and rotation. A valid drop appears in green on the board. Press **Teach move** to see how its ranking and the bot’s preferred placement change.
-
-Your bot scores stable drops using height and support margin. Each demonstration takes a bounded gradient step that increases the demonstrated move’s softmax preference. The live bot still picks its highest-scoring drop. A lesson may raise a move’s preference without changing the top-ranked move. The browser saves your bot’s weights locally and uses them when you start a new match. A match in progress keeps the weights it started with, so its replay stays consistent. The terminal benchmarks still use their fixed policies.
+**Pause** freezes the current search or drop. **Step** plays through the next turn and pauses. **Back** and the timeline review positions the bots have already played. **Watch practice** starts a fresh game with the chosen seed. The browser runs the bots and rules locally.
 
 ### Invite someone to a battle
 
-Start the arena with `npm start`. Open it in two browser windows. Use a private window for the second player if you want separate saved weights. Click **Create battle** in the first window, copy the displayed code into the second window, and click **Join battle**. The battle starts automatically. Use **Back**, **Step**, or the timeline to review finished moves. To teach from an invite battle, click **Coach my last move**, or use the timeline to review an earlier move by your bot. The lesson is available the next time you enter a battle or start a local match. **New match** returns you to local play.
+Start the arena with `npm start`. Open it in two browser windows. Use a private window for the second player if you want separate saved weights. Click **Invite a friend** in the first window, copy the displayed code into the second window, and click **Join battle**. The battle starts automatically. Use **Back**, **Step**, or the timeline to review finished moves. **Watch practice** or **Play vs your bot** returns you to local play.
 
 Each browser submits its current two weights when its bot enters. The server keeps those weights for the battle and computes one move at a time. Both viewers receive the same placements and can reconnect while the room is available. Anyone with the code can take the open seat or watch through the room endpoint. Rooms expire after 30 minutes and are stored in memory. Restarting the server clears them.
 
@@ -42,9 +36,9 @@ On Railway, add a PostgreSQL service to the existing project. In the Node servic
 
 ## Games and matchmaking
 
-Pick **Block Stacking**, **Tic-tac-toe**, **Four in a Row**, **Takeaway**, **Three Heaps**, or **Number Draft**. Use **Watch practice** to watch the local bots or **Play vs your bot** to take your own turns. **Find opponent** pairs you with another waiting player who chose the same game. Cancel whenever you like, or use **Invite a friend** and send them the code. A friend’s code opens the game chosen by the host.
+Pick **Tic-tac-toe**, **Four in a Row**, **Takeaway**, **Three Heaps**, or **Number Draft**. Use **Watch practice** to watch the local bots or **Play vs your bot** to take your own turns. **Find opponent** pairs you with another waiting player who chose the same game. Cancel whenever you like, or use **Invite a friend** and send them the code. A friend’s code opens the game chosen by the host.
 
-Every game supplies its rules, legal moves, and a position evaluation. The five catalog games share one search policy, which considers each move and the opponent’s replies in turn. The same two trained weights also drive the stacking policy. Demonstration coaching is available for every game. Click **Coach my last move** and preview a legal alternative, then click **Teach move**. Training changes the shared weights for your next match. In **Play vs your bot**, your moves double as demonstrations. Useful examples update the bot immediately, and it uses the updated weights on its next turn. In Block Stacking, only successful placements train it.
+The five games share a search policy. In **Play vs your bot**, click an empty tile, a column, or a take button when it is your turn. The rules are below the board. Completing a game lets the bot learn from your moves and use the resulting weights in future games. Watch mode and replays are read-only. Block Stacking has been retired from live play, and its old account replays and terminal prototype are still available.
 
 Fresh bots begin with two zero weights and choose among legal moves at random. When they learn, they increasingly use the move scorer. Existing saved weights carry forward. **Reset this browser’s bot** starts the local training over. To carry new training across devices, save it to your account.
 
@@ -60,7 +54,7 @@ If Google is in testing mode, add everyone trying sign-in as a test user. Sign i
 
 ### Review past matches
 
-Sign in before playing to save completed matches automatically. The server saves matchmaking and invite battles even if you close the tab after joining. Practice matches are saved by the browser when they finish. Open **Match history** from the account panel and choose a match. Click **Coach my last move** or rewind to an earlier move by your bot. History is stored in PostgreSQL and appears when you sign in to the same account on another device.
+Sign in before playing to save completed matches automatically. The server saves matchmaking and invite battles even if you close the tab after joining. Practice matches are saved by the browser when they finish. Open **Match history** from the account panel and choose a match. Use the timeline to review earlier moves. History is stored in PostgreSQL and appears when you sign in to the same account on another device.
 
 ## Run bot matches
 
@@ -166,4 +160,4 @@ The local milestones can run on one machine with in-memory state or local files.
 
 ## Development status
 
-The terminal duel, seeded bot matches, live match viewer, coaching demonstrations, and invite-code battles are playable. Full private duels and match-outcome training are planned.
+The terminal duel, seeded bot matches, live match viewer, game-based learning, and invite-code battles are playable.

@@ -5,11 +5,12 @@ type Rules = {
   title: string;
   instructions: string;
   columns: number;
+  controls?: "columns" | "piles";
   start(seed: number): Position;
   legal(position: Position): number[];
   apply(position: Position, move: number): Position;
   label(value: number): string;
-  preview?(move: number): { cell: number; label: string };
+  preview?(move: number): { cell: number; label: string; count: number };
   potential(position: Position, player: Seat): number;
 };
 
@@ -33,7 +34,10 @@ function lineGame(title: string, size: number, length: number, gravity: boolean)
     return cells.flatMap((cell, i) => cell === 0 && (!gravity || i >= size * (size - 1) || cells[i + size] !== 0) ? [i] : []);
   }
   return {
-    title, instructions: `Make a line of ${length}.`, columns: size, start: () => empty(size * size), legal,
+    title, instructions: gravity
+      ? "Click a column to drop a mark. Connect four horizontally, vertically, or diagonally to win. A full board with no winner is a draw."
+      : "Click an empty square to place your mark. Get three in a row, column, or diagonal to win. A full board with no winner is a draw.",
+    columns: size, controls: gravity ? "columns" : undefined, start: () => empty(size * size), legal,
     apply(position, move) {
       const cells = [...position.cells];
       cells[move] = position.active + 1;
@@ -54,7 +58,7 @@ function lineGame(title: string, size: number, length: number, gravity: boolean)
 
 function pileGame(title: string, piles: (seed: number) => number[], max: number): Rules {
   return {
-    title, instructions: `Take 1–${max} from a pile. Take the last counter to win.`, columns: 3,
+    title, instructions: `On your turn, take 1–${max} counters from one pile. Whoever takes the last counter wins.`, columns: 3, controls: "piles",
     start: (seed) => ({ ...empty(0), cells: piles(seed) }),
     legal: ({ cells, outcome }) => outcome === "playing" ? cells.flatMap((pile, index) =>
       Array.from({ length: Math.min(pile, max) }, (_, i) => index * max + i)) : [],
@@ -65,7 +69,7 @@ function pileGame(title: string, piles: (seed: number) => number[], max: number)
         outcome: cells.every((pile) => pile === 0) ? position.active : "playing" };
     },
     label: String,
-    preview: (move) => ({ cell: Math.floor(move / max),
+    preview: (move) => ({ cell: Math.floor(move / max), count: move % max + 1,
       label: `Testing taking ${move % max + 1} from pile ${Math.floor(move / max) + 1}` }),
     potential: ({ cells, active }, player) =>
       cells.reduce((sum, pile) => sum ^ (pile % (max + 1)), 0) === 0
@@ -78,7 +82,7 @@ function claimGame(): Rules {
     return cells.reduce((sum, cell) => cell % 3 === player + 1 ? sum + Math.floor(cell / 3) : sum, 0);
   }
   return {
-    title: "Number Draft", instructions: "Pick one tile each turn. The largest total wins.", columns: 4,
+    title: "Number Draft", instructions: "Click an unclaimed number to add it to your total. Each player picks one per turn. When the board is empty of unclaimed numbers, the higher total wins. Equal totals are a draw.", columns: 4,
     start(seed) {
       let value = seed >>> 0;
       return { ...empty(0), cells: Array.from({ length: 12 }, () => {

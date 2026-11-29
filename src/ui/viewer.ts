@@ -1,13 +1,12 @@
 import type { Replay } from "../game/replays.ts";
-import { rankGameMoves, searchGame, teachGame } from "../ai/game-policy.ts";
+import { searchGame, teachGame } from "../ai/game-policy.ts";
 import { games, isGameId, type GameId, type Position } from "../game/catalog.ts";
-import { isWeights, placements, rankMoves, sameMove, starter, teach, type Weights } from "../ai/coaching.ts";
+import { isWeights, starter, type Weights } from "../ai/coaching.ts";
 import { searchMoves, type Move } from "../ai/baselines.ts";
 import { startDuel, playTurn, type Duel } from "../game/duel.ts";
 import { HEIGHT, WIDTH, height, orientation, landingRow, drop, type Piece } from "../game/stacking.ts";
 
 const strategies = ["height", "stability"] as const;
-const names = ["Your bot", "Stability bot"];
 const colors = ["#65b6ff", "#ffbc69"];
 const cellSize = 32;
 const spawn = HEIGHT + 1;
@@ -36,8 +35,7 @@ let frames: Frame[] = [{ duel: startDuel(seedInput.valueAsNumber) }];
 let cursor = 0;
 let practiceSeed = seedInput.valueAsNumber;
 let sparring = false;
-let lessonCount = 0;
-let humanPosition: Position | undefined;
+let trainedThisMatch = false;
 let archivedSeat: 0 | 1 | undefined;
 const currentSeat = () => online?.seat ?? archivedSeat ?? 0;
 let turn: Turn | undefined;
@@ -56,24 +54,14 @@ function loadWeights(): Weights {
 }
 let weights = loadWeights();
 let matchWeights = weights;
-const columnInput = element<HTMLInputElement>("coach-column");
-const rotationInput = element<HTMLSelectElement>("coach-rotation");
-const coachLast = element<HTMLButtonElement>("coach-last");
-const teachButton = element<HTMLButtonElement>("teach");
-const humanPanel = element("human-turn");
-const humanFeedback = element("human-feedback");
-const humanColumn = element<HTMLInputElement>("human-column");
-const humanRotation = element<HTMLSelectElement>("human-rotation");
-const humanChoice = element<HTMLSelectElement>("human-choice");
-const feedback = element("coach-feedback");
-let teachingFrame: Frame | undefined;
+const feedback = element("training-feedback");
 
 type OnlinePose = Pose & { player: 0 | 1; piece: Piece; dropping: boolean };
 const gameSelect = element<HTMLSelectElement>("game");
 for (const [id, rules] of Object.entries(games)) gameSelect.add(new Option(rules.title, id));
 type CatalogMatch = { id: GameId; positions: Position[]; moves: number[]; candidate?: number;
   search?: Generator<number, number> };
-let catalog: CatalogMatch | undefined;
+let catalog: CatalogMatch | undefined = startCatalog("tictactoe", practiceSeed);
 
 function startCatalog(id: GameId, seed: number): CatalogMatch {
   return { id, positions: [games[id].start(seed)], moves: [] };
@@ -126,7 +114,7 @@ async function enterBattle(code?: string, random = false) {
     cursor = 0;
     frames = [{ duel: startDuel(result.seed) }];
     catalog = isGameId(result.game) ? startCatalog(result.game, result.seed) : undefined;
-    gameSelect.value = catalog?.id ?? "stacking";
+    if (catalog) gameSelect.value = catalog.id;
     const stream = new EventSource(`/api/battles/${result.code}/events`);
     online = { ...result, stream, phase: "waiting" };
     battleCode.value = result.code;
@@ -189,82 +177,45 @@ function appendMove(move: Move, player: 0 | 1) {
   frames.push({ duel: result.duel, player, added, move });
 }
 
-function coachingState() {
-  const duel = frames[cursor].duel;
-  const next = frames[cursor + 1];
-  const seat = currentSeat();
-  if (mode !== "paused" || duel.active !== seat || next?.player !== seat || !next.move) return;
-  const { board, turns } = duel.players[seat];
-  return { next, seat, board, piece: duel.pieces[turns], move: {
-    column: columnInput.valueAsNumber - 1, turns: Number(rotationInput.value),
-  } };
-}
-
-function renderCoaching(state: ReturnType<typeof coachingState>) {
-  coachLast.disabled = !frames.some((frame) => frame.player === currentSeat());
-  columnInput.disabled = !state;
-  rotationInput.disabled = !state;
-  element("coach-hint").textContent = state
-    ? `Try a different drop for this ${state.piece}. Lessons apply the next time you create or join a battle or start a local match.`
-    : online
-      ? "Choose Coach my last move after your bot has played, or use the timeline to pick an earlier turn."
-      : "Pause and rewind to just before one of your bot’s completed turns.";
-  if (teachingFrame !== state?.next) {
-    teachingFrame = state?.next;
-    feedback.textContent = "";
-  }
-  const result = state && drop(state.board, state.piece, state.move.column, state.move.turns);
-  teachButton.disabled = result?.kind !== "placed";
-  const original = state?.next.move;
-  const originalText = original ? `Bot played column ${original.column + 1}, ${90 * original.turns}°. ` : "";
-  element("coach-preview").textContent = result
-    ? originalText + (result.kind === "placed"
-      ? `Your drop reaches height ${height(result.board)}, with ${result.margin.toFixed(2)} cells of support margin.`
-      : result.reason)
-    : "";
-  return result;
-}
-
 function drawCell(ctx: CanvasRenderingContext2D, x: number, y: number, color: string, inset = 2) {
   ctx.fillStyle = color;
   ctx.fillRect(x * cellSize + inset, (HEIGHT + 3 - y) * cellSize + inset,
     cellSize - 2 * inset, cellSize - 2 * inset);
 }
 
-const coachMove = element<HTMLSelectElement>("coach-move");
-let coachedPosition: Position | undefined;
-
-function moveLabel(game: GameId, move: number) {
-  return games[game].preview?.(move).label.replace(/^Testing taking /, "Take ") ?? `Tile ${move + 1}`;
-}
-
-function catalogCoaching(match: CatalogMatch) {
+function playHumanMove(match: CatalogMatch, move: number) {
   const position = match.positions[cursor];
-  const previous = match.moves[cursor];
-  const seat = currentSeat();
-  if (mode !== "paused" || previous === undefined || position.active !== seat) return;
-  return { position, previous };
+  if (!sparring || catalog !== match || cursor !== match.moves.length ||
+      position.active !== 1 || !games[match.id].legal(position).includes(move)) return;
+  appendCatalogMove(match, move);
+  cursor++;
+  pause();
+  mode = "play";
+  advance();
 }
 
-function renderCatalogCoaching(match: CatalogMatch) {
-  const seat = currentSeat();
-  coachLast.disabled = !match.moves.some((_, index) => match.positions[index].active === seat);
-  const state = catalogCoaching(match);
-  if (coachedPosition !== state?.position) {
-    coachedPosition = state?.position;
-    feedback.textContent = "";
-    const legal = state ? games[match.id].legal(state.position) : [];
-    coachMove.replaceChildren(...legal.map((move) => new Option(moveLabel(match.id, move), String(move))));
-    const otherMove = legal.find((move) => move !== state?.previous);
-    if (otherMove !== undefined) coachMove.value = String(otherMove);
+function trainFromCompletedMatch(match: CatalogMatch) {
+  if (!sparring || trainedThisMatch || match.positions.at(-1)!.outcome === "playing") return;
+  trainedThisMatch = true;
+  let learned = weights;
+  let updates = 0;
+  for (const [index, move] of match.moves.entries()) {
+    const position = match.positions[index];
+    if (position.active !== 1) continue;
+    const next = teachGame(match.id, position, move, learned);
+    if (next !== learned) updates++;
+    learned = next;
   }
-  coachMove.disabled = !state;
-  teachButton.disabled = !state || !coachMove.value;
-  element("coach-hint").textContent = state
-    ? "Preview a legal move. A lesson applies to your next match."
-    : "Choose Coach my last move after your bot plays.";
-  element("coach-preview").textContent = state ? `Bot played ${moveLabel(match.id, state.previous)}.` : "";
-  if (state && coachMove.value) return games[match.id].apply(state.position, Number(coachMove.value));
+  feedback.textContent = updates ? `Bot learned from ${updates} of your moves. ${saveLearnedWeights(learned)}`
+    : "This game ended without a move that could update the bot.";
+}
+
+function moveButton(label: string, activate: () => void) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  button.onclick = activate;
+  return button;
 }
 
 function renderCatalog(match: CatalogMatch) {
@@ -282,30 +233,55 @@ function renderCatalog(match: CatalogMatch) {
   const candidate = live ? match.candidate : undefined;
   const preview = (move: number) => rules.preview?.(move) ?? { cell: move, label: `Testing tile ${move + 1}` };
   const lastMove = match.moves[cursor - 1];
-  const lesson = renderCatalogCoaching(match);
   const human = sparring && live && position.active === 1 && position.outcome === "playing";
-  humanPanel.hidden = !human;
-  if (human && humanPosition !== position) {
-    humanPosition = position;
-    humanChoice.replaceChildren(...rules.legal(position).map((move) =>
-      new Option(moveLabel(match.id, move), String(move))));
+  const legal = human ? rules.legal(position) : [];
+  const columns = element("catalog-columns");
+  columns.hidden = rules.controls !== "columns" || !human;
+  if (!columns.hidden) {
+    columns.style.setProperty("--columns", String(rules.columns));
+    columns.replaceChildren(...Array.from({ length: rules.columns }, (_, col) => {
+      const move = legal.find((cell) => cell % rules.columns === col);
+      const button = moveButton(String(col + 1), () => { if (move !== undefined) playHumanMove(match, move); });
+      button.disabled = move === undefined;
+      button.setAttribute("aria-label", `Drop in column ${col + 1}`);
+      return button;
+    }));
   }
-  const proposal = human && humanChoice.value ? rules.apply(position, Number(humanChoice.value)) : undefined;
-  if (human) humanFeedback.textContent = proposal ? "The board previews your selected move." : "";
   grid.replaceChildren(...position.cells.map((value, i) => {
-    const cell = document.createElement("span");
-    const proposed = (proposal ?? lesson)?.cells[i];
-    cell.textContent = rules.label(proposed ?? value);
-    if (proposed !== undefined && proposed !== value) cell.dataset.lesson = "";
-    if (candidate !== undefined && i === preview(candidate).cell) cell.dataset.candidate = "";
-    if (lastMove !== undefined && i === preview(lastMove).cell) cell.dataset.last = "";
-    return cell;
+    const columnMove = rules.controls === "columns" && legal.find((cell) => cell % rules.columns === i % rules.columns);
+    const move = typeof columnMove === "number" ? columnMove : legal.includes(i) ? i : undefined;
+    const interactive = rules.controls !== "piles" && move !== undefined;
+    const tile = interactive ? moveButton(rules.label(value), () => playHumanMove(match, move)) : document.createElement("span");
+    if (!interactive) tile.textContent = rules.label(value);
+    tile.className = "game-tile";
+    if (interactive) {
+      tile.setAttribute("aria-label", rules.controls === "columns"
+        ? `Drop in column ${i % rules.columns + 1}` : `Play tile ${i + 1}, ${rules.label(value)}`);
+      if (rules.controls === "columns") tile.tabIndex = -1;
+    }
+    if (candidate !== undefined && i === preview(candidate).cell) tile.dataset.candidate = "";
+    if (lastMove !== undefined && i === preview(lastMove).cell) tile.dataset.last = "";
+    if (rules.controls !== "piles" || !human) return tile;
+    const pile = document.createElement("div");
+    pile.className = "pile";
+    const title = document.createElement("p");
+    title.textContent = `Pile ${i + 1} · ${value} left`;
+    pile.append(title);
+    for (const move of legal) {
+      const target = rules.preview?.(move);
+      if (!target || target.cell !== i) continue;
+      const button = moveButton(`Take ${target.count}`, () => playHumanMove(match, move));
+      button.setAttribute("aria-label", `Take ${target.count} from pile ${i + 1}`);
+      pile.append(button);
+    }
+    return pile;
   }));
   element("catalog-move").textContent = candidate === undefined ? "" : preview(candidate).label;
   const message = online?.phase === "waiting" ? "Waiting for a second bot."
     : position.outcome === "draw" ? "Draw."
-    : position.outcome !== "playing" ? `${labels[position.outcome]} wins.`
-    : human ? "Your turn."
+    : position.outcome !== "playing" ? sparring && position.outcome === 1 ? "You win." : `${labels[position.outcome]} wins.`
+    : human ? rules.controls === "piles" ? "Your turn. Choose how many to take."
+      : rules.controls === "columns" ? "Your turn. Click a column." : "Your turn. Click a tile."
     : live ? `${labels[position.active]} to move.` : `Reviewing turn ${cursor}.`;
   if (status.textContent !== message) status.textContent = message;
   play.textContent = mode === "paused" ? "Play" : "Pause";
@@ -350,32 +326,14 @@ function advanceCatalog(match: CatalogMatch) {
 }
 
 function render() {
+  if (catalog) trainFromCompletedMatch(catalog);
   maybeSaveReplay();
-  element("human-choice-label").hidden = !catalog;
-  element("human-column-label").hidden = Boolean(catalog);
-  element("human-rotation-label").hidden = Boolean(catalog);
-  element("catalog-choice").hidden = !catalog;
-  columnInput.closest("label")!.hidden = Boolean(catalog);
-  rotationInput.closest("label")!.hidden = Boolean(catalog);
   element("boards").hidden = Boolean(catalog);
   element("catalog-board").hidden = !catalog;
   if (catalog) return renderCatalog(catalog);
-  coachedPosition = undefined;
   const frame = frames[cursor];
   const live = cursor === frames.length - 1;
-  const coaching = coachingState();
-  const preview = renderCoaching(coaching);
-  const labels = sparring ? ["Your bot", "You"] :
-    online || archivedSeat !== undefined ? ["Player 1", "Player 2"] : names;
-  const human = sparring && live && frame.duel.active === 1 && frame.duel.outcome === "playing";
-  humanPanel.hidden = !human;
-  const humanMove = stackingHumanMove();
-  const humanPiece = human ? frame.duel.pieces[frame.duel.players[1].turns] : undefined;
-  const humanPreview = humanPiece && drop(frame.duel.players[1].board, humanPiece, humanMove.column, humanMove.turns);
-  if (humanPiece && humanPreview) {
-    humanFeedback.textContent = humanPreview.kind === "placed"
-      ? `${humanPiece} preview · Height ${height(humanPreview.board)}` : humanPreview.reason;
-  }
+  const labels = ["Player 1", "Player 2"];
   const remotePose = live ? online?.pose : undefined;
   for (const [i, ctx] of contexts.entries()) {
     ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -386,16 +344,6 @@ function render() {
     for (const cell of player.board) {
       const fresh = frame.player === i && frame.added?.includes(cell);
       drawCell(ctx, cell % WIDTH, Math.floor(cell / WIDTH), fresh ? "#f3f8ff" : colors[i]);
-    }
-    if (coaching?.seat === i && preview?.kind === "placed") {
-      for (const cell of preview.board) {
-        if (!player.board.has(cell)) drawCell(ctx, cell % WIDTH, Math.floor(cell / WIDTH), "#a9f1ad");
-      }
-    }
-    if (i === 1 && humanPreview && humanPreview.kind === "placed") {
-      for (const cell of humanPreview.board) {
-        if (!player.board.has(cell)) drawCell(ctx, cell % WIDTH, Math.floor(cell / WIDTH), "#a9f1ad");
-      }
     }
     if (remotePose?.player === i) {
       for (const [x, y] of orientation(remotePose.piece, remotePose.turns)) {
@@ -419,14 +367,13 @@ function render() {
     : remotePose ? `${labels[active]} is ${remotePose.dropping ? "dropping" : "testing placements for"} its ${remotePose.piece}.`
     : finished
     ? outcome === "draw" ? "Draw." : sparring && outcome === 1 ? "You win." : `${labels[outcome]} wins.`
-    : human ? "Your turn."
     : !live ? `Turn ${cursor}. Reviewing a completed position.`
     : moving ? `${labels[active]} is ${moving.selected ? "dropping" : "testing placements for"} its ${moving.piece}.`
     : `${labels[active]} to move.`;
   if (status.textContent !== message) status.textContent = message;
   play.textContent = mode === "paused" ? "Play" : "Pause";
-  play.disabled = Boolean(online) || human || finished;
-  step.disabled = online ? live : human || finished || mode !== "paused";
+  play.disabled = Boolean(online) || finished;
+  step.disabled = online ? live : finished || mode !== "paused";
   back.disabled = cursor === 0;
   timeline.max = String(frames.length - 1);
   timeline.value = String(cursor);
@@ -522,100 +469,24 @@ element<HTMLFormElement>("match").onsubmit = (event) => {
   online = undefined;
   resetReplaySave();
   sparring = (event.submitter as HTMLButtonElement | null)?.value === "play";
-  battleNote.textContent = sparring ? "Your bot learns from the moves you play." : "";
+  battleNote.textContent = sparring ? "Finish this game to train your bot." : "";
   pause();
   turn = undefined;
   cursor = 0;
   matchWeights = weights;
   practiceSeed = seedInput.valueAsNumber;
   frames = [{ duel: startDuel(practiceSeed) }];
-  catalog = isGameId(gameSelect.value) ? startCatalog(gameSelect.value, practiceSeed) : undefined;
+  catalog = startCatalog(isGameId(gameSelect.value) ? gameSelect.value : "tictactoe", practiceSeed);
   if (sparring) {
     mode = "play";
     advance();
   } else render();
 };
-function stackingHumanMove(): Move {
-  return { column: humanColumn.valueAsNumber - 1, turns: Number(humanRotation.value) };
-}
-
-function learnFromPlay(updated: Weights) {
-  if (updated === weights) return;
-  saveLearnedWeights(updated);
-  matchWeights = updated;
-  lessonCount++;
-  battleNote.textContent = `Bot updated from ${lessonCount} of your moves this match.`;
-}
-
-humanColumn.oninput = render;
-humanRotation.onchange = render;
-humanChoice.onchange = render;
-element<HTMLFormElement>("human-move").onsubmit = (event) => {
-  event.preventDefault();
-  if (!sparring || humanPanel.hidden) return;
-  if (catalog) {
-    const position = catalog.positions[cursor];
-    const move = Number(humanChoice.value);
-    if (!games[catalog.id].legal(position).includes(move)) return;
-    learnFromPlay(teachGame(catalog.id, position, move, weights));
-    appendCatalogMove(catalog, move);
-  } else {
-    const { duel } = frames[cursor];
-    const { board, turns } = duel.players[1];
-    const piece = duel.pieces[turns];
-    const move = stackingHumanMove();
-    const result = drop(board, piece, move.column, move.turns);
-    if (result.kind === "invalid") return;
-    if (result.kind === "placed") learnFromPlay(teach(placements(board, piece), move, weights));
-    appendMove(move, 1);
-  }
-  cursor++;
-  pause();
-  mode = "play";
-  advance();
-};
-
 element("reset-training").onclick = () => {
   if (!window.confirm("Reset this browser’s bot training to zero? Your account save can still be loaded.")) return;
   const persistence = saveLearnedWeights(starter);
   feedback.textContent = `Bot reset to zero. Start a new match to use it. ${persistence}`;
 };
-
-coachLast.onclick = () => {
-  const seat = currentSeat();
-  if (catalog) {
-    const match = catalog;
-    const index = match.moves.findLastIndex((_, turn) => match.positions[turn].active === seat);
-    if (index < 0) return;
-    pause();
-    cursor = index;
-    render();
-    return;
-  }
-  const index = frames.findLastIndex((frame) => frame.player === seat);
-  if (index <= 0) return;
-  pause();
-  cursor = index - 1;
-  const state = coachingState();
-  if (state) {
-    const options = placements(state.board, state.piece);
-    const alternative = options.find((move) => !sameMove(move, state.next.move!)) ?? options[0];
-    if (alternative) {
-      columnInput.value = String(alternative.column + 1);
-      rotationInput.value = String(alternative.turns);
-    }
-  }
-  feedback.textContent = "";
-  render();
-};
-
-function previewChange() {
-  feedback.textContent = "";
-  render();
-}
-columnInput.oninput = previewChange;
-rotationInput.onchange = previewChange;
-coachMove.onchange = previewChange;
 
 function saveLearnedWeights(updated: Weights) {
   weights = updated;
@@ -627,49 +498,6 @@ function saveLearnedWeights(updated: Weights) {
   }
 }
 
-function teachCatalog(match: CatalogMatch) {
-  const state = catalogCoaching(match);
-  if (!state || !coachMove.value) return;
-  const move = Number(coachMove.value);
-  const before = rankGameMoves(match.id, state.position, weights);
-  const target = before.find((option) => option.move === move);
-  if (!target) return;
-  const updated = teachGame(match.id, state.position, move, weights);
-  if (updated === weights) {
-    feedback.textContent = "This move couldn’t gain preference here. Try another position.";
-    return;
-  }
-  const after = rankGameMoves(match.id, state.position, updated);
-  const taught = after.find((option) => option.move === move)!;
-  const persistence = saveLearnedWeights(updated);
-  feedback.textContent = `Your move ranked ${target.rank} → ${taught.rank} of ${before.length}. ` +
-    `Its preference rose from ${(100 * target.preference).toPrecision(3)}% to ${(100 * taught.preference).toPrecision(3)}%. ` +
-    `Top-ranked move: ${moveLabel(match.id, after[0].move)}. ${persistence}`;
-}
-teachButton.onclick = () => {
-  if (catalog) return teachCatalog(catalog);
-  const state = coachingState();
-  if (!state) return;
-  const moves = placements(state.board, state.piece);
-  const before = rankMoves(moves, weights);
-  const target = before.find((move) => sameMove(move, state.move));
-  if (!target) return;
-  const updated = teach(moves, state.move, weights);
-  if (updated === weights) {
-    feedback.textContent = "This example can't raise the preference further. Try a different placement or position.";
-    return;
-  }
-  const after = rankMoves(moves, updated);
-  const taught = after.find((move) => sameMove(move, state.move))!;
-  const previous = state.next.move!;
-  const oldRank = before.find((move) => sameMove(move, previous))?.rank;
-  const newRank = after.find((move) => sameMove(move, previous))?.rank;
-  const persistence = saveLearnedWeights(updated);
-  feedback.textContent = `Your move ranked ${target.rank} → ${taught.rank} of ${moves.length}. ` +
-    `Its preference weight rose from ${(100 * target.preference).toPrecision(3)}% to ${(100 * taught.preference).toPrecision(3)}%. ` +
-    (oldRank && newRank ? `The bot’s original move ranked ${oldRank} → ${newRank}. ` : "") +
-    `Top-ranked move: column ${after[0].column + 1}, ${after[0].turns * 90}°. ${persistence}`;
-};
 const recoveryCode = element<HTMLInputElement>("recovery-code");
 const saveBot = element<HTMLButtonElement>("save-bot");
 const loadBot = element<HTMLButtonElement>("load-bot-button");
@@ -755,9 +583,8 @@ let replayGeneration = 0;
 
 function resetReplaySave() {
   sparring = false;
-  lessonCount = 0;
-  humanPosition = undefined;
-  humanFeedback.textContent = "";
+  trainedThisMatch = false;
+  feedback.textContent = "";
   saveAttempted = false;
   replayGeneration++;
   archivedSeat = undefined;
@@ -810,7 +637,7 @@ function openReplay(replay: Replay) {
   turn = undefined;
   resetReplaySave();
   archivedSeat = replay.seat;
-  gameSelect.value = replay.game;
+  if (replay.game !== "stacking") gameSelect.value = replay.game;
   frames = [{ duel: startDuel(replay.seed) }];
   if (replay.game === "stacking") {
     catalog = undefined;
@@ -843,7 +670,7 @@ async function showHistory(reset: boolean) {
       const button = document.createElement("button");
       const { replay, outcome } = item;
       const title = replay.game === "stacking" ? "Block Stacking" : games[replay.game].title;
-      const result = outcome === "draw" ? "Draw" : outcome === replay.seat ? "Win" : "Loss";
+      const result = outcome === "draw" ? "Draw" : outcome === (replay.mode === "training" ? 1 : replay.seat) ? "Win" : "Loss";
       const date = new Date(item.saved_at).toLocaleDateString();
       button.textContent = `${title} · ${result} · ${replay.mode === "online" ? "Online" : replay.mode === "training" ? "Vs your bot" : "Practice"} · ${date}`;
       button.onclick = () => openReplay(replay);
