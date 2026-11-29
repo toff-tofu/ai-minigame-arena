@@ -43,7 +43,7 @@ let turn: Turn | undefined;
 let mode: "paused" | "play" | "step" = "paused";
 let timer: number | undefined;
 
-const storageKey = "stacking-arena-weights-v1";
+const storageKey = "arena-weights-v2";
 function loadWeights(): Weights {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "null");
@@ -59,7 +59,7 @@ const feedback = element("training-feedback");
 const skill = element("skill-score");
 let currentSkill = skillScore(weights);
 skill.textContent = String(currentSkill);
-const learnedRoomsKey = "arena-trained-rooms";
+const learnedRoomsKey = "arena-trained-rooms-v2";
 const learnedRooms = new Set<string>();
 try {
   const saved: unknown = JSON.parse(localStorage.getItem(learnedRoomsKey) ?? "[]");
@@ -509,14 +509,6 @@ element<HTMLFormElement>("match").onsubmit = (event) => {
   event.preventDefault();
   startLocalMatch((event.submitter as HTMLButtonElement | null)?.value === "play" ? "play" : "watch");
 };
-element("reset-training").onclick = () => {
-  if (!window.confirm(accountKey ? "Reset your account’s bot training to zero on all devices?"
-    : "Reset this browser’s bot training to zero?")) return;
-  if (accountKey) enqueueTraining({ id: crypto.randomUUID(), kind: "reset" });
-  const persistence = saveLearnedWeights(starter);
-  feedback.textContent = `Bot reset to zero. Start a new match to use it. ${persistence}`;
-};
-
 function saveLearnedWeights(updated: Weights) {
   weights = updated;
   if (!online && !catalog?.moves.length && !catalog?.search) matchWeights = updated;
@@ -673,7 +665,7 @@ element("history-open").onclick = () => {
 historyMore.onclick = () => void showHistory(false);
 
 type TrainingOperation = { id: string } & (
-  { kind: "reset" } | { kind: "initialize"; weights: Weights } |
+  { kind: "initialize"; weights: Weights } |
   { kind: "game"; game: GameId; seed: number; moves: number[]; seat: 0 | 1 }
 );
 let accountKey: string | undefined;

@@ -36,7 +36,7 @@ The five games share a search policy. In **Play vs your bot**, click an empty ti
 
 The **Skill score** compares performance against fixed opponents in every game. It starts at zero relative to a fresh bot, and can rise, fall, or stay flat after training. It measures benchmark results and does not track matchmaking rank.
 
-Fresh bots begin with two zero weights and choose among legal moves at random. When they learn, they increasingly use the move scorer. Existing saved weights carry forward. **Reset bot** starts training over. If signed in, it resets your account’s bot. Sign in to sync training across devices.
+Fresh bots begin with two zero weights and choose among legal moves at random. When they learn, they increasingly use the move scorer. Existing saved weights carry forward. Sign in to sync training across devices.
 
 ## Enable Google sign-in
 

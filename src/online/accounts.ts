@@ -6,6 +6,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import pg from "pg";
 import { isWeights, starter } from "../ai/coaching.ts";
 
+const trainingEpoch = "2026-11-29-reset";
 const token = () => randomBytes(32).toString("base64url");
 const hash = (value: string) => createHash("sha256").update(value).digest("base64url");
 const secretPattern = /^[\w-]{43}$/;
@@ -58,6 +59,18 @@ export async function connectAccounts() {
     );
     CREATE INDEX IF NOT EXISTS arena_replays_recent ON arena_replays (google_sub, saved_at DESC, id DESC);
   `);
+  // The marker and reset commit together, including when two instances start concurrently.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS arena_training_resets (id text PRIMARY KEY);
+  `);
+  await pool.query(`
+    WITH reset AS (
+      INSERT INTO arena_training_resets (id) VALUES ($1)
+      ON CONFLICT DO NOTHING RETURNING id
+    )
+    UPDATE arena_accounts SET weights = '[0,0]'::jsonb, version = version + 1
+    WHERE EXISTS (SELECT 1 FROM reset)
+  `, [trainingEpoch]);
   function setCookie(name: string, value: string, maxAge: number) {
     return `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
   }
@@ -131,7 +144,7 @@ export async function connectAccounts() {
 
     if (path === "/api/account" && request.method === "GET") {
       const row = await account(request);
-      return json(response, 200, { enabled: true, signedIn: Boolean(row), weights: row?.weights, version: row?.version, account: row ? hash("training:" + row.google_sub) : undefined });
+      return json(response, 200, { enabled: true, signedIn: Boolean(row), weights: row?.weights, version: row?.version, account: row ? hash(trainingEpoch + ":" + row.google_sub) : undefined });
     }
     if (path === "/api/account/replays" && request.method === "GET") {
       const row = await account(request);
@@ -183,11 +196,11 @@ export async function connectAccounts() {
       }
       let body;
       try { body = JSON.parse(raw); } catch { return json(response, 400, { error: "Invalid training update." }); }
-      if (!body || body.account !== hash("training:" + row.google_sub)) {
+      if (!body || body.account !== hash(trainingEpoch + ":" + row.google_sub)) {
         return json(response, 409, { error: "The signed-in account changed." });
       }
       if (typeof body.id !== "string" || !/^[a-f0-9-]{36}$|^online-[A-F0-9]{12}-[01]$/.test(body.id) ||
-          !["reset", "initialize", "game"].includes(body.kind)) {
+          !["initialize", "game"].includes(body.kind)) {
         return json(response, 400, { error: "Invalid training update." });
       }
       if (body.kind === "initialize" && !isWeights(body.weights)) {
@@ -211,8 +224,7 @@ export async function connectAccounts() {
         let weights = isWeights(saved.weights) ? saved.weights : starter;
         let version = saved.version;
         if (receipt.rowCount) {
-          if (body.kind === "reset") weights = starter;
-          else if (body.kind === "initialize" && saved.weights == null) weights = body.weights;
+          if (body.kind === "initialize" && saved.weights == null) weights = body.weights;
           else if (verified && verified.replay.game !== "stacking") {
             const { game, seed, moves, seat } = verified.replay;
             const rules = games[game];
@@ -234,24 +246,6 @@ export async function connectAccounts() {
       }
     }
 
-    if (path === "/api/account" && request.method === "PUT" && request.headers.origin === origin.origin) {
-      const row = await account(request);
-      if (!row) return json(response, 401, { error: "Sign in first." });
-      let raw = "";
-      for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-        raw += chunk.toString();
-        if (raw.length > 256) return json(response, 400, { error: "Invalid training save." });
-      }
-      let body;
-      try { body = JSON.parse(raw); } catch { return json(response, 400, { error: "Invalid training save." }); }
-      if (!body || !isWeights(body.weights) || !Number.isInteger(body.version) || body.version < 0) {
-        return json(response, 400, { error: "Invalid training save." });
-      }
-      const result = await pool.query(`UPDATE arena_accounts SET weights = $1, version = version + 1
-        WHERE google_sub = $2 AND version = $3 RETURNING version`, [JSON.stringify(body.weights), row.google_sub, body.version]);
-      if (!result.rowCount) return json(response, 409, { error: "Another device saved first. Load the account bot to continue." });
-      return json(response, 200, { version: result.rows[0].version });
-    }
     return json(response, 404, { error: "Unknown account action." });
   }
   return { handle, saveReplay, async owner(request: IncomingMessage): Promise<string | undefined> {

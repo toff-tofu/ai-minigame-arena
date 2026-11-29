@@ -77,7 +77,6 @@ dialog::backdrop { background: #080c16cf; }
 #history-list button { width: 100%; text-align: left; }
 #replay-save-status { color: var(--muted); font-size: .88rem; }
 
-#reset-training { margin-top: 12px; }
 
 #catalog-columns { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: 6px; max-width: 440px; margin: 12px auto 0; }
 #catalog-grid button.game-tile { border-color: #607da5; }
