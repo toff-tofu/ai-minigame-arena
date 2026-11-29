@@ -1,6 +1,6 @@
-import { learnFromGame, skillScore } from "../ai/progression.ts";
+import { isTrainingPoints, trainTier } from "../ai/progression.ts";
 import type { Replay } from "../game/replays.ts";
-import { searchGame } from "../ai/game-policy.ts";
+import { searchTier, tierFor } from "../ai/game-policy.ts";
 import { games, isGameId, type GameId, type Position } from "../game/catalog.ts";
 import { isWeights, starter, type Weights } from "../ai/coaching.ts";
 import { searchMoves, type Move } from "../ai/baselines.ts";
@@ -55,10 +55,19 @@ function loadWeights(): Weights {
 }
 let weights = loadWeights();
 let matchWeights = weights;
+let points = 0;
+try {
+  const saved = JSON.parse(localStorage.getItem("arena-tier-points") ?? "0");
+  if (isTrainingPoints(saved)) points = saved;
+} catch {}
+let matchPoints = points;
 const feedback = element("training-feedback");
 const skill = element("skill-score");
-let currentSkill = skillScore(weights);
-skill.textContent = String(currentSkill);
+function displaySkill() {
+  skill.textContent = String(points === 1000 ? 100 : points % 100);
+  element("bot-tier").textContent = String(tierFor(points));
+}
+displaySkill();
 const learnedRoomsKey = "arena-trained-rooms-v2";
 const learnedRooms = new Set<string>();
 try {
@@ -117,7 +126,7 @@ async function enterBattle(code?: string, random = false) {
   try {
     const response = await fetch(random ? "/api/matchmaking" : code ? `/api/battles/${code}/join` : "/api/battles", {
       signal: search?.signal,
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(!code && isGameId(gameSelect.value) ? { weights, game: gameSelect.value } : weights),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ weights, points, game: gameSelect.value }),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error);
@@ -214,19 +223,14 @@ function trainFromCompletedMatch(match: CatalogMatch) {
   const code = online?.code;
   if (code && learnedRooms.has(code)) return;
   const seat = currentSeat();
-  const learned = learnFromGame(match.id, match.positions, match.moves, seat, weights);
+  const learned = trainTier(match.id, match.positions, match.moves, seat, weights, points);
   if (accountKey) enqueueTraining({ id: code ? `online-${code}-${seat}` : crypto.randomUUID(), kind: "game", game: match.id,
     seed: online?.seed ?? practiceSeed, moves: [...match.moves], seat });
-  const before = currentSkill;
-  if (learned.updates) {
-    const persistence = saveLearnedWeights(learned.weights);
-    const delta = currentSkill - before;
-    const summary = delta === 0 ? "Skill score unchanged."
-      : `Skill score ${before} → ${currentSkill}.`;
-    feedback.textContent = `Bot learned from ${learned.updates} moves. ${summary} ${persistence}`;
-  } else {
-    feedback.textContent = "Game reviewed. The bot’s training and skill score stayed the same.";
-  }
+  const oldTier = tierFor(points);
+  const advanced = learned.points > points;
+  saveLearnedWeights(learned.weights, learned.points);
+  feedback.textContent = tierFor(points) > oldTier ? `Promoted to Tier ${tierFor(points)}.`
+    : advanced ? "Game complete. +1 Skill." : "Game complete. Tier 10 skill is maxed out.";
   if (code) {
     learnedRooms.add(code);
     try { localStorage.setItem(learnedRoomsKey, JSON.stringify([...learnedRooms].slice(-200))); } catch {}
@@ -327,7 +331,7 @@ function advanceCatalog(match: CatalogMatch) {
     const position = match.positions[cursor];
     if (position.outcome !== "playing" || (sparring && position.active === 1)) mode = "paused";
     else {
-      match.search ??= searchGame(match.id, position, matchWeights, practiceSeed, cursor);
+      match.search ??= searchTier(match.id, position, matchWeights, matchPoints, practiceSeed, cursor);
       const next = match.search.next();
       if (next.done) {
         appendCatalogMove(match, next.value);
@@ -496,6 +500,7 @@ function startLocalMatch(action: "preview" | "watch" | "play") {
   turn = undefined;
   cursor = 0;
   matchWeights = weights;
+  matchPoints = points;
   practiceSeed = newMatchSeed();
   frames = [{ duel: startDuel(practiceSeed) }];
   catalog = startCatalog(isGameId(gameSelect.value) ? gameSelect.value : "tictactoe", practiceSeed);
@@ -509,14 +514,18 @@ element<HTMLFormElement>("match").onsubmit = (event) => {
   event.preventDefault();
   startLocalMatch((event.submitter as HTMLButtonElement | null)?.value === "play" ? "play" : "watch");
 };
-function saveLearnedWeights(updated: Weights) {
+function saveLearnedWeights(updated: Weights, updatedPoints = points) {
   weights = updated;
-  if (!online && !catalog?.moves.length && !catalog?.search) matchWeights = updated;
-  currentSkill = skillScore(weights);
-  skill.textContent = String(currentSkill);
+  points = updatedPoints;
+  if (!online && !catalog?.moves.length && !catalog?.search) {
+    matchWeights = updated;
+    matchPoints = points;
+  }
+  displaySkill();
   if (accountKey) return "Syncing to your account.";
   try {
     localStorage.setItem(storageKey, JSON.stringify(weights));
+    localStorage.setItem("arena-tier-points", JSON.stringify(points));
     return "Saved in this browser.";
   } catch {
     return "Saved for this page session.";
@@ -665,7 +674,7 @@ element("history-open").onclick = () => {
 historyMore.onclick = () => void showHistory(false);
 
 type TrainingOperation = { id: string } & (
-  { kind: "initialize"; weights: Weights } |
+  { kind: "initialize"; weights: Weights; points: number } |
   { kind: "game"; game: GameId; seed: number; moves: number[]; seat: 0 | 1 }
 );
 let accountKey: string | undefined;
@@ -698,7 +707,7 @@ async function syncTraining() {
       const completed = operations.shift()!;
       try { localStorage.removeItem(operationKey(key, completed.id)); } catch {}
       accountVersion = result.version;
-      if (isWeights(result.weights) && operations.length === 0) saveLearnedWeights(result.weights);
+      if (isWeights(result.weights) && operations.length === 0) saveLearnedWeights(result.weights, result.points ?? 0);
     }
     if (accountKey === key) accountStatus.textContent = "Training synced.";
   } catch (error) {
@@ -736,14 +745,16 @@ async function loadAccount() {
       operations = pending.sort((left, right) => left.at - right.at).map((entry) => entry.operation);
     } catch {}
     if (isWeights(data.weights)) {
-      saveLearnedWeights(data.weights);
+      saveLearnedWeights(data.weights, data.points ?? 0);
       accountStatus.textContent = "Training synced.";
     } else if (!operations.length) {
-      enqueueTraining({ id: crypto.randomUUID(), kind: "initialize", weights: loadWeights() });
+      enqueueTraining({ id: crypto.randomUUID(), kind: "initialize", weights: loadWeights(), points });
     }
     void syncTraining();
   } else {
-    saveLearnedWeights(loadWeights());
+    let guestPoints = 0;
+    try { const saved = JSON.parse(localStorage.getItem("arena-tier-points") ?? "0"); if (isTrainingPoints(saved)) guestPoints = saved; } catch {}
+    saveLearnedWeights(loadWeights(), guestPoints);
     accountStatus.textContent = new URLSearchParams(location.search).get("signin") === "failed"
       ? "Google sign-in did not complete. Try again." : "";
   }
@@ -770,7 +781,7 @@ window.addEventListener("focus", () => {
     if (data.account !== key || accountKey !== key || syncBusy || operations.length ||
         !isWeights(data.weights) || data.version <= (accountVersion ?? -1)) return;
     accountVersion = data.version;
-    saveLearnedWeights(data.weights);
+    saveLearnedWeights(data.weights, data.points ?? 0);
     accountStatus.textContent = "Training synced.";
   }).catch(() => {});
 });

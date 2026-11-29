@@ -1,11 +1,11 @@
 import { HEIGHT, drop, height, WIDTH, type Board, type Piece } from "../game/stacking.ts";
 import type { Move } from "./baselines.ts";
 
-export type Weights = readonly [height: number, support: number];
+export type Weights = readonly [height: number, support: number, ...extra: number[]];
 export const starter: Weights = [0, 0];
 
 export function isWeights(value: unknown): value is Weights {
-  return Array.isArray(value) && value.length === 2 &&
+  return Array.isArray(value) && value.length >= 2 && value.length <= 10 &&
     value.every((weight) => typeof weight === "number" && Number.isFinite(weight) && Math.abs(weight) <= 16);
 }
 

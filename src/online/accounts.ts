@@ -1,5 +1,5 @@
 import { games } from "../game/catalog.ts";
-import { learnFromGame } from "../ai/progression.ts";
+import { isTrainingPoints, trainTier } from "../ai/progression.ts";
 import { validateReplay, type Replay } from "../game/replays.ts";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -39,6 +39,7 @@ export async function connectAccounts() {
       weights jsonb,
       version integer NOT NULL DEFAULT 0
     );
+    ALTER TABLE arena_accounts ADD COLUMN IF NOT EXISTS training_points integer NOT NULL DEFAULT 0;
     CREATE TABLE IF NOT EXISTS arena_training_receipts (
       google_sub text NOT NULL REFERENCES arena_accounts(google_sub),
       id text NOT NULL,
@@ -82,7 +83,7 @@ export async function connectAccounts() {
     const session = cookie(request, "arena_session");
     if (!session || !secretPattern.test(session)) return;
     const { rows } = await pool.query(
-      `SELECT a.google_sub, a.weights, a.version FROM arena_accounts a JOIN arena_sessions s
+      `SELECT a.google_sub, a.weights, a.version, a.training_points FROM arena_accounts a JOIN arena_sessions s
       ON a.google_sub = s.google_sub WHERE s.digest = $1 AND s.expires_at > now()`, [hash(session)],
     );
     return rows[0];
@@ -144,7 +145,7 @@ export async function connectAccounts() {
 
     if (path === "/api/account" && request.method === "GET") {
       const row = await account(request);
-      return json(response, 200, { enabled: true, signedIn: Boolean(row), weights: row?.weights, version: row?.version, account: row ? hash(trainingEpoch + ":" + row.google_sub) : undefined });
+      return json(response, 200, { enabled: true, signedIn: Boolean(row), weights: row?.weights, version: row?.version, points: row?.training_points, account: row ? hash(trainingEpoch + ":" + row.google_sub) : undefined });
     }
     if (path === "/api/account/replays" && request.method === "GET") {
       const row = await account(request);
@@ -203,7 +204,7 @@ export async function connectAccounts() {
           !["initialize", "game"].includes(body.kind)) {
         return json(response, 400, { error: "Invalid training update." });
       }
-      if (body.kind === "initialize" && !isWeights(body.weights)) {
+      if (body.kind === "initialize" && (!isWeights(body.weights) || !isTrainingPoints(body.points ?? 0))) {
         return json(response, 400, { error: "Invalid initial training." });
       }
 
@@ -217,27 +218,28 @@ export async function connectAccounts() {
       try {
         await client.query("BEGIN");
         const { rows: [saved] } = await client.query(
-          "SELECT weights, version FROM arena_accounts WHERE google_sub = $1 FOR UPDATE", [row.google_sub],
+          "SELECT weights, version, training_points FROM arena_accounts WHERE google_sub = $1 FOR UPDATE", [row.google_sub],
         );
         const receipt = await client.query(`INSERT INTO arena_training_receipts VALUES ($1, $2)
           ON CONFLICT DO NOTHING RETURNING id`, [row.google_sub, body.id]);
         let weights = isWeights(saved.weights) ? saved.weights : starter;
         let version = saved.version;
+        let points = saved.training_points;
         if (receipt.rowCount) {
-          if (body.kind === "initialize" && saved.weights == null) weights = body.weights;
+          if (body.kind === "initialize" && saved.weights == null) { weights = body.weights; points = body.points ?? 0; }
           else if (verified && verified.replay.game !== "stacking") {
             const { game, seed, moves, seat } = verified.replay;
             const rules = games[game];
             const positions = [rules.start(seed)];
             for (const move of moves) positions.push(rules.apply(positions.at(-1)!, move));
-            weights = learnFromGame(game, positions, moves, seat, weights).weights;
+            ({ weights, points } = trainTier(game, positions, moves, seat, weights, points));
           }
-          const result = await client.query(`UPDATE arena_accounts SET weights = $1, version = version + 1
-            WHERE google_sub = $2 RETURNING version`, [JSON.stringify(weights), row.google_sub]);
+          const result = await client.query(`UPDATE arena_accounts SET weights = $1, training_points = $3, version = version + 1
+            WHERE google_sub = $2 RETURNING version`, [JSON.stringify(weights), row.google_sub, points]);
           version = result.rows[0].version;
         }
         await client.query("COMMIT");
-        return json(response, 200, { weights, version });
+        return json(response, 200, { weights, version, points });
       } catch (error) {
         await client.query("ROLLBACK");
         throw error;

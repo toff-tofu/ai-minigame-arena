@@ -60,3 +60,55 @@ export function* searchGame(game: GameId, position: Position, weights: Weights, 
   }
   return best;
 }
+
+export function tierFor(points: number) {
+  return Math.min(10, 1 + Math.floor(points / 100));
+}
+
+export function tierFeatures(game: GameId, next: Position, player: Seat) {
+  const rules = games[game];
+  const own = rules.potential(next, player);
+  const rival = rules.potential(next, player === 0 ? 1 : 0);
+  const mobility = rules.legal(next).length / 36;
+  return [own, -rival, own * own, -rival * rival, own * rival,
+    -mobility, own * mobility, -rival * mobility, (own - rival) ** 3, mobility * mobility];
+}
+
+export function* searchTier(game: GameId, position: Position, weights: Weights, points: number, seed: number, turn: number): Generator<number, number> {
+  const rules = games[game];
+  const legal = rules.legal(position);
+  const tier = tierFor(points);
+  const sample = exploration(weights, seed, turn);
+  if (sample !== undefined && legal.length) {
+    yield* legal;
+    return legal[Math.floor(sample * legal.length)];
+  }
+  const player = position.active;
+  let budget = 0;
+  function evaluateNode(state: Position, depth: number, alpha: number, beta: number): number {
+    if (state.outcome !== "playing") return state.outcome === "draw" ? 0 :
+      state.outcome === player ? 1000 + depth : -1000 - depth;
+    if (!depth || --budget < 0) {
+      return tierFeatures(game, state, player).slice(0, tier)
+        .reduce((total, feature, i) => total + feature * (weights[i] ?? 0), 0);
+    }
+    const maximizing = state.active === player;
+    let best = maximizing ? -Infinity : Infinity;
+    for (const move of rules.legal(state)) {
+      const value = evaluateNode(rules.apply(state, move), depth - 1, alpha, beta);
+      if (maximizing) { best = Math.max(best, value); alpha = Math.max(alpha, best); }
+      else { best = Math.min(best, value); beta = Math.min(beta, best); }
+      if (alpha >= beta || budget < 0) break;
+    }
+    return best;
+  }
+  let best = -1;
+  let high = -Infinity;
+  for (const move of legal) {
+    budget = tier * tier * 24;
+    const rating = evaluateNode(rules.apply(position, move), tier - 1, -Infinity, Infinity);
+    if (rating > high) { best = move; high = rating; }
+    yield move;
+  }
+  return best;
+}

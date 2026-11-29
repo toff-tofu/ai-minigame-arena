@@ -23,3 +23,26 @@ test("skill score starts at zero and is deterministic for the same trained bot",
   assert.ok(score > 0 && score <= 100);
   assert.equal(skillScore(trained), score);
 });
+
+test("tier training caps progress and total weight movement for each completed game", async () => {
+  const { trainTier } = await import("../src/ai/progression.ts");
+  const { tierFor, searchTier } = await import("../src/ai/game-policy.ts");
+  const rules = games.tictactoe;
+  const moves = [4, 0, 1, 2, 7];
+  const positions = [rules.start(42)];
+  for (const move of moves) positions.push(rules.apply(positions.at(-1)!, move));
+  const promoted = trainTier("tictactoe", positions, moves, 0, starter, 99);
+  assert.equal(promoted.points, 100);
+  assert.equal(tierFor(promoted.points), 2);
+  assert.equal(promoted.weights[1], 0);
+  const advanced = trainTier("tictactoe", positions, moves, 0, promoted.weights, 999);
+  assert.equal(advanced.points, 1000);
+  assert.equal(tierFor(advanced.points), 10);
+  assert.equal(advanced.weights.length, 10);
+  assert.ok(advanced.weights.reduce((sum, value, i) => sum + Math.abs(value - (promoted.weights[i] ?? 0)), 0) <= 0.040000001);
+  assert.equal(trainTier("tictactoe", positions, moves, 0, advanced.weights, 1000).points, 1000);
+  const search = searchTier("tictactoe", positions[4], [2, 7], 900, 42, 4);
+  let result = search.next();
+  while (!result.done) result = search.next();
+  assert.equal(result.value, 7);
+});

@@ -1,6 +1,7 @@
+import { isTrainingPoints } from "../ai/progression.ts";
 import type { Replay } from "../game/replays.ts";
 import { games, isGameId, type GameId, type Position } from "../game/catalog.ts";
-import { searchGame } from "../ai/game-policy.ts";
+import { searchTier } from "../ai/game-policy.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { searchMoves, type Move } from "../ai/baselines.ts";
@@ -16,6 +17,7 @@ type Room = {
   saveReplay?: SaveReplay;
   catalog?: { id: GameId; position: Position; moves: number[]; candidate?: number };
   models: [Weights, Weights?];
+  points: [number, number];
   duel: Duel;
   moves: PlayedMove[];
   pose?: Pose;
@@ -29,7 +31,7 @@ function send(response: ServerResponse, status: number, data: unknown) {
   response.end(JSON.stringify(data));
 }
 
-async function readEntry(request: IncomingMessage): Promise<{ weights: Weights; game?: GameId } | undefined> {
+async function readEntry(request: IncomingMessage): Promise<{ weights: Weights; points?: number; game?: GameId } | undefined> {
   let body = "";
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     body += chunk.toString();
@@ -39,7 +41,7 @@ async function readEntry(request: IncomingMessage): Promise<{ weights: Weights; 
     const value: unknown = JSON.parse(body);
     if (isWeights(value)) return { weights: value };
     if (value && typeof value === "object" && "weights" in value && isWeights(value.weights) &&
-        "game" in value && isGameId(value.game)) return { weights: value.weights, game: value.game };
+        "game" in value && isGameId(value.game)) return { weights: value.weights, game: value.game, points: "points" in value && isTrainingPoints(value.points) ? value.points : 0 };
   } catch {
     return;
   }
@@ -122,7 +124,7 @@ function runTurn(room: Room, delay: number) {
 function runCatalogTurn(room: Room, delay: number) {
   const catalog = room.catalog!;
   const { position, id } = catalog;
-  const search = searchGame(id, position, room.models[position.active]!, room.seed, catalog.moves.length);
+  const search = searchTier(id, position, room.models[position.active]!, room.points[position.active], room.seed, catalog.moves.length);
   function examine() {
     const next = search.next();
     if (!next.done) {
@@ -147,12 +149,12 @@ function runCatalogTurn(room: Room, delay: number) {
 export function createRooms(delay = 38, saveReplay?: SaveReplay) {
   const rooms = new Map<string, Room>();
   let closed = false;
-  const waiting = new Map<ServerResponse, { weights: Weights; game?: GameId; owner?: string }>();
-  function createRoom(weights: Weights, game?: GameId, owner?: string) {
+  const waiting = new Map<ServerResponse, { weights: Weights; points?: number; game?: GameId; owner?: string }>();
+  function createRoom(weights: Weights, game?: GameId, owner?: string, points = 0) {
     let code: string;
     do { code = randomBytes(6).toString("hex").toUpperCase(); } while (rooms.has(code));
     const seed = randomBytes(4).readUInt32LE();
-    const room: Room = { seed, owners: [owner], saveReplay, models: [weights], duel: startDuel(seed), moves: [], viewers: new Set() };
+    const room: Room = { seed, owners: [owner], saveReplay, models: [weights], points: [points, 0], duel: startDuel(seed), moves: [], viewers: new Set() };
     if (game) room.catalog = { id: game, position: games[game].start(seed), moves: [] };
     rooms.set(code, room);
     room.expiry = setTimeout(() => {
@@ -163,8 +165,9 @@ export function createRooms(delay = 38, saveReplay?: SaveReplay) {
     room.expiry.unref();
     return { code, room };
   }
-  function start(room: Room, weights: Weights, owner?: string) {
+  function start(room: Room, weights: Weights, owner?: string, points = 0) {
     room.models[1] = weights;
+    room.points[1] = points;
     room.owners[1] = owner;
     room.timer = setTimeout(() => room.catalog ? runCatalogTurn(room, delay) : runTurn(room, delay), delay * 10);
     broadcast(room);
@@ -179,10 +182,10 @@ export function createRooms(delay = 38, saveReplay?: SaveReplay) {
       if (queued.game !== entry.game) continue;
       waiting.delete(partner);
       if (partner.destroyed) continue;
-      const { code, room } = createRoom(queued.weights, queued.game, queued.owner);
+      const { code, room } = createRoom(queued.weights, queued.game, queued.owner, queued.points);
       send(partner, 200, { code, seed: room.seed, seat: 0, game: room.catalog?.id });
       send(response, 200, { code, seed: room.seed, seat: 1, game: room.catalog?.id });
-      start(room, entry.weights, owner);
+      start(room, entry.weights, owner, entry.points);
       return;
     }
     if (waiting.size >= 100) return send(response, 503, { error: "Queue is full." });
@@ -216,7 +219,7 @@ export function createRooms(delay = 38, saveReplay?: SaveReplay) {
         if (!entry?.game) return send(response, 400, { error: "Choose an available game." });
         if (closed) return send(response, 503, { error: "Server is closing." });
         if (rooms.size >= 100) return send(response, 503, { error: "Too many rooms. Try again later." });
-        const { code, room } = createRoom(entry.weights, entry.game, owner);
+        const { code, room } = createRoom(entry.weights, entry.game, owner, entry.points);
         return send(response, 201, { code, seed: room.seed, seat: 0, game: room.catalog?.id });
       }
       const route = /^\/api\/battles\/([A-F0-9]{12})\/(join|events)$/.exec(path);
@@ -228,7 +231,7 @@ export function createRooms(delay = 38, saveReplay?: SaveReplay) {
         if (rooms.get(route[1]) !== room) return send(response, 404, { error: "Battle room expired." });
         if (room.models[1]) return send(response, 409, { error: "This battle already has two bots." });
         send(response, 200, { code: route[1], seed: room.seed, seat: 1, game: room.catalog?.id });
-        start(room, entry.weights, owner);
+        start(room, entry.weights, owner, entry.points);
         return;
       }
       if (route[2] === "events" && request.method === "GET") {
