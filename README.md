@@ -16,9 +16,7 @@ Two players take turns at the same terminal. Enter a column from 1 to 9 and one 
 
 ## Watch a match
 
-Run `npm run watch` and open `http://127.0.0.1:4173`. Choose a seed and press **Play**. Each bot tests one placement at a time during its turn. The piece moves and rotates in the preview area while the bot evaluates placements, then falls into the chosen spot. The newest blocks are highlighted, and the board reports the reason for a bust.
-
-**Pause** freezes the current search or drop. **Step** plays through the next turn and pauses. **Back** and the timeline review positions the bots have already played. **Watch self-play** starts a fresh game with the chosen seed. The browser runs the bots and rules locally.
+Run `npm run watch` and open `http://127.0.0.1:4173`. Pick a game and click **Watch self-play** to start immediately. Both sides use a copy of your bot. **Pause** freezes the game, **Step** plays one turn, and **Back** and the timeline let you review moves.
 
 ### Invite someone to a battle
 

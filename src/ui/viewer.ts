@@ -17,7 +17,7 @@ const play = element<HTMLButtonElement>("play");
 const back = element<HTMLButtonElement>("back");
 const step = element<HTMLButtonElement>("step");
 const timeline = element<HTMLInputElement>("timeline");
-const seedInput = element<HTMLInputElement>("seed");
+const newMatchSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
 const status = element("status");
 const contexts = strategies.map((_, i) => element<HTMLCanvasElement>(`board-${i}`).getContext("2d")!);
 
@@ -32,9 +32,9 @@ type Turn = {
   landing?: number;
 };
 
-let frames: Frame[] = [{ duel: startDuel(seedInput.valueAsNumber) }];
+let practiceSeed = newMatchSeed();
+let frames: Frame[] = [{ duel: startDuel(practiceSeed) }];
 let cursor = 0;
-let practiceSeed = seedInput.valueAsNumber;
 let sparring = false;
 let trainedThisMatch = false;
 let archivedSeat: 0 | 1 | undefined;
@@ -151,7 +151,7 @@ async function enterBattle(code?: string, random = false) {
       online.phase = snapshot.phase;
       battleNote.textContent = online.phase === "waiting" && !random
         ? `Invite code ${online.code}. Waiting for the other player.`
-        : `Battle ${online.code} · Seed ${snapshot.seed}`;
+        : `Battle ${online.code}`;
       if (online.phase === "finished") stream.close();
       render();
     };
@@ -485,25 +485,29 @@ timeline.oninput = () => {
   cursor = timeline.valueAsNumber;
   render();
 };
-element<HTMLFormElement>("match").onsubmit = (event) => {
-  event.preventDefault();
+function startLocalMatch(action: "preview" | "watch" | "play") {
   if (requestPending) return;
   online?.stream.close();
   online = undefined;
   resetReplaySave();
-  sparring = (event.submitter as HTMLButtonElement | null)?.value === "play";
+  sparring = action === "play";
   battleNote.textContent = sparring ? "Your bot reviews the game when it finishes." : "";
   pause();
   turn = undefined;
   cursor = 0;
   matchWeights = weights;
-  practiceSeed = seedInput.valueAsNumber;
+  practiceSeed = newMatchSeed();
   frames = [{ duel: startDuel(practiceSeed) }];
   catalog = startCatalog(isGameId(gameSelect.value) ? gameSelect.value : "tictactoe", practiceSeed);
-  if (sparring) {
+  if (action === "preview") render();
+  else {
     mode = "play";
     advance();
-  } else render();
+  }
+}
+element<HTMLFormElement>("match").onsubmit = (event) => {
+  event.preventDefault();
+  startLocalMatch((event.submitter as HTMLButtonElement | null)?.value === "play" ? "play" : "watch");
 };
 element("reset-training").onclick = () => {
   if (!window.confirm(accountKey ? "Reset your account’s bot training to zero on all devices?"
@@ -780,6 +784,6 @@ window.addEventListener("focus", () => {
 });
 void loadAccount().catch(() => {});
 gameSelect.onchange = () => {
-  if (!online && !sparring && !requestPending) element<HTMLFormElement>("match").requestSubmit();
+  if (!online && !sparring && !requestPending) startLocalMatch("preview");
 };
 render();
