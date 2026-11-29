@@ -174,7 +174,7 @@ export function createRooms(delay = 38, saveReplay?: SaveReplay) {
   }
   async function matchmake(request: IncomingMessage, response: ServerResponse, owner?: string) {
     const entry = await readEntry(request);
-    if (!entry?.game) return send(response, 400, { error: "Choose an available game." });
+    if (!entry?.game || entry.game === "four") return send(response, 400, { error: "Choose an available game." });
     if (response.destroyed) return;
     if (closed || rooms.size >= 100) return send(response, 503, { error: "Arena is busy. Try again shortly." });
 
@@ -216,7 +216,7 @@ export function createRooms(delay = 38, saveReplay?: SaveReplay) {
       if (request.method === "POST" && path === "/api/matchmaking") return matchmake(request, response, owner);
       if (request.method === "POST" && path === "/api/battles") {
         const entry = await readEntry(request);
-        if (!entry?.game) return send(response, 400, { error: "Choose an available game." });
+        if (!entry?.game || entry.game === "four") return send(response, 400, { error: "Choose an available game." });
         if (closed) return send(response, 503, { error: "Server is closing." });
         if (rooms.size >= 100) return send(response, 503, { error: "Too many rooms. Try again later." });
         const { code, room } = createRoom(entry.weights, entry.game, owner, entry.points);

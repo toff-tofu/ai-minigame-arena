@@ -17,27 +17,27 @@ type Rules = {
 const other = (player: Seat): Seat => player === 0 ? 1 : 0;
 const empty = (length: number): Position => ({ cells: Array<number>(length).fill(0), active: 0, outcome: "playing" });
 
-function lineGame(title: string, size: number, length: number, gravity: boolean): Rules {
+function lineGame(title: string, columns: number, rows: number, length: number, gravity: boolean): Rules {
   const lines: number[][] = [];
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < columns; x++) {
       for (const [dx, dy] of [[1, 0], [0, 1], [1, 1], [-1, 1]]) {
         const endX = x + dx * (length - 1), endY = y + dy * (length - 1);
-        if (endX >= 0 && endX < size && endY < size) {
-          lines.push(Array.from({ length }, (_, i) => (y + dy * i) * size + x + dx * i));
+        if (endX >= 0 && endX < columns && endY < rows) {
+          lines.push(Array.from({ length }, (_, i) => (y + dy * i) * columns + x + dx * i));
         }
       }
     }
   }
   function legal({ cells, outcome }: Position) {
     if (outcome !== "playing") return [];
-    return cells.flatMap((cell, i) => cell === 0 && (!gravity || i >= size * (size - 1) || cells[i + size] !== 0) ? [i] : []);
+    return cells.flatMap((cell, i) => cell === 0 && (!gravity || i >= columns * (rows - 1) || cells[i + columns] !== 0) ? [i] : []);
   }
   return {
     title, instructions: gravity
       ? "Click a column to drop a mark. Connect four horizontally, vertically, or diagonally to win. A full board with no winner is a draw."
       : "Click an empty square to place your mark. Get three in a row, column, or diagonal to win. A full board with no winner is a draw.",
-    columns: size, controls: gravity ? "columns" : undefined, start: () => empty(size * size), legal,
+    columns, controls: gravity ? "columns" : undefined, start: () => empty(columns * rows), legal,
     apply(position, move) {
       const cells = [...position.cells];
       cells[move] = position.active + 1;
@@ -105,8 +105,9 @@ function claimGame(): Rules {
 }
 
 export const games = {
-  tictactoe: lineGame("Tic-tac-toe", 3, 3, false),
-  four: lineGame("Four in a Row", 6, 4, true),
+  tictactoe: lineGame("Tic-tac-toe", 3, 3, 3, false),
+  four: lineGame("Four in a Row (legacy)", 6, 6, 4, true),
+  fourWide: lineGame("Four in a Row", 7, 6, 4, true),
   takeaway: pileGame("Takeaway", (seed) => [13 + seed % 6], 3),
   heaps: pileGame("Three Heaps", (seed) => [3, 4 + seed % 4, 7], 7),
   draft: claimGame(),
@@ -115,3 +116,5 @@ export type GameId = keyof typeof games;
 export function isGameId(value: unknown): value is GameId {
   return typeof value === "string" && Object.hasOwn(games, value);
 }
+
+export const playableGames = (Object.keys(games) as GameId[]).filter((id) => id !== "four");

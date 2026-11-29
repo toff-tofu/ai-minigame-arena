@@ -1,7 +1,7 @@
 import { isTrainingPoints, trainTier } from "../ai/progression.ts";
 import type { Replay } from "../game/replays.ts";
 import { describeWeightChanges, searchTier, tierFor } from "../ai/game-policy.ts";
-import { games, isGameId, type GameId, type Position } from "../game/catalog.ts";
+import { games, isGameId, playableGames, type GameId, type Position } from "../game/catalog.ts";
 import { isWeights, starter, type Weights } from "../ai/coaching.ts";
 import { searchMoves, type Move } from "../ai/baselines.ts";
 import { startDuel, playTurn, type Duel } from "../game/duel.ts";
@@ -109,7 +109,7 @@ try {
 
 type OnlinePose = Pose & { player: 0 | 1; piece: Piece; dropping: boolean };
 const gameSelect = element<HTMLSelectElement>("game");
-for (const [id, rules] of Object.entries(games)) gameSelect.add(new Option(rules.title, id));
+for (const id of playableGames) gameSelect.add(new Option(games[id].title, id));
 type CatalogMatch = { id: GameId; positions: Position[]; moves: number[]; candidate?: number;
   search?: Generator<number, number> };
 let catalog: CatalogMatch | undefined = startCatalog("tictactoe", practiceSeed);
@@ -654,7 +654,7 @@ function openReplay(replay: Replay) {
   turn = undefined;
   resetReplaySave();
   archivedSeat = replay.seat;
-  if (replay.game !== "stacking") gameSelect.value = replay.game;
+  if (replay.game !== "stacking" && replay.game !== "four") gameSelect.value = replay.game;
   frames = [{ duel: startDuel(replay.seed) }];
   if (replay.game === "stacking") {
     catalog = undefined;

@@ -45,3 +45,13 @@ test("fresh bots sometimes miss a direct win and only pick legal moves", () => {
   assert.ok(choices.has(2));
   assert.ok(choices.size > 1);
 });
+
+test("Four in a Row has seven columns, six rows, and working edge gravity", () => {
+  const rules = games.fourWide;
+  let position = rules.start(42);
+  assert.equal(position.cells.length, 42);
+  assert.deepEqual(rules.legal(position), [35, 36, 37, 38, 39, 40, 41]);
+  for (const move of [41, 35, 34, 28, 27, 21, 20]) position = rules.apply(position, move);
+  assert.equal(position.outcome, 0);
+  assert.equal(games.four.start(42).cells.length, 36);
+});

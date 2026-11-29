@@ -1,4 +1,4 @@
-import { games, type GameId, type Position, type Seat } from "../game/catalog.ts";
+import { games, playableGames, type GameId, type Position, type Seat } from "../game/catalog.ts";
 import { searchGame, searchTier, teachGame, tierFeatures, tierFor } from "./game-policy.ts";
 import { starter, type Weights } from "./coaching.ts";
 
@@ -20,7 +20,7 @@ export function learnFromGame(
   return { weights: learned, updates };
 }
 
-const suite = Object.keys(games) as GameId[];
+const suite = playableGames;
 const seeds = [17, 113, 819, 2801, 4919, 10459];
 function benchmark(weights: Weights, points?: number) {
   let matchPoints = 0;
