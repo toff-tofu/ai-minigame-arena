@@ -1,5 +1,6 @@
+import { learnFromGame, skillScore } from "../ai/progression.ts";
 import type { Replay } from "../game/replays.ts";
-import { searchGame, teachGame } from "../ai/game-policy.ts";
+import { searchGame } from "../ai/game-policy.ts";
 import { games, isGameId, type GameId, type Position } from "../game/catalog.ts";
 import { isWeights, starter, type Weights } from "../ai/coaching.ts";
 import { searchMoves, type Move } from "../ai/baselines.ts";
@@ -55,6 +56,19 @@ function loadWeights(): Weights {
 let weights = loadWeights();
 let matchWeights = weights;
 const feedback = element("training-feedback");
+const skill = element("skill-score");
+let currentSkill = skillScore(weights);
+skill.textContent = String(currentSkill);
+const learnedRoomsKey = "arena-trained-rooms";
+const learnedRooms = new Set<string>();
+try {
+  const saved: unknown = JSON.parse(localStorage.getItem(learnedRoomsKey) ?? "[]");
+  if (Array.isArray(saved)) {
+    for (const code of saved) if (typeof code === "string") learnedRooms.add(code);
+  }
+} catch {
+  // Training is still available if storage is disabled.
+}
 
 type OnlinePose = Pose & { player: 0 | 1; piece: Piece; dropping: boolean };
 const gameSelect = element<HTMLSelectElement>("game");
@@ -195,19 +209,25 @@ function playHumanMove(match: CatalogMatch, move: number) {
 }
 
 function trainFromCompletedMatch(match: CatalogMatch) {
-  if (!sparring || trainedThisMatch || match.positions.at(-1)!.outcome === "playing") return;
+  if (archivedSeat !== undefined || trainedThisMatch || match.positions.at(-1)!.outcome === "playing") return;
   trainedThisMatch = true;
-  let learned = weights;
-  let updates = 0;
-  for (const [index, move] of match.moves.entries()) {
-    const position = match.positions[index];
-    if (position.active !== 1) continue;
-    const next = teachGame(match.id, position, move, learned);
-    if (next !== learned) updates++;
-    learned = next;
+  const code = online?.code;
+  if (code && learnedRooms.has(code)) return;
+  const learned = learnFromGame(match.id, match.positions, match.moves, currentSeat(), weights);
+  const before = currentSkill;
+  if (learned.updates) {
+    const persistence = saveLearnedWeights(learned.weights);
+    const delta = currentSkill - before;
+    const summary = delta === 0 ? "Skill score unchanged."
+      : `Skill score ${before} → ${currentSkill}.`;
+    feedback.textContent = `Bot learned from ${learned.updates} moves. ${summary} ${persistence}`;
+  } else {
+    feedback.textContent = "Game reviewed. The bot’s training and skill score stayed the same.";
   }
-  feedback.textContent = updates ? `Bot learned from ${updates} of your moves. ${saveLearnedWeights(learned)}`
-    : "This game ended without a move that could update the bot.";
+  if (code) {
+    learnedRooms.add(code);
+    try { localStorage.setItem(learnedRoomsKey, JSON.stringify([...learnedRooms].slice(-200))); } catch {}
+  }
 }
 
 function moveButton(label: string, activate: () => void) {
@@ -469,7 +489,7 @@ element<HTMLFormElement>("match").onsubmit = (event) => {
   online = undefined;
   resetReplaySave();
   sparring = (event.submitter as HTMLButtonElement | null)?.value === "play";
-  battleNote.textContent = sparring ? "Finish this game to train your bot." : "";
+  battleNote.textContent = sparring ? "Your bot reviews the game when it finishes." : "";
   pause();
   turn = undefined;
   cursor = 0;
@@ -490,6 +510,8 @@ element("reset-training").onclick = () => {
 
 function saveLearnedWeights(updated: Weights) {
   weights = updated;
+  currentSkill = skillScore(weights);
+  skill.textContent = String(currentSkill);
   try {
     localStorage.setItem(storageKey, JSON.stringify(weights));
     return "Saved in this browser.";
@@ -542,13 +564,8 @@ element<HTMLFormElement>("load-bot").onsubmit = (event) => {
   void runSaveAction(async () => {
     const { weights: restored } = await sendBotSave("/api/bot-saves/load", recoveryCode.value.trim().toLowerCase());
     if (!isWeights(restored)) throw new Error("The server returned an invalid bot.");
-    weights = restored;
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(weights));
-      saveStatus.textContent = "Bot loaded. Your next match will use its saved training.";
-    } catch {
-      saveStatus.textContent = "Bot loaded for this page session. Your next match will use its training.";
-    }
+    const persistence = saveLearnedWeights(restored);
+    saveStatus.textContent = `Bot loaded. Your next match will use its training. ${persistence}`;
     recoveryCode.value = "";
     feedback.textContent = "";
   });
@@ -703,8 +720,7 @@ async function loadAccount(restore: boolean) {
   accountVersion = data.version;
   maybeSaveReplay();
   if (restore && isWeights(data.weights)) {
-    weights = data.weights;
-    try { localStorage.setItem(storageKey, JSON.stringify(weights)); } catch {}
+    saveLearnedWeights(data.weights);
     accountStatus.textContent = "Training loaded. It will apply to your next match.";
   } else if (data.signedIn) {
     accountStatus.textContent = isWeights(data.weights)

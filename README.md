@@ -38,7 +38,9 @@ On Railway, add a PostgreSQL service to the existing project. In the Node servic
 
 Pick **Tic-tac-toe**, **Four in a Row**, **Takeaway**, **Three Heaps**, or **Number Draft**. Use **Watch practice** to watch the local bots or **Play vs your bot** to take your own turns. **Find opponent** pairs you with another waiting player who chose the same game. Cancel whenever you like, or use **Invite a friend** and send them the code. A friend’s code opens the game chosen by the host.
 
-The five games share a search policy. In **Play vs your bot**, click an empty tile, a column, or a take button when it is your turn. The rules are below the board. Completing a game lets the bot learn from your moves and use the resulting weights in future games. Watch mode and replays are read-only. Block Stacking has been retired from live play, and its old account replays and terminal prototype are still available.
+The five games share a search policy. In **Play vs your bot**, click an empty tile, a column, or a take button when it is your turn. The rules are below the board. The bot reviews completed practice, human, and online games. It learns from the winning side’s moves, or its own moves in a draw. Replay playback never trains it. For online games, keep the tab open through the result to apply local training. Use **Save training** to sync the weights to your account. Block Stacking has been retired from live play, and its old account replays and terminal prototype are still available.
+
+The **Skill score** compares performance against fixed opponents in every game. It starts at zero relative to a fresh bot, and can rise, fall, or stay flat after training. It measures benchmark results and does not track matchmaking rank.
 
 Fresh bots begin with two zero weights and choose among legal moves at random. When they learn, they increasingly use the move scorer. Existing saved weights carry forward. **Reset this browser’s bot** starts the local training over. To carry new training across devices, save it to your account.
 

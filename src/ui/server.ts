@@ -10,6 +10,7 @@ const routes = new Map([
   ["/ui/style.css", ["./style.css", "text/css"]],
   ["/ui/viewer.ts", ["./viewer.ts", "text/javascript"]],
   ["/game/catalog.ts", ["../game/catalog.ts", "text/javascript"]],
+  ["/ai/progression.ts", ["../ai/progression.ts", "text/javascript"]],
   ["/ai/game-policy.ts", ["../ai/game-policy.ts", "text/javascript"]],
   ["/game/duel.ts", ["../game/duel.ts", "text/javascript"]],
   ["/game/stacking.ts", ["../game/stacking.ts", "text/javascript"]],
