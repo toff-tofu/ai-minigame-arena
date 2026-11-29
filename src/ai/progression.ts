@@ -1,5 +1,5 @@
 import { games, type GameId, type Position, type Seat } from "../game/catalog.ts";
-import { searchGame, teachGame, tierFeatures, tierFor } from "./game-policy.ts";
+import { searchGame, searchTier, teachGame, tierFeatures, tierFor } from "./game-policy.ts";
 import { starter, type Weights } from "./coaching.ts";
 
 export function learnFromGame(
@@ -22,8 +22,8 @@ export function learnFromGame(
 
 const suite = Object.keys(games) as GameId[];
 const seeds = [17, 113, 819, 2801, 4919, 10459];
-function benchmark(weights: Weights) {
-  let points = 0;
+function benchmark(weights: Weights, points?: number) {
+  let matchPoints = 0;
   for (const game of suite) {
     const rules = games[game];
     for (const seed of seeds) {
@@ -31,23 +31,25 @@ function benchmark(weights: Weights) {
         let position = rules.start(seed);
         for (let turn = 0; position.outcome === "playing"; turn++) {
           const opponent: Weights = seed % 3 === 2 ? starter : [2, 7];
-          const search = searchGame(game, position, position.active === seat ? weights : opponent, seed, turn);
+          const search = position.active === seat && points !== undefined
+            ? searchTier(game, position, weights, points, seed, turn)
+            : searchGame(game, position, position.active === seat ? weights : opponent, seed, turn);
           let next = search.next();
           while (!next.done) next = search.next();
           position = rules.apply(position, next.value);
         }
-        points += position.outcome === seat ? 1 : position.outcome === "draw" ? 0.5 : 0;
+        matchPoints += position.outcome === seat ? 1 : position.outcome === "draw" ? 0.5 : 0;
       }
     }
   }
-  return points / (suite.length * seeds.length * 2);
+  return matchPoints / (suite.length * seeds.length * 2);
 }
 
 let freshBenchmark: number | undefined;
-export function skillScore(weights: Weights): number {
+export function skillScore(weights: Weights, points?: number): number {
   if (weights[0] === 0 && weights[1] === 0) return 0;
   freshBenchmark ??= benchmark(starter);
-  const gain = benchmark(weights) - freshBenchmark;
+  const gain = benchmark(weights, points) - freshBenchmark;
   return Math.round(100 * Math.max(0, gain) / (1 - freshBenchmark));
 }
 

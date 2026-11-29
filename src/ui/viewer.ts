@@ -63,11 +63,39 @@ try {
 let matchPoints = points;
 const feedback = element("training-feedback");
 const skill = element("skill-score");
-function displaySkill() {
-  skill.textContent = String(points === 1000 ? 100 : points % 100);
+let benchmarkWorker: Worker | undefined;
+let benchmarkKey = "";
+function displayProgress() {
+  element("training-xp").textContent = String(points === 1000 ? 100 : points % 100);
   element("bot-tier").textContent = String(tierFor(points));
+  const key = JSON.stringify([tierFor(points), weights]);
+  if (benchmarkKey === key) return;
+  benchmarkKey = key;
+  benchmarkWorker?.terminate();
+  skill.textContent = "…";
+  try {
+    const worker = new Worker("/ui/skill-worker.ts", { type: "module" });
+    benchmarkWorker = worker;
+    worker.onmessage = ({ data }) => {
+      if (benchmarkWorker !== worker) return;
+      skill.textContent = String(data);
+      worker.terminate();
+      benchmarkWorker = undefined;
+    };
+    worker.onerror = () => {
+      if (benchmarkWorker !== worker) return;
+      skill.textContent = "—";
+      benchmarkKey = "";
+      worker.terminate();
+      benchmarkWorker = undefined;
+    };
+    worker.postMessage({ weights, points });
+  } catch {
+    skill.textContent = "—";
+    benchmarkKey = "";
+  }
 }
-displaySkill();
+displayProgress();
 const learnedRoomsKey = "arena-trained-rooms-v2";
 const learnedRooms = new Set<string>();
 try {
@@ -230,7 +258,7 @@ function trainFromCompletedMatch(match: CatalogMatch) {
   const advanced = learned.points > points;
   saveLearnedWeights(learned.weights, learned.points);
   feedback.textContent = tierFor(points) > oldTier ? `Promoted to Tier ${tierFor(points)}.`
-    : advanced ? "Game complete. +1 Skill." : "Game complete. Tier 10 skill is maxed out.";
+    : advanced ? "Game complete. +1 Training XP." : "Game complete. Tier 10 training XP is maxed out.";
   if (code) {
     learnedRooms.add(code);
     try { localStorage.setItem(learnedRoomsKey, JSON.stringify([...learnedRooms].slice(-200))); } catch {}
@@ -521,7 +549,7 @@ function saveLearnedWeights(updated: Weights, updatedPoints = points) {
     matchWeights = updated;
     matchPoints = points;
   }
-  displaySkill();
+  displayProgress();
   if (accountKey) return "Syncing to your account.";
   try {
     localStorage.setItem(storageKey, JSON.stringify(weights));

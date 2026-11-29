@@ -8,6 +8,7 @@ import { stripTypeScriptTypes } from "node:module";
 const routes = new Map([
   ["/", ["./index.html", "text/html"]],
   ["/ui/style.css", ["./style.css", "text/css"]],
+  ["/ui/skill-worker.ts", ["./skill-worker.ts", "text/javascript"]],
   ["/ui/viewer.ts", ["./viewer.ts", "text/javascript"]],
   ["/game/catalog.ts", ["../game/catalog.ts", "text/javascript"]],
   ["/ai/progression.ts", ["../ai/progression.ts", "text/javascript"]],

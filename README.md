@@ -34,7 +34,7 @@ Pick **Tic-tac-toe**, **Four in a Row**, **Takeaway**, **Three Heaps**, or **Num
 
 The five games share a search policy. In **Play vs your bot**, click an empty tile, a column, or a take button when it is your turn. The rules are below the board. The bot reviews completed practice, human, and online games. It learns from the winning side’s moves, or its own moves in a draw. Replay playback never trains it. For online games, keep the tab open through the result to apply local training. Training syncs automatically after sign-in. Block Stacking has been retired from live play, and its old account replays and terminal prototype are still available.
 
-**Skill** is progress within a tier. A finished game adds at most one point and changes the sum of absolute weight values moved by at most 0.04. Every 100 points unlocks another tier, with one more trainable weight and one additional planned lookahead step, up to Tier 10. Search has a per-move work budget. Skill tracks training progress rather than wins or matchmaking rank.
+**Training XP** is progress within a tier. A finished game adds at most one point and changes the sum of absolute weight values moved by at most 0.04. Every 100 points unlocks another tier, with one more trainable weight and one additional planned lookahead step, up to Tier 10. Search has a per-move work budget. **Skill** measures performance against the same benchmark opponents across all five games. It can rise, fall, or stay flat independently of Training XP.
 
 Fresh bots begin with two zero weights and choose among legal moves at random. When they learn, they increasingly use the move scorer. Existing saved weights carry forward. Sign in to sync training across devices.
 
