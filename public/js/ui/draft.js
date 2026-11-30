@@ -6,6 +6,7 @@ import { unlockName } from './names.js';
 import { drawVessel, idlePose, drawWeaponIcon, drawSpellIcon, portrait, INK, BONE, CANDLE, WISP, BLOOD, TILT, alpha } from '../render/art.js';
 import { $, el, tarotButton, heartsHTML, toast, fmt } from './widgets.js';
 import { play } from '../audio.js';
+import { MAX_VESSELS } from '../store.js';
 
 const pips = (n) => '●'.repeat(n) + '○'.repeat(3 - n);
 const LOOK_LABEL = {
@@ -25,6 +26,10 @@ export class DraftScreen {
     this.t = 0;
     this.demo = null;
     this.motes = [];
+    $('#slot-new').addEventListener('click', () => this.app.createSlot());
+    $('#slot-delete').addEventListener('click', () => {
+      if (confirm(`Delete ${this.s.vessel.name}'s slot? Its appearance, loadout and training will be lost.`)) this.app.deleteSlot();
+    });
     const name = $('#vessel-name');
     name.addEventListener('input', () => {
       this.s.vessel.name = name.value.trim().slice(0, 18) || 'Vessel';
@@ -40,11 +45,49 @@ export class DraftScreen {
       this.playDemo('twirl');
       this.changed();
     });
+    this.buildSlots();
     this.build();
+    new ResizeObserver(() => this.resize()).observe(this.canvas.parentElement);
     this.canvas.addEventListener('click', () => this.playDemo(['swing', 'cast', 'roll'][Math.floor(Math.random() * 3)]));
   }
 
-  get s() { return this.app.state; }
+  get s() { return this.app.character; }
+
+  buildSlots() {
+    const { slots, activeSlot } = this.app.state;
+    const host = $('#slot-list');
+    const buttons = slots.map((slot, index) => el('button', {
+      type: 'button', class: 'vessel-slot', 'aria-pressed': String(index === activeSlot),
+      onclick: () => { if (index !== activeSlot) this.app.selectSlot(index); },
+    }, el('span', { class: 'slot-portrait', 'aria-hidden': 'true' }),
+    el('span', { class: 'slot-label' }, el('b'), el('small'))));
+    host.replaceChildren(...buttons);
+    buttons.forEach((button, index) => this.paintSlot(button, slots[index]));
+    const add = $('#slot-new');
+    add.disabled = slots.length >= MAX_VESSELS;
+    add.textContent = add.disabled ? 'Slots full' : '+ New vessel';
+    $('#slot-delete').hidden = slots.length <= 1;
+  }
+
+  paintSlot(button, { vessel, mind }, redrawPortrait = true) {
+    const title = $('b', button);
+    title.textContent = vessel.name;
+    button.title = vessel.name;
+    $('small', button).textContent = mind.rounds ? `${fmt(mind.rounds)} ${mind.rounds === 1 ? 'round' : 'rounds'}` : 'Fresh mind';
+    if (redrawPortrait) {
+      $('.slot-portrait', button).replaceChildren(portrait(vessel.look, vessel.loadout, 38, 38, { scale: 0.56, feet: -5, weapon: false }));
+    }
+  }
+
+  characterChanged() {
+    this.demo = null;
+    this.motes = [];
+    this.buildSlots();
+    this.build();
+    const selected = $('.vessel-slot[aria-pressed="true"]');
+    selected.focus({ preventScroll: true });
+    selected.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
 
   build() {
     const s = this.s;
@@ -96,7 +139,7 @@ export class DraftScreen {
   // The road of levels and what each one unlocks.
   buildPath() {
     const host = $('#path-panel');
-    const xp = this.s.progress.xp, lv = this.app.level;
+    const xp = this.app.state.progress.xp, lv = this.app.level;
     const next = levelXp(lv + 1), cur = levelXp(lv);
     host.innerHTML = '';
     host.append(
@@ -173,7 +216,8 @@ export class DraftScreen {
     $('#stage-name').textContent = s.vessel.name;
     $('#stage-line').textContent = `${WEAPONS[lo.weapon].name}, ${SPELLS[lo.spell].name.toLowerCase()} spell, ${CLOAKS[lo.cloak].name.toLowerCase()}. Every vessel has eight hearts.`;
     const tw = s.mind.trainedWith || {};
-    let mind = s.mind.rounds ? `Its mind has trained for ${s.mind.rounds.toLocaleString('en-US')} rounds.` : 'Its mind is fresh. It cannot even walk toward a foe yet.';
+    const rounds = s.mind.rounds;
+    let mind = rounds ? `Its mind has trained for ${fmt(rounds)} ${rounds === 1 ? 'round' : 'rounds'}.` : 'Its mind is fresh. It cannot even walk toward a foe yet.';
     const changedWeapon = tw.weapon && tw.weapon !== lo.weapon;
     const changedSpell = tw.spell && tw.spell !== lo.spell;
     if (s.mind.rounds && (changedWeapon || changedSpell)) {
@@ -183,11 +227,11 @@ export class DraftScreen {
     $('#stage-mind').textContent = mind;
   }
 
-  changed(redrawCards = true) {
+  changed(redrawPortrait = true) {
     this.caption();
+    this.paintSlot($('.vessel-slot[aria-pressed="true"]'), this.s, redrawPortrait);
     this.app.refreshChip();
     this.app.save(true);
-    void redrawCards;
   }
 
   playDemo(kind) {
@@ -200,6 +244,9 @@ export class DraftScreen {
   enter() {
     this.resize();
     this.notes();
+    const selected = $('.vessel-slot[aria-pressed="true"]');
+    this.paintSlot(selected, this.s, false);
+    selected.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     $('#vessel-name').value = this.s.vessel.name;
   }
 
@@ -216,7 +263,7 @@ export class DraftScreen {
   get fps() { return 30; }
 
   frame(dt) {
-    if (!this.W) this.resize();
+    if (!this.W || !this.H) return;
     this.t += dt;
     const { ctx, W, H, dpr } = this;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -226,8 +273,8 @@ export class DraftScreen {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
 
-    const s = Math.max(1.4, Math.min(W / 300, (H - 170) / 190));
-    const cx = W / 2, cy = Math.min(H * 0.58, H - 190);
+    const s = Math.min(W / 295, H / 175, 2.1);
+    const cx = W / 2, cy = Math.min(H * 0.68, H - 55 * s - 10);
     // Floor circle with a turning rune ring.
     ctx.save();
     ctx.translate(cx, cy + 30 * s);

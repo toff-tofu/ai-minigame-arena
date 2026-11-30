@@ -63,13 +63,28 @@
         </div>
 
         <div class="draft-stage">
-          <canvas id="pedestal" aria-label="Your vessel on its pedestal"></canvas>
-          <div class="stage-caption">
-            <h1 id="stage-name">Vessel</h1>
-            <p id="stage-line"></p>
-            <div class="hearts" id="stage-hearts" aria-label="Eight hearts of health"></div>
-            <p class="stage-mind" id="stage-mind"></p>
-            <a class="btn btn-primary" href="#train">Train its mind</a>
+          <section class="vessel-slots frame" aria-labelledby="vessel-slots-title">
+            <div class="panel-head">
+              <h3 id="vessel-slots-title">Vessel slots</h3>
+              <button class="btn btn-quiet" id="slot-new" type="button">+ New vessel</button>
+            </div>
+            <div class="slot-list" id="slot-list" role="group" aria-label="Saved vessels"></div>
+            <div class="slot-footer">
+              <span>Changes save automatically</span>
+              <button class="link" id="slot-delete" type="button" hidden>Delete slot</button>
+            </div>
+          </section>
+          <div class="draft-pedestal">
+            <div class="pedestal-art">
+              <canvas id="pedestal" aria-label="Your vessel on its pedestal"></canvas>
+            </div>
+            <div class="stage-caption">
+              <h1 id="stage-name">Vessel</h1>
+              <p id="stage-line"></p>
+              <div class="hearts" id="stage-hearts" aria-label="Eight hearts of health"></div>
+              <p class="stage-mind" id="stage-mind"></p>
+              <a class="btn btn-primary" href="#train">Train its mind</a>
+            </div>
           </div>
         </div>
 
@@ -115,7 +130,6 @@
             <button role="tab" aria-selected="false" data-tab="mind">Mind</button>
             <button role="tab" aria-selected="false" data-tab="reflex">Reflexes</button>
             <button role="tab" aria-selected="false" data-tab="cards">Card drills</button>
-            <button role="tab" aria-selected="false" data-tab="echoes">Echoes</button>
           </div>
           <div class="tab-panels frame">
             <div class="tab-panel" data-panel="progress">
@@ -159,9 +173,6 @@
             </div>
             <div class="tab-panel" data-panel="cards" hidden>
               <div class="obey" id="obey"></div>
-            </div>
-            <div class="tab-panel" data-panel="echoes" hidden>
-              <div class="echo-shelf" id="echoes"></div>
             </div>
           </div>
         </div>
@@ -208,7 +219,6 @@
 
           <details>
             <summary>How it learns</summary>
-            <label class="toggle"><input type="checkbox" id="opt-autoecho"><span>Keep an echo every 1,000 rounds</span></label>
             <label class="toggle"><input type="checkbox" id="opt-ring"><span>Practice with the closing ring</span></label>
             <div class="sliders" id="learn-sliders"></div>
             <div class="row">

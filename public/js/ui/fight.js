@@ -5,8 +5,7 @@
 import { WEAPONS, SPELLS, CLOAKS, MAX_HP, HEARTS, FIGHT, MAX_CARDS, ARENA_R, CARD_TARGETS, ARENAS, XP, cardTarget, unlockLevel } from '../sim/constants.js';
 import { Match, viewFromSnapshot } from '../sim/match.js';
 import { createWorld, step } from '../sim/sim.js';
-import { decodeParams, encodeParams } from '../sim/brain.js';
-import { headRules } from '../sim/rules.js';
+import { decodeParams } from '../sim/brain.js';
 import { Autopilot } from '../sim/planner.js';
 import { Arena } from '../render/arena.js';
 import { portrait, drawSigil, tarotCanvas, iconCanvas, idlePose, drawVessel, WISP, BLOOD, CANDLE, BONE } from '../render/art.js';
@@ -196,14 +195,14 @@ export class FightScreen {
   // Behind the lobby, your vessel waits in the ring facing a rival.
   // Behind the lobby, your vessel waits in the ring facing a rival.
   preview(rival) {
-    const s = this.s;
+    const { vessel } = this.app.character;
     this.previewRival = rival;
     const foe = rival
       ? { name: rival.name, look: rival.look, loadout: rival.loadout }
-      : { name: '?', look: { ...s.vessel.look, wool: '#433746', cloak: '#2f2934' }, loadout: s.vessel.loadout };
+      : { name: '?', look: { ...vessel.look, wool: '#433746', cloak: '#2f2934' }, loadout: vessel.loadout };
     this.previewWorld = createWorld({
       fighters: [
-        { name: s.vessel.name, look: s.vessel.look, loadout: s.vessel.loadout, x: -90, y: 30, aim: -0.2 },
+        { name: vessel.name, look: vessel.look, loadout: vessel.loadout, x: -90, y: 30, aim: -0.2 },
         { ...foe, x: 90, y: -20, aim: Math.PI + 0.2 },
       ],
       seed: 1, hitstop: false,
@@ -261,7 +260,7 @@ export class FightScreen {
       big.textContent = leaderBlocked ? 'Ready' : 'Find a fight';
       small.textContent = leaderBlocked ? 'Your leader starts' : mode === 'team' ? 'Two against two' : 'One against one';
       const looking = (n.waiting.duel || 0) + (n.waiting.team || 0);
-      line.textContent = !s.mind.rounds
+      line.textContent = !this.app.character.mind.rounds
         ? 'Its mind is untrained. It will only wander, so train it first.'
         : `${n.online || 1} online, ${looking} looking, ${n.fights || 0} fight${n.fights === 1 ? '' : 's'} in the ring.`;
     }
@@ -273,11 +272,11 @@ export class FightScreen {
   }
 
   renderParty() {
-    const n = this.net, s = this.s;
+    const n = this.net, { vessel } = this.app.character;
     const slots = $('#party-slots'), actions = $('#party-actions');
     slots.innerHTML = '';
     actions.innerHTML = '';
-    const members = n.party?.members?.length ? n.party.members : [{ name: s.vessel.name, look: s.vessel.look, loadout: s.vessel.loadout, rating: n.profile?.rating ?? 1000, you: true }];
+    const members = n.party?.members?.length ? n.party.members : [{ name: vessel.name, look: vessel.look, loadout: vessel.loadout, rating: n.profile?.rating ?? 1000, you: true }];
     for (let i = 0; i < 2; i++) {
       const m = members[i];
       if (m) {
@@ -307,7 +306,7 @@ export class FightScreen {
 
   renderStanding() {
     const host = $('#standing');
-    const p = this.net.profile, s = this.s;
+    const p = this.net.profile, { vessel } = this.app.character;
     host.innerHTML = '';
     const rating = p?.rating ?? 1000;
     const tier = tierOf(rating);
@@ -315,9 +314,9 @@ export class FightScreen {
     const rate = fights ? Math.round((p.wins / fights) * 100) : 0;
     host.append(
       el('div', { class: 'standing-top' },
-        portrait(s.vessel.look, s.vessel.loadout, 96, 104, { scale: 1.2, feet: 6 }),
+        portrait(vessel.look, vessel.loadout, 96, 104, { scale: 1.2, feet: 6 }),
         el('div', { class: 'standing-name' },
-          el('h2', { text: s.vessel.name }),
+          el('h2', { text: vessel.name }),
           el('p', { class: 'tier', html: `<b>${tier.name}</b> ${p?.rank ? `ranked ${p.rank} of ${p.players}` : 'unranked until its first rated fight'}` }),
           el('p', { class: 'rating', text: String(rating) }),
         )),
@@ -381,7 +380,7 @@ export class FightScreen {
         const b = el('button', { type: 'button', class: `${this.myArena() === a.id ? 'on' : ''}${open ? '' : ' locked'}`, title: open ? a.line : `${a.line} Unlocks at level ${unlockLevel('arena', a.id)}.`, text: open ? a.name : `${a.name} (Lv ${unlockLevel('arena', a.id)})` });
         b.addEventListener('click', () => {
           if (!open) { toast(`${a.name} unlocks at level ${unlockLevel('arena', a.id)}.`); return; }
-          this.s.settings.arena = a.id; this.app.save(true); this.renderRivals();
+          this.app.character.training.arena = a.id; this.app.save(true); this.renderRivals();
           if (!this.match) this.preview(this.previewRival || this.rivals[0]);
         });
         pick.append(b);
@@ -431,7 +430,15 @@ export class FightScreen {
 
   send(msg) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(msg)); }
 
-  hello() { this.send({ t: 'hello', vessel: vesselForFight(this.s), ...loadId() }); }
+  hello() {
+    if (this.ws?.readyState !== 1) return;
+    this.sentCharacter = this.app.character;
+    this.send({ t: 'hello', vessel: vesselForFight(this.sentCharacter), ...loadId() });
+  }
+
+  characterChanged() {
+    if (this.net.state !== 'fighting') this.hello();
+  }
 
 
 
@@ -544,7 +551,7 @@ export class FightScreen {
 
 
   startLocal(rival) {
-    const s = this.s;
+    const s = this.app.character;
     if (this.net.state === 'searching') this.cancel();
     const me = { ...vesselForFight(s), params: s.mind.params.slice() };
     const foe = { name: rival.name, look: rival.look, loadout: rival.loadout, cards: rival.cards, rules: rival.rules, params: decodeParams(rival.params), rounds: rival.rounds };
@@ -627,6 +634,7 @@ export class FightScreen {
     if (!this.match) return;
     this.net.state = 'idle';
     if (m.profile) this.net.profile = m.profile;
+    if (this.sentCharacter !== this.app.character) this.hello();
     if (this.app.active !== 'fight') {
       // It fought while you were elsewhere: tell you, and keep the result for later.
       const won = m.result.winner === m.team, draw = m.result.winner < 0;
@@ -678,11 +686,10 @@ export class FightScreen {
     const host = $('#commands');
     host.innerHTML = '';
     const cards = this.vessels[this.side].cards || [];
-    const mineCards = this.s.cards;
     const all = [{ i: -1, name: 'Usual', sigil: null, key: '0', target: 'none' }, ...cards.slice(0, MAX_CARDS).map((c, i) => ({ i, name: c.name, sigil: c.sigil, target: cardTarget(c), key: String(i + 1) }))];
     const mid = (all.length - 1) / 2;
     all.forEach((c, n) => {
-      const practiced = c.i < 0 || mineCards[c.i]?.practice !== false;
+      const practiced = c.i < 0 || cards[c.i]?.practice !== false;
       const b = el('button', {
         type: 'button', class: `cmd${practiced ? '' : ' untrained'}${c.target === 'spot' ? ' needs-place' : ''}`, 'aria-pressed': 'false',
         title: c.i < 0 ? 'Let it fight its usual way' : c.target === 'spot' ? `Call ${c.name}, then choose a spot on the ground` : c.target !== 'none' ? `Call ${c.name}. Its marker goes to ${CARD_TARGETS.find((t) => t.id === c.target).name.toLowerCase()}.` : `Call ${c.name}`,
@@ -864,7 +871,7 @@ export class FightScreen {
   }
 
   myArena() {
-    const a = this.s.settings.arena;
+    const a = this.app.character.training.arena;
     return this.app.unlocked('arena', a) ? a : 'grove';
   }
 
@@ -922,12 +929,6 @@ export class FightScreen {
         buttons.append(again);
       }
     }
-    if (foes.length) {
-      const f = v[foes[0]];
-      const spar = el('button', { type: 'button', class: 'btn', text: `Spar with ${f.name} in training` });
-      spar.addEventListener('click', () => { this.addEcho(f); spar.disabled = true; });
-      buttons.append(spar);
-    }
     const back = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Back to the gate' });
     back.addEventListener('click', () => this.endMatchView());
     buttons.append(back);
@@ -938,18 +939,6 @@ export class FightScreen {
     r.hidden = false;
   }
 
-
-  addEcho(v) {
-    const s = this.s;
-    const params = v.params instanceof Float32Array ? v.params : decodeParams(v.params);
-    if (!params) return;
-    const id = Math.random().toString(36).slice(2, 8);
-    if (s.echoes.length >= 8) s.echoes.shift();
-    s.echoes.push({ id, name: v.name, rounds: v.rounds || 0, params: params.slice(), loadout: { ...v.loadout }, look: { ...v.look }, rules: headRules(v.rules, v.cards || []), source: 'rival', at: Date.now() });
-    if (!s.training.partners.includes(`echo:${id}`)) s.training.partners.push(`echo:${id}`);
-    this.app.save();
-    toast(`${v.name} joined your sparring partners in Train.`);
-  }
 
   // ---------------------------------------------------------------- frame
 

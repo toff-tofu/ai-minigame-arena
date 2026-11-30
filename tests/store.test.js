@@ -1,0 +1,95 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { freshVessel, loadState, resetMind, saveState, SAVE_KEY, vesselForFight } from '../public/js/store.js';
+import { encodeParams } from '../public/js/sim/brain.js';
+
+function browserSave(t, initial = null) {
+  const items = new Map(initial ? [[SAVE_KEY, JSON.stringify(initial)]] : []);
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: items.get.bind(items), setItem: items.set.bind(items) },
+  });
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor);
+    else delete globalThis.localStorage;
+  });
+  return items;
+}
+
+test('each vessel slot round-trips its own build, mind and training', (t) => {
+  browserSave(t);
+  const state = loadState();
+  const [first] = state.slots;
+  const second = freshVessel(state.slots);
+  state.slots.push(second);
+  state.activeSlot = 1;
+  state.progress.xp = 321;
+  first.vessel.name = 'Cinder';
+  first.vessel.look.kind = 'fox';
+  first.vessel.loadout = { weapon: 'dagger', spell: 'dash', cloak: 'bell' };
+  first.cards[0].name = 'Rush';
+  first.cards[0].practice = false;
+  first.praise.hit = 0;
+  first.rules.swing = 'never';
+  first.training.partners.push('mirror');
+  first.training.settings.ring = !second.training.settings.ring;
+  first.training.arena = 'crypt';
+  first.training.pace = 'watch';
+  first.mind.rounds = 2;
+  first.mind.boutsTried = 48;
+  first.mind.params[0] = 0.125;
+  first.mind.opt.m[0] = 0.25;
+  first.history.push({ r: 2, fit: 3, dealt: 4, taken: 0 });
+
+  saveState(state);
+  const restored = loadState();
+  assert.equal(restored.activeSlot, 1);
+  assert.equal(restored.progress.xp, 321);
+  assert.deepEqual(restored.slots, state.slots);
+  assert.equal(vesselForFight(restored.slots[0]).cards[0].practice, false);
+  assert.equal(restored.slots[1].vessel.look.kind, 'lamb');
+  assert.equal(restored.slots[1].cards[0].name, 'Press');
+  assert.deepEqual(restored.slots[1].training.partners, ['straw']);
+  resetMind(restored.slots[1]);
+  assert.equal(restored.slots[0].mind.rounds, 2);
+  assert.equal(restored.slots[1].mind.rounds, 0);
+});
+
+test('a legacy save keeps its current vessel and converts its personal echoes once', (t) => {
+  const original = freshVessel();
+  const params = encodeParams(original.mind.params);
+  const items = browserSave(t, {
+    ...original,
+    mind: { params, rounds: 32 },
+    training: { partners: ['wander', 'echo:self'], autoEcho: true },
+    settings: { arena: 'crypt', sound: false },
+    progress: { xp: 750 },
+    echoes: [
+      { id: 'self', name: 'Old Vessel', params, rounds: 12, look: { kind: 'fox' }, loadout: { weapon: 'dagger' }, rules: [{ swing: 'never' }] },
+      { name: 'Auto Vessel', source: 'auto', params, rounds: 10 },
+      { name: 'Rival', source: 'rival', params },
+      { name: 'Invalid', params: 'bad' },
+    ],
+  });
+  const state = loadState();
+  const [current, past, auto] = state.slots;
+  assert.equal(state.slots.length, 3);
+  assert.equal(state.activeSlot, 0);
+  assert.equal(state.settings.sound, false);
+  assert.equal(current.vessel.name, original.vessel.name);
+  assert.equal(current.mind.rounds, 32);
+  assert.equal(current.training.arena, 'crypt');
+  assert.deepEqual(current.training.partners, ['wander']);
+  assert.equal(past.vessel.name, 'Old Vessel');
+  assert.equal(past.vessel.look.kind, 'fox');
+  assert.equal(past.vessel.loadout.weapon, 'dagger');
+  assert.equal(past.rules.swing, 'never');
+  assert.equal(past.mind.rounds, 12);
+  assert.equal(encodeParams(past.mind.params), params);
+  assert.equal(auto.mind.rounds, 10);
+
+  saveState(state);
+  assert.equal(Object.hasOwn(JSON.parse(items.get(SAVE_KEY)), 'echoes'), false);
+  assert.deepEqual(loadState(), state);
+});

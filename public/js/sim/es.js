@@ -129,7 +129,7 @@ export function lessonFor(results) {
 
 /**
  * Evaluate a list of tasks synchronously. Each task:
- * { pair, sign (+1/-1, or 0 for the unchanged mind), seeds: [..], partner, echo }
+ * { pair, sign (+1/-1, or 0 for the unchanged mind), seeds: [..], partners: [..] }
  * Shared: { theta, eps, curiosity, spec, profiles, rotation, duration, ring, mirrorParams }
  */
 export function evaluateTasks(shared, tasks) {
@@ -141,14 +141,11 @@ export function evaluateTasks(shared, tasks) {
     let fitness = 0;
     const bouts = [];
     for (let b = 0; b < task.seeds.length; b++) {
-      const pk = task.partners[b];
-      const isEcho = pk.startsWith('echo:');
       const r = runEpisode({
         params,
         spec: shared.spec,
-        partner: isEcho ? 'echo' : pk,
+        partner: task.partners[b],
         mirrorParams: shared.mirrorParams || shared.theta,
-        echo: isEcho ? shared.echoes?.[pk.slice(5)] : null,
         profiles: shared.profiles,
         rotation: shared.rotation,
         seed: task.seeds[b],

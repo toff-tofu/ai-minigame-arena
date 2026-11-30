@@ -63,17 +63,15 @@ export function spawnPair(rng) {
   ];
 }
 
-export function partnerSpec(kind, ownSpec, extra) {
-  if (kind === 'mirror' || kind === 'echo') return { name: extra?.name || 'Mirror', look: extra?.look || ownSpec.look, loadout: extra?.loadout || ownSpec.loadout };
+export function partnerSpec(kind, ownSpec) {
+  if (kind === 'mirror') return { name: 'Mirror', look: ownSpec.look, loadout: ownSpec.loadout };
   const p = PARTNERS[kind] || PARTNERS.straw;
   return { name: p.name, look: p.look, loadout: p.loadout };
 }
 
 // Builds a controller for the partner side.
-export function makePartner(kind, rng, mirrorParams, echo, mirrorRules = null) {
+export function makePartner(kind, rng, mirrorParams, mirrorRules = null) {
   if (kind === 'mirror') return mindController(mirrorParams, mirrorRules);
-  if (kind === 'echo' && echo?.params) return mindController(echo.params, echo.rules || null);
-  if (kind === 'echo') return scriptedController('brawler', rng);
   return scriptedController(kind, rng);
 }
 
@@ -146,7 +144,7 @@ export function scheduleFollower(schedule) {
 /**
  * cfg: {
  *   params, spec: {name, look, loadout},
- *   partner: 'straw' | ... | 'mirror' | 'echo', mirrorParams, echo: {params, loadout, look, name},
+ *   partner: 'straw' | ... | 'mirror', mirrorParams,
  *   profiles: [freePraise, card1Praise, ...], rotation: [card indexes practiced],
  *   seed, duration, ring: bool, trace: bool,
  *   places: [target id per card, or null], rules: [strict rules per head], schedule (optional precomputed),
@@ -157,7 +155,7 @@ export function runEpisode(cfg) {
   const rng = makeRng(cfg.seed);
   const spawn = spawnPair(rng);
   const mine = { ...cfg.spec, ...spawn[0] };
-  const theirs = { ...partnerSpec(cfg.partner, cfg.spec, cfg.echo), ...spawn[1] };
+  const theirs = { ...partnerSpec(cfg.partner, cfg.spec), ...spawn[1] };
   const duration = cfg.duration || 14;
   const ring = cfg.ring ? { from: ARENA_R, to: 190, start: duration * 0.25, end: duration * 0.9 } : null;
   const world = createWorld({ fighters: [{ ...mine, hp: TRAIN_HP }, { ...theirs, hp: TRAIN_HP }], seed: rng.seed(), ring, hitstop: false });
@@ -165,7 +163,7 @@ export function runEpisode(cfg) {
   if (PARTNERS[cfg.partner]?.straw || cfg.partner === 'wander') world.fighters[1].hp = world.fighters[1].maxHp = 100;
 
   const me = mindController(cfg.params, cfg.rules || null);
-  const partner = makePartner(cfg.partner, makeRng(rng.seed()), cfg.mirrorParams || cfg.params, cfg.echo, cfg.rules || null);
+  const partner = makePartner(cfg.partner, makeRng(rng.seed()), cfg.mirrorParams || cfg.params, cfg.rules || null);
   const places = cfg.places || [];
   const schedule = cfg.schedule || makeSchedule(rng, cfg.rotation || [], duration, cfg.hold, places, cfg.ghost ?? -1);
   const partnerSchedule = cfg.partner === 'mirror' ? makeSchedule(rng, cfg.rotation || [], duration, undefined, places) : null;

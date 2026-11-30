@@ -16,6 +16,7 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 
 **Draft.** Pick a weapon, a spell and a cloak, all shown as tarot cards, then dress the vessel: animal (lamb, fox, cat, hare, owl, frog, bat), horns, ears, eyes, mark, fur and cloak dye. Every vessel has eight hearts. Locked cards show the level that unlocks them.
 
+- **Vessel slots.** Create and switch vessels above the pedestal. Each slot automatically saves its look, equipment, mind, playbook and training progress. XP, unlocks and ladder standing are shared.
 - Weapons: the **sword** cuts three times and the third cut shoves. The **hammer** swings twice and cracks the ground. The **dagger** stabs four times, darting forward. The **scythe** reaps twice, and the second reap spins all the way around. The **spear** thrusts three times from far away, but only straight ahead.
 - Spells: **Blast** fires a long beam. **Bloom** marks the ground and thorns erupt. **Wall** raises stone that blocks steps, cuts and beams. **Dash** is an untouchable ram. **Seekers** looses three wisps that curve after the foe. **Grasp** drags whoever it catches to your feet. **Mend** heals, if nothing interrupts it.
 - Cloaks: **Moth** rolls farther. **Thorn** cuts back. **Ember** refills spirit faster. **Bell** is hard to shove. **Raven** gets spirit back from every dodge. **Bone** blunts hits but walks slower. **Tide** mends slowly when unhurt. **Star** makes spells cheaper. **Ash** shrugs off the closing dark.
@@ -28,7 +29,7 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 - **Strict rules.** Hard limits the mind can never break, in training or fights: never swing, swing only in reach, cast only on target, roll only to dodge, lock on the foe, never back off, never close in, stay by the marker, never enter the dark.
 - **Playbook.** Up to four strategy cards, each with its own goals, rules and output head in the network. A card's marker can go to a spot you pick, where the vessel stands, the center, behind the foe, or the dark behind the foe.
 - **Advice.** When the mind struggles, a note suggests a one-click fix.
-- **Views.** A learning curve (score, plus damage dealt and taken), the live network, a reflex grid you can edit by dragging, Option-scrolling or the arrow keys, card drills that check obedience, and an Echoes shelf of frozen minds you can spar with, test against, rename or bring back. An echo is kept automatically every 1,000 rounds.
+- **Views.** A learning curve (score, plus damage dealt and taken), the live network, a reflex grid you can edit by dragging, Option-scrolling or the arrow keys, and card drills that check obedience.
 
 **Fight.** One life each, a ring of darkness that starts closing at 30 seconds, and a 120-second limit with sudden death on a tie.
 

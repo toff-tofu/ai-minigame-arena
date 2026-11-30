@@ -148,6 +148,7 @@ function cleanVessel(v) {
     sigil: CARD_SIGILS.includes(c?.sigil) ? c.sigil : CARD_SIGILS[i % CARD_SIGILS.length],
     target: cardTarget(c),
     rules: cleanRules(c?.rules),
+    practice: c?.practice !== false,
   })) : [];
   return {
     name: cleanText(v.name, 18, 'Vessel'),

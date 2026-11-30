@@ -1,11 +1,13 @@
-// Saves the vessel, its mind, the training setup and echoes in this browser.
+// Saves the vessel slots and the progress shared by all of them.
 
-import { DEFAULT_LOOK, DEFAULT_LOADOUT, DEFAULT_PRAISE, CARD_TEMPLATES, MAX_CARDS, LOOK, WEAPONS, SPELLS, CLOAKS, cardTarget, cleanRules } from './sim/constants.js';
+import { DEFAULT_LOOK, DEFAULT_LOADOUT, DEFAULT_PRAISE, CARD_TEMPLATES, MAX_CARDS, LOOK, WEAPONS, SPELLS, CLOAKS, ARENAS, cardTarget, cleanRules } from './sim/constants.js';
 import { createMind, encodeParams, decodeParams, PARAM_COUNT, copyHead } from './sim/brain.js';
 import { DEFAULT_SETTINGS, makeOptimizer } from './sim/es.js';
+import { PARTNER_ORDER } from './sim/partners.js';
 import { makeRng } from './sim/rng.js';
 
 export const SAVE_KEY = 'relay.save.v1';
+export const MAX_VESSELS = 12;
 const NAMES = ['Mossy', 'Bramble', 'Wick', 'Thimble', 'Sorrel', 'Pip', 'Juniper', 'Nettle', 'Clove', 'Ember', 'Fennel', 'Tansy'];
 
 export function cardFrom(c) {
@@ -16,25 +18,21 @@ function freshCards() {
   return CARD_TEMPLATES.slice(0, 3).map(cardFrom);
 }
 
-export function freshMind(seed = (Math.random() * 2 ** 31) | 0) {
-  const params = createMind(makeRng(seed));
-  return { params, opt: makeOptimizer(PARAM_COUNT), rounds: 0, born: Date.now(), trainedWith: {} };
+function freshMind(params = createMind(makeRng((Math.random() * 2 ** 31) | 0))) {
+  return { params, opt: makeOptimizer(PARAM_COUNT), rounds: 0, boutsTried: 0, born: Date.now(), trainedWith: {} };
 }
 
-function freshState() {
+export function freshVessel(slots = []) {
+  const taken = new Set(slots.map((slot) => slot.vessel.name));
+  const names = NAMES.filter((name) => !taken.has(name));
   return {
-    vessel: { name: NAMES[Math.floor(Math.random() * NAMES.length)], look: { ...DEFAULT_LOOK }, loadout: { ...DEFAULT_LOADOUT } },
+    vessel: { name: names[Math.floor(Math.random() * names.length)] || 'Vessel', look: { ...DEFAULT_LOOK }, loadout: { ...DEFAULT_LOADOUT } },
     mind: freshMind(),
     praise: { ...DEFAULT_PRAISE },
     rules: cleanRules(null),
     cards: freshCards(),
-    training: { partners: ['straw'], settings: { ...DEFAULT_SETTINGS }, pace: 'steady', autoEcho: true },
+    training: { partners: ['straw'], settings: { ...DEFAULT_SETTINGS }, pace: 'steady', arena: 'grove' },
     history: [],
-    echoes: [],
-    record: { wins: 0, losses: 0, draws: 0 },
-    progress: { xp: 0 },
-    settings: { sound: true, shake: 1, autoPlay: true, queueMode: 'duel', arena: 'grove' },
-    seenIntro: false,
   };
 }
 
@@ -42,55 +40,108 @@ function encodeOpt(o) {
   return { m: encodeParams(o.m), v: encodeParams(o.v), t: o.t };
 }
 function decodeOpt(o) {
-  const m = o && decodeParams(o.m), v = o && decodeParams(o.v);
+  const m = readParams(o?.m), v = readParams(o?.v);
   if (!m || !v) return makeOptimizer(PARAM_COUNT);
   return { m, v, t: o.t || 0 };
+}
+
+function readParams(value) {
+  if (typeof value !== 'string') return null;
+  try { return decodeParams(value); } catch { return null; }
+}
+
+function readVessel(raw, legacyArena) {
+  const slot = freshVessel();
+  const name = raw.vessel?.name;
+  if (typeof name === 'string' && name.trim()) slot.vessel.name = name.trim().slice(0, 18);
+  for (const key of Object.keys(LOOK)) {
+    const value = raw.vessel?.look?.[key];
+    if (LOOK[key].includes(value)) slot.vessel.look[key] = value;
+  }
+  const loadout = raw.vessel?.loadout || {};
+  if (Object.hasOwn(WEAPONS, loadout.weapon)) slot.vessel.loadout.weapon = loadout.weapon;
+  if (Object.hasOwn(SPELLS, loadout.spell)) slot.vessel.loadout.spell = loadout.spell;
+  if (Object.hasOwn(CLOAKS, loadout.cloak) && !CLOAKS[loadout.cloak].hidden) slot.vessel.loadout.cloak = loadout.cloak;
+
+  const params = readParams(raw.mind?.params);
+  if (params) {
+    const { opt, rounds, boutsTried, born, trainedWith } = raw.mind;
+    slot.mind = { ...freshMind(params), opt: decodeOpt(opt), rounds: rounds || 0, boutsTried: boutsTried || 0, born: born || Date.now(), trainedWith: trainedWith || {} };
+    if (Array.isArray(raw.history)) slot.history = raw.history;
+  }
+  slot.praise = { ...DEFAULT_PRAISE, ...raw.praise };
+  slot.rules = cleanRules(raw.rules);
+  if (Array.isArray(raw.cards)) slot.cards = raw.cards.filter(Boolean).slice(0, MAX_CARDS).map(cardFrom);
+
+  const training = raw.training;
+  const arena = training?.arena ?? legacyArena;
+  if (ARENAS.some((entry) => entry.id === arena)) slot.training.arena = arena;
+  Object.assign(slot.training.settings, training?.settings);
+  if (['watch', 'steady', 'full'].includes(training?.pace)) slot.training.pace = training.pace;
+  let partners = Array.isArray(training?.partners) ? training.partners : [];
+  if (training?.coach) {
+    const stages = [['straw'], ['straw', 'wander'], ['wander', 'brawler'], ['wander', 'brawler', 'hexer'], ['brawler', 'hexer', 'mirror']];
+    partners = stages[Math.min(stages.length - 1, training.coachStage || 0)] || partners;
+  }
+  partners = partners.filter((partner) => PARTNER_ORDER.includes(partner));
+  if (partners.length) slot.training.partners = partners;
+  return slot;
+}
+
+// A personal echo captured the mind and equipment, with rules by card head.
+function readLegacyEcho(echo, arena) {
+  const rules = Array.isArray(echo.rules) ? echo.rules : [];
+  const slot = readVessel({
+    vessel: echo,
+    mind: { params: echo.params, rounds: echo.rounds, born: echo.at },
+    rules: rules[0],
+    cards: CARD_TEMPLATES.slice(0, Math.max(3, rules.length - 1)).map((card, index) => ({ ...card, rules: rules[index + 1] })),
+  }, arena);
+  slot.mind.trainedWith = { weapon: slot.vessel.loadout.weapon, spell: slot.vessel.loadout.spell };
+  return slot;
 }
 
 export function loadState() {
   let raw = null;
   try { raw = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch { raw = null; }
-  const s = freshState();
-  if (!raw) return s;
-  try {
-    Object.assign(s.vessel, raw.vessel || {});
-    s.vessel.look = { ...DEFAULT_LOOK };
-    for (const k of Object.keys(LOOK)) if (LOOK[k].includes(raw.vessel?.look?.[k])) s.vessel.look[k] = raw.vessel.look[k];
-    const lo = raw.vessel?.loadout || {};
-    s.vessel.loadout = {
-      weapon: WEAPONS[lo.weapon] ? lo.weapon : DEFAULT_LOADOUT.weapon,
-      spell: SPELLS[lo.spell] ? lo.spell : DEFAULT_LOADOUT.spell,
-      cloak: CLOAKS[lo.cloak] && !CLOAKS[lo.cloak].hidden ? lo.cloak : DEFAULT_LOADOUT.cloak,
-    };
-    const params = raw.mind?.params && decodeParams(raw.mind.params);
-    if (params) {
-      s.mind = { params, opt: decodeOpt(raw.mind.opt), rounds: raw.mind.rounds || 0, born: raw.mind.born || Date.now(), trainedWith: raw.mind.trainedWith || {} };
+  const { arena, ...settings } = raw?.settings || {};
+  let activeSlot = 0;
+  const slots = [];
+  if (Array.isArray(raw?.slots)) {
+    for (const [index, slot] of raw.slots.slice(0, MAX_VESSELS).entries()) {
+      if (!slot?.vessel) continue;
+      if (index === raw.activeSlot) activeSlot = slots.length;
+      slots.push(readVessel(slot));
     }
-    s.praise = { ...DEFAULT_PRAISE, ...(raw.praise || {}) };
-    s.rules = cleanRules(raw.rules);
-    if (Array.isArray(raw.cards)) s.cards = raw.cards.slice(0, MAX_CARDS).map(cardFrom);
-    s.training = { ...s.training, ...(raw.training || {}), settings: { ...DEFAULT_SETTINGS, ...(raw.training?.settings || {}) } };
-    // The coach is gone: keep the partners it had picked so training carries on the same.
-    if ('coach' in s.training) {
-      const stages = [['straw'], ['straw', 'wander'], ['wander', 'brawler'], ['wander', 'brawler', 'hexer'], ['brawler', 'hexer', 'mirror']];
-      if (s.training.coach) {
-        const picked = stages[Math.min(stages.length - 1, s.training.coachStage || 0)];
-        s.training.partners = [...picked, ...s.training.partners.filter((p) => p.startsWith('echo:'))];
-      }
-      delete s.training.coach; delete s.training.coachStage; delete s.training.coachRounds;
+  } else if (raw?.vessel) {
+    slots.push(readVessel(raw, arena));
+    const echoes = Array.isArray(raw.echoes) ? raw.echoes : [];
+    for (const echo of echoes) {
+      if (slots.length >= MAX_VESSELS) break;
+      if (echo && echo.source !== 'rival' && readParams(echo.params)) slots.push(readLegacyEcho(echo, arena));
     }
-    // History only makes sense for the mind it was recorded with.
-    s.history = params && Array.isArray(raw.history) ? raw.history : [];
-    s.echoes = (raw.echoes || []).map((e) => ({ ...e, params: decodeParams(e.params) })).filter((e) => e.params);
-    s.record = { ...s.record, ...(raw.record || {}) };
-    s.progress = { ...s.progress, ...(raw.progress || {}) };
-    s.settings = { ...s.settings, ...(raw.settings || {}) };
-    s.seenIntro = !!raw.seenIntro;
-  } catch (err) {
-    console.warn('Could not read the saved vessel; starting fresh.', err);
-    return freshState();
   }
-  return s;
+  return {
+    slots: slots.length ? slots : [freshVessel()],
+    activeSlot,
+    record: { wins: 0, losses: 0, draws: 0, ...raw?.record },
+    progress: { xp: 0, ...raw?.progress },
+    settings: { sound: true, shake: 1, autoPlay: true, queueMode: 'duel', ...settings },
+    seenIntro: !!raw?.seenIntro,
+  };
+}
+
+function encodeVessel(slot) {
+  const { vessel, mind, praise, rules, cards, training, history } = slot;
+  return {
+    vessel,
+    mind: { ...mind, params: encodeParams(mind.params), opt: encodeOpt(mind.opt) },
+    praise,
+    rules,
+    cards,
+    training,
+    history: history.slice(-600),
+  };
 }
 
 let saveTimer = 0;
@@ -103,14 +154,8 @@ export function saveState(s, soon = false) {
   const write = () => {
     saveTimer = 0;
     const out = {
-      vessel: s.vessel,
-      mind: { params: encodeParams(s.mind.params), opt: encodeOpt(s.mind.opt), rounds: s.mind.rounds, born: s.mind.born, trainedWith: s.mind.trainedWith },
-      praise: s.praise,
-      rules: s.rules,
-      cards: s.cards,
-      training: s.training,
-      history: s.history.slice(-600),
-      echoes: s.echoes.map((e) => ({ ...e, params: encodeParams(e.params) })),
+      slots: s.slots.map(encodeVessel),
+      activeSlot: s.activeSlot,
       record: s.record,
       progress: s.progress,
       settings: s.settings,
@@ -131,6 +176,9 @@ export function saveState(s, soon = false) {
 export function resetMind(s) {
   s.mind = freshMind();
   s.history = [];
+  s.lastRound = null;
+  s.lastObey = null;
+  s.praiseChanged = false;
 }
 
 // A new card starts out behaving like the vessel usually does.
@@ -155,7 +203,7 @@ export function vesselForFight(s) {
     look: s.vessel.look,
     loadout: s.vessel.loadout,
     rules: s.rules,
-    cards: s.cards.map((c) => ({ name: c.name, sigil: c.sigil, target: c.target, rules: c.rules })),
+    cards: s.cards.map((c) => ({ name: c.name, sigil: c.sigil, target: c.target, rules: c.rules, practice: c.practice })),
     params: encodeParams(s.mind.params),
     rounds: s.mind.rounds,
   };

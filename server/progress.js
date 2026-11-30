@@ -3,8 +3,22 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { accountId, onlineAccount } from './accounts.js';
 import { decodeParams } from '../public/js/sim/brain.js';
+import { MAX_VESSELS } from '../public/js/store.js';
 
 const MAX_SAVE_BYTES = 8 * 1024 * 1024;
+
+function validVessel(slot) {
+  const params = slot?.mind?.params;
+  return slot?.vessel && typeof params === 'string' && decodeParams(params);
+}
+
+function validSave(save) {
+  if (!save?.progress) return false;
+  if (!Array.isArray(save.slots)) return validVessel(save);
+  return save.slots.length > 0 && save.slots.length <= MAX_VESSELS
+    && Number.isInteger(save.activeSlot) && save.activeSlot >= 0 && save.activeSlot < save.slots.length
+    && save.slots.every(validVessel);
+}
 
 function readProgress(file) {
   try { return JSON.parse(readFileSync(file, 'utf8')); }
@@ -40,7 +54,7 @@ export async function handleProgress(req, res, dataDir) {
   let save;
   try {
     save = JSON.parse(Buffer.concat(chunks).toString());
-    if (!save?.vessel || !save.progress || !decodeParams(save.mind?.params)) return res.writeHead(400).end();
+    if (!validSave(save)) return res.writeHead(400).end();
   } catch {
     return res.writeHead(400).end();
   }

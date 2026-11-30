@@ -2,11 +2,10 @@
 // drives the shared animation loop.
 
 import { initAccount } from './account.js';
-import { loadState, saveState } from './store.js';
+import { freshVessel, loadState, MAX_VESSELS, saveState } from './store.js';
 import { initAudio, setSound } from './audio.js';
 import { portrait } from './render/art.js';
 import { Trainer } from './train/trainer.js';
-import { headRules } from './sim/rules.js';
 import { XP, UNLOCKS, levelFor, levelXp, unlockLevel } from './sim/constants.js';
 import { unlockName } from './ui/names.js';
 
@@ -24,21 +23,26 @@ const app = {
   active: null,
   toast,
   save(soon = false) { saveState(state, soon); },
-  // Freezes a copy of the current mind as an echo.
-  saveEcho(source = 'echo') {
-    const s = state;
-    const id = Math.random().toString(36).slice(2, 8);
-    const name = `${s.vessel.name} at ${fmt(s.mind.rounds)}`;
-    const sk = app.trainer.lastSkills;
-    s.echoes.push({
-      id, name, source, at: Date.now(), rounds: s.mind.rounds,
-      params: s.mind.params.slice(), loadout: { ...s.vessel.loadout }, look: { ...s.vessel.look },
-      rules: headRules(s.rules, s.cards),
-      skills: sk ? { koRate: sk.koRate, ratio: sk.ratio, aim: sk.aim, accuracy: sk.accuracy, dodge: sk.dodge } : null,
-      curve: s.history.slice(-48).map((p) => p.fit),
-    });
+  get character() { return state.slots[state.activeSlot]; },
+  selectSlot(index) {
+    if (!state.slots[index]) return;
+    app.trainer.stop();
+    state.activeSlot = index;
     app.save();
-    return s.echoes[s.echoes.length - 1];
+    app.refreshChip();
+    screens.draft.characterChanged();
+    screens.fight.characterChanged();
+  },
+  createSlot() {
+    if (state.slots.length >= MAX_VESSELS) return;
+    state.slots.push(freshVessel(state.slots));
+    app.selectSlot(state.slots.length - 1);
+  },
+  deleteSlot() {
+    if (state.slots.length <= 1) return;
+    app.trainer.stop();
+    state.slots.splice(state.activeSlot, 1);
+    app.selectSlot(Math.min(state.activeSlot, state.slots.length - 1));
   },
   get level() { return levelFor(state.progress.xp); },
   unlocked(kind, id) { return unlockLevel(kind, id) <= levelFor(state.progress.xp); },
@@ -60,11 +64,12 @@ const app = {
     return amount;
   },
   refreshChip() {
+    const { vessel, mind } = app.character;
     const host = $('#chip-portrait');
     host.innerHTML = '';
-    host.append(portrait(state.vessel.look, state.vessel.loadout, 42, 42, { scale: 0.62, feet: -6, weapon: false }));
-    $('#chip-name').textContent = state.vessel.name;
-    $('#chip-mind').textContent = state.mind.rounds ? `Mind: ${fmt(state.mind.rounds)} rounds` : 'A fresh mind';
+    host.append(portrait(vessel.look, vessel.loadout, 42, 42, { scale: 0.62, feet: -6, weapon: false }));
+    $('#chip-name').textContent = vessel.name;
+    $('#chip-mind').textContent = mind.rounds ? `Mind: ${fmt(mind.rounds)} ${mind.rounds === 1 ? 'round' : 'rounds'}` : 'A fresh mind';
     const xp = state.progress.xp, lv = levelFor(xp);
     const k = (xp - levelXp(lv)) / Math.max(1, levelXp(lv + 1) - levelXp(lv));
     $('#chip-lv').textContent = lv;
@@ -147,5 +152,5 @@ requestAnimationFrame(loop);
 if (!state.seenIntro) {
   state.seenIntro = true;
   app.save(true);
-  setTimeout(() => toast('Draft your vessel, then teach its mind in Train. It starts out knowing nothing, not even how to walk.', 6000), 600);
+  setTimeout(() => toast('Make a vessel in Draft, then teach its mind in Train. Each vessel has its own save slot.', 6000), 600);
 }

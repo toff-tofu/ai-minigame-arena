@@ -4,12 +4,10 @@
 // better ones. The live mind's weights change in place.
 
 import { planRound, planObedience, sampleNoise, shapeScores, esUpdate, lessonFor } from '../sim/es.js';
-import { readSkills, addStats, emptyStats } from '../sim/episode.js';
+import { readSkills } from '../sim/episode.js';
 import { makeRng } from '../sim/rng.js';
 import { MAX_CARDS, XP } from '../sim/constants.js';
 import { headRules } from '../sim/rules.js';
-
-const AUTO_ECHO_EVERY = 1000;
 
 const PROBE_SEEDS = [101, 202, 303, 404, 505, 606];
 const OBEY_SEEDS = [9001, 9002, 9003, 9004, 9005, 9006];
@@ -25,8 +23,6 @@ export class Trainer {
     this.nextJob = 1;
     this.listeners = new Set();
     this.rate = 0;
-    this.boutsTried = 0;
-    this.lastObey = null;
   }
 
   on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
@@ -40,7 +36,7 @@ export class Trainer {
     });
   }
 
-  // Spins up a pool of workers; training and echo tests each own theirs.
+  // Spins up the training worker pool.
   makeWorkers(limit = 8) {
     const n = Math.max(1, Math.min(limit, (navigator.hardwareConcurrency || 4) - 1));
     return Array.from({ length: n }, () => {
@@ -71,6 +67,7 @@ export class Trainer {
     this.workers = [];
     for (const job of this.jobs.values()) job.reject(new Error('Training stopped'));
     this.jobs.clear();
+    this.rate = 0;
     this.emit('state', false);
   }
 
@@ -95,18 +92,16 @@ export class Trainer {
         lastT = now;
       }
       // A short pause between rounds keeps the sandbox watchable and the machine cool.
-      const delay = PACE_DELAY[this.app.state.training.pace] ?? 120;
+      const delay = PACE_DELAY[this.app.character.training.pace] ?? 120;
       if (delay) await new Promise((r) => setTimeout(r, delay));
     }
   }
 
   // Everything workers need that doesn't change between experiments.
   sharedFor(theta) {
-    const s = this.app.state;
+    const s = this.app.character;
     const profiles = [s.praise];
     for (let i = 0; i < MAX_CARDS; i++) profiles.push(s.cards[i]?.praise || s.praise);
-    const echoes = {};
-    for (const e of s.echoes) echoes[e.id] = { params: e.params, loadout: e.loadout, look: e.look, name: e.name, rules: e.rules || null };
     return {
       theta,
       spec: { name: s.vessel.name, look: s.vessel.look, loadout: s.vessel.loadout },
@@ -116,69 +111,27 @@ export class Trainer {
       rules: headRules(s.rules, s.cards),
       duration: s.training.settings.duration,
       ring: s.training.settings.ring,
-      echoes,
     };
   }
 
   partners() {
-    const s = this.app.state;
-    const ids = new Set(s.echoes.map((e) => `echo:${e.id}`));
-    const list = s.training.partners.filter((p) => !p.startsWith('echo:') || ids.has(p));
+    const list = this.app.character.training.partners;
     return list.length ? list : ['straw'];
-  }
-
-  // Keeps an echo every so often, so there is always something to go back to.
-  autoEcho() {
-    const s = this.app.state;
-    if (!s.training.autoEcho || s.mind.rounds % AUTO_ECHO_EVERY !== 0) return;
-    const autos = s.echoes.filter((e) => e.source === 'auto');
-    if (autos.length >= 3) {
-      const old = autos[0];
-      s.echoes.splice(s.echoes.indexOf(old), 1);
-      s.training.partners = s.training.partners.filter((p) => p !== `echo:${old.id}`);
-    } else if (s.echoes.length >= 8) return;
-    this.app.saveEcho('auto');
-    this.emit('echo', null);
-  }
-
-  // Fights the current mind against an echo on fresh seeds. Returns a tally.
-  async testEcho(echo, bouts = 12) {
-    const s = this.app.state;
-    const base = this.sharedFor(s.mind.params.slice());
-    const seeds = Array.from({ length: bouts }, (_, i) => 70001 + i * 13);
-    // Borrow the training pool if it is running; otherwise use a short-lived one.
-    const own = !this.workers.length;
-    const pool = own ? this.makeWorkers(3) : this.workers;
-    const W = pool.length;
-    const jobs = seeds.map((seed, i) => this.run(pool[i % W], { ...base, rotation: [], eps: new Float32Array(0), curiosity: 0, duration: 20 }, [
-      { pair: -3, sign: 0, hold: -1, seeds: [seed], partners: [`echo:${echo.id}`] },
-    ]));
-    const out = { wins: 0, losses: 0, draws: 0, stats: emptyStats() };
-    let results;
-    try { results = await Promise.all(jobs); } finally { if (own) for (const w of pool) w.terminate(); }
-    for (const [r] of results) {
-      const st = r.stats;
-      addStats(out.stats, st);
-      if (st.ko || (!st.died && st.dealt > st.taken + 4)) out.wins++;
-      else if (st.died || st.taken > st.dealt + 4) out.losses++;
-      else out.draws++;
-    }
-    return out;
   }
 
   // How many of the pool's workers a round uses. Idle workers cost nothing, so
   // the pace decides how much of the machine training takes.
   activeWorkers(pool) {
-    const pace = this.app.state.training.pace;
+    const pace = this.app.character.training.pace;
     const k = pace === 'full' ? pool.length : pace === 'watch' ? 1 : Math.min(2, pool.length);
     return pool.slice(0, Math.max(1, k));
   }
 
   async round(pool) {
     const workers = this.activeWorkers(pool);
-    const s = this.app.state;
+    const s = this.app.character;
     const mind = s.mind;
-    const settings = s.training.settings;
+    const settings = { ...s.training.settings };
     const theta = mind.params;
     const n = theta.length;
     const base = this.sharedFor(theta.slice());
@@ -202,7 +155,7 @@ export class Trainer {
     jobs.push(this.run(probeWorker, { ...base, eps: new Float32Array(0), curiosity: settings.curiosity }, [probeTask]));
 
     // Every so often, test how well each practiced card is obeyed.
-    const obeyDue = base.rotation.length && (mind.rounds % 12 === 0 || !this.lastObey);
+    const obeyDue = base.rotation.length && (mind.rounds % 12 === 0 || !s.lastObey);
     if (obeyDue) {
       const ot = planObedience(partners, base.rotation, OBEY_SEEDS, base.places);
       ot.forEach((t, i) => jobs.push(this.run(workers[i % W], { ...base, eps: new Float32Array(0), curiosity: settings.curiosity }, [t])));
@@ -223,7 +176,7 @@ export class Trainer {
     const moved = esUpdate(theta, mind.opt, eps, pairs, ranks, { ...settings, frozen });
     mind.rounds += 1;
     mind.trainedWith = { weapon: s.vessel.loadout.weapon, spell: s.vessel.loadout.spell };
-    this.boutsTried += pairs * 2 * settings.bouts;
+    mind.boutsTried += pairs * 2 * settings.bouts;
 
     const experiments = results.filter((r) => r.sign !== 0);
     const lesson = lessonFor(experiments);
@@ -241,18 +194,16 @@ export class Trainer {
       const old = s.history.slice(0, -600).filter((_, i) => i % 2 === 0);
       s.history = [...old, ...keep];
     }
-    if (obey.length) this.lastObey = { round: mind.rounds, results: obey };
-    this.lastSkills = skills;
-    if (this.praiseChanged) point.note = 'praise';
-    this.praiseChanged = false;
-    this.autoEcho();
+    if (obey.length) s.lastObey = { round: mind.rounds, results: obey };
+    if (s.praiseChanged) point.note = 'praise';
+    s.praiseChanged = false;
     this.app.gainXp(XP.round, 'train');
 
     this.app.save(true);
     this.emit('round', {
       round: mind.rounds, probe, skills, lesson, moved,
       experiments: experiments.map((r) => ({ pair: r.pair, sign: r.sign, fitness: r.fitness })),
-      obey: obey.length ? this.lastObey : null,
+      obey: obey.length ? s.lastObey : null,
     });
   }
 }
