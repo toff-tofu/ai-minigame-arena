@@ -14,41 +14,39 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 
 ## How it plays
 
-**Draft.** Pick a weapon, a spell and a cloak, all shown as tarot cards, and dress the vessel. Every vessel has five hearts.
+**Draft.** Pick a weapon, a spell and a cloak, all shown as tarot cards, then dress the vessel: animal (lamb, fox, cat, hare, owl, frog, bat), horns, ears, eyes, mark, fur and cloak dye. Every vessel has eight hearts. Locked cards show the level that unlocks them.
 
-- Weapons: the **sword** cuts three times and the third cut shoves. The **hammer** swings twice, and its second swing cracks the ground. The **dagger** stabs four times and darts forward with each stab.
-- Spells: **Blast** charges, then fires a long beam. **Bloom** marks the ground, and thorns erupt there a moment later. **Wall** raises stone that blocks steps, cuts and beams. **Dash** is an untouchable ram.
-- Cloaks: **Moth** rolls farther. **Thorn** cuts back anyone who cuts it. **Ember** refills spirit faster. **Bell** is hard to shove.
+- Weapons: the **sword** cuts three times and the third cut shoves. The **hammer** swings twice and cracks the ground. The **dagger** stabs four times, darting forward. The **scythe** reaps twice, and the second reap spins all the way around. The **spear** thrusts three times from far away, but only straight ahead.
+- Spells: **Blast** fires a long beam. **Bloom** marks the ground and thorns erupt. **Wall** raises stone that blocks steps, cuts and beams. **Dash** is an untouchable ram. **Seekers** looses three wisps that curve after the foe. **Grasp** drags whoever it catches to your feet. **Mend** heals, if nothing interrupts it.
+- Cloaks: **Moth** rolls farther. **Thorn** cuts back. **Ember** refills spirit faster. **Bell** is hard to shove. **Raven** gets spirit back from every dodge. **Bone** blunts hits but walks slower. **Tide** mends slowly when unhurt. **Star** makes spells cheaper. **Ash** shrugs off the closing dark.
 
-**Train.** A fresh mind knows nothing. It spins, wanders into the dark and swings at air. Press **Start training** and it begins to experiment. Each round it tries dozens of slightly different copies of itself against your chosen sparring partners. Copies that earn more praise pull the mind toward them. The live sandbox always shows the current mind, so you can watch it learn to walk, aim, close in, swing, roll through attacks and use its spell.
+**Progress.** Training rounds (up to 400 XP a day), practice fights and online fights earn XP, and winning earns more. Each level unlocks weapons, spells, cloaks, animals, cosmetics or arenas. The path of unlocks sits at the bottom of the Look panel, and your level shows by your name in the top bar.
 
-You shape what it learns:
+**Train.** A fresh mind knows nothing. Press **Start training** and it begins to experiment: each round it tries dozens of slightly different copies of itself against sparring partners, and the copies that earn more praise pull the mind toward them.
 
-- **Sparring partners.** The straw dummy, a wanderer, a sword brawler, a beam-casting hexer, a mirror of its own mind, echoes of its past self, and rivals you have fought.
-- **What earns praise.** Sliders for landing hits, avoiding hits, facing the foe, closing in, keeping distance, dodging, spell hits, staying inside the ring, holding the center, winning and careful swings.
-- **Playbook.** Up to four strategy cards. Each card is its own set of praise, and each gets its own output head in the network, so learning a card never overwrites the vessel's usual habits. Mark a card **Needs a place** and you choose a spot on the ground when you call it. In training, markers appear at random spots so the mind learns to follow any place you pick. "Hold here" keeps the vessel near the spot. "Drive there" pushes the foe toward it, for example into the closing dark.
-- **How it learns.** Curiosity sets how different each experiment is. Learning pace sets how far each round moves the mind. You can also set experiments per round, bouts per experiment, bout length, and whether to practice with the closing ring.
-- **Mind and Reflexes.** The Mind view shows the live network firing during the sandbox bout. The Reflexes grid wires each sense straight to each action; drag a cell to change its weight by hand.
-- **Card drills.** Every dozen rounds the mind fights a few bouts holding each card. This tab compares its behavior with its usual self, so you can see which cards it actually obeys.
-- **Echoes.** Save a frozen copy of the mind, spar against it, or bring it back if training goes somewhere you don't like.
+- **Coach.** By default a coach picks sparring partners for you and moves on as the mind improves, from the straw dummy to its own mirror. Turn it off under How it learns to pick partners yourself.
+- **Goals and praise.** One-click goals (Brawl, Close in, Run, Kite, Duel, Hold ground), then fine-tune grouped sliders. Weapon hits and spell hits are separate, so you can switch either off. A ribbon shows what the mind chases most.
+- **Strict rules.** Hard limits the mind can never break, in training or fights: never swing, swing only in reach, cast only on target, roll only to dodge, lock on the foe, never back off, never close in, stay by the marker, never enter the dark.
+- **Playbook.** Up to four strategy cards, each with its own goals, rules and output head in the network. A card's marker can go to a spot you pick, where the vessel stands, the center, behind the foe, or the dark behind the foe.
+- **Advice.** When the mind struggles, a note suggests a one-click fix.
+- **Views.** A learning curve (score, plus damage dealt and taken), the live network, a reflex grid you can edit by dragging, scrolling or the arrow keys, card drills that check obedience, and an Echoes shelf of frozen minds you can spar with, test against, rename or bring back. An echo is kept automatically every 200 rounds.
 
-**Fight.** Both vessels enter with the minds they have now. Each gets one life. The ring of darkness starts closing after 20 seconds and burns anyone outside it. Time runs out at 90 seconds. If health is tied, the ring collapses completely for sudden death.
+**Fight.** One life each, a ring of darkness that starts closing at 30 seconds, and a 120-second limit with sudden death on a tie.
 
-During the fight, press **1** to **4** or click a card to call it, and press **0** to let the vessel fight its usual way. For a card that needs a place, click the ground to plant its marker. If you press the card's key while pointing at the ring, the marker goes under the cursor. Click the ground again to move it. Esc cancels.
-
-You can play in three ways:
-
-- **Find an opponent** matches you with anyone else who is waiting.
-- **Invite a friend** gives you a four-letter code for a friend to join with.
-- **Practice against a rival** fights one of four house rivals on your own device. Rivals call their own cards too.
+- **The gate** queues you for a **duel** or a **pair fight** (two against two). With automatic queueing on, Relay looks for a fight whenever it is open. When one starts, a banner lets you jump in and call cards.
+- **Parties.** Start a party and share its code so a friend can fight beside you.
+- **Ladder.** Rated fights move an Elo rating with tiers from Ash to Eclipse. Your record, win rate, knockouts, damage per fight and recent fights sit beside the top 25.
+- **Practice and friendly duels.** Six house rivals and unrated invite codes. Pick an unlocked arena for practice and training: Moss grove, Bone crypt, Frost hollow, Ember shrine or Witch bog.
+- Press **1** to **4** to call a card and **0** to fight as usual. Cards with a picked spot wait for a click on the ground.
 
 ## How it works
 
 - `public/js/sim/` is the game itself, plain JavaScript with no DOM. It covers the fixed 60 Hz fight simulation, the mind (a small neural network with per-card output heads and a reflex grid), scripted partners, the reward shaping and the deathmatch rules. The same files run in the page, in Web Workers and on the server.
 - Training uses evolution strategies. Experiments come in mirrored pairs and share bouts, so each comparison is fair. They are ranked per bout, and the mind is updated with Adam. The work is split across a pool of Web Workers, so it runs many times faster than real time.
 - `public/js/render/` draws everything procedurally on a 2D canvas: the 3/4 camera, depth-sorted vessels and props, ink splatters that stay on the floor, hitstop, trauma-based screen shake and particles.
-- `server/` serves the game and referees online fights. It uses a small built-in WebSocket implementation, so it needs no dependencies. The server runs both minds and streams state to both players. Players only send card calls and marker spots.
-- `npm test` checks determinism, learning progress, a full deathmatch and a real two-player online match.
+- `server/` serves the game, runs matchmaking (duels, pair fights, parties) and referees online fights with a small built-in WebSocket implementation. It runs every mind and streams state to the players, who only send card calls and marker spots. Ratings live in `server/data/ladder.json`; set `RELAY_DATA` to keep them elsewhere.
+- The mind sees 52 senses, including the foe's aim, reach, spirit and stagger, its own last steps, the ring's progress, and allies and a second foe in pair fights. It has two hidden layers of 32 and 24.
+- `npm test` checks determinism, learning, strict rules, card markers, cloaks, one-on-one and two-on-two matches, and real online duels and party fights.
 - `npm run pretrain` retrains the house rivals in `public/rivals/`.
 
 Saves live in your browser's local storage.

@@ -14,5 +14,13 @@
   {
     "id": "nettle",
     "file": "nettle.json"
+  },
+  {
+    "id": "hollow",
+    "file": "hollow.json"
+  },
+  {
+    "id": "gloam",
+    "file": "gloam.json"
   }
 ]

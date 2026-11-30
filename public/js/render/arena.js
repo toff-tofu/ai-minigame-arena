@@ -4,7 +4,7 @@
 // network snapshot view) and never changes it.
 
 import { ARENA_R, EDGE_R, BODY_R, ROLL, WEAPONS, SPELLS, DEFAULT_LOOK } from '../sim/constants.js';
-import { drawVessel, drawSigil, INK, BONE, BLOOD, CANDLE, WISP, SIDE, TILT, alpha, mix } from './art.js';
+import { drawVessel, drawSigil, shade3, cloud, taper, bez, INK, BONE, BLOOD, CANDLE, WISP, SIDE, TILT, alpha, mix } from './art.js';
 import { Fx } from './fx.js';
 import { play } from '../audio.js';
 import { makeRng } from '../sim/rng.js';
@@ -23,9 +23,43 @@ function lerpAngle(a, b, k) {
 
 // ---------------------------------------------------------------- static scene
 
-let scene = null;
-function buildScene() {
-  if (scene) return scene;
+// Each arena is a palette plus a mix of props. They share the ritual ring.
+export const THEMES = {
+  grove: {
+    floor: ['#41594b', '#34483f', '#25332e'], patch: ['rgba(30,44,38,0.35)', 'rgba(90,120,96,0.18)'], speck: ['rgba(22,32,28,0.5)', 'rgba(150,180,140,0.22)'],
+    flat: '#5d5866', flame: CANDLE, leaf: ['#1d2a24', '#27392f', '#35503f'], trunk: '#2a2030', grass: ['#2e4136', '#6c8a68'], moss: '#4a6646', stone: ['#5b5468', '#3f384d', '#7a7287'],
+    props: { tree: 40, bush: 14, mushroom: 16, skull: 4, tuft: 300, stone: 7 },
+  },
+  crypt: {
+    floor: ['#4d4753', '#3c3644', '#28232f'], patch: ['rgba(26,20,30,0.35)', 'rgba(140,130,150,0.12)'], speck: ['rgba(20,14,24,0.5)', 'rgba(200,190,210,0.12)'],
+    flat: '#615a6c', flame: '#f4c56a', leaf: ['#221c27', '#2b2333', '#382e42'], trunk: '#251c2b', grass: ['#2c2632', '#5e5468'], moss: '#4d5a4a', stone: ['#6a6374', '#48414f', '#8b8496'],
+    tiles: true, bare: true,
+    props: { tree: 14, grave: 16, skull: 16, bones: 12, tuft: 60, stone: 8 },
+  },
+  frost: {
+    floor: ['#8b9fae', '#6f8396', '#475769'], patch: ['rgba(50,64,84,0.22)', 'rgba(230,240,248,0.14)'], speck: ['rgba(40,54,70,0.35)', 'rgba(240,248,255,0.35)'],
+    flat: '#5f6f82', flame: '#9fe8ff', leaf: ['#3e5060', '#53677a', '#6e8599'], trunk: '#3a3444', grass: ['#7d8f9e', '#e8f2f6'], moss: '#d8e6ee', stone: ['#8796a6', '#5d6b7c', '#c8d6e2'],
+    bare: true, snow: true,
+    props: { tree: 30, crystal: 16, tuft: 120, stone: 9, skull: 2 },
+  },
+  ember: {
+    floor: ['#4b3431', '#392725', '#231817'], patch: ['rgba(20,10,10,0.4)', 'rgba(160,80,50,0.14)'], speck: ['rgba(16,8,8,0.5)', 'rgba(255,150,90,0.18)'],
+    flat: '#5e4a48', flame: '#ff8a3a', leaf: ['#2a1b1c', '#3a2424', '#4c2d2a'], trunk: '#21171a', grass: ['#3b2724', '#8a5a40'], moss: '#6b3a2a', stone: ['#5a4646', '#3a2a2c', '#7b6260'],
+    bare: true, cracks: true,
+    props: { tree: 16, stone: 12, skull: 6, tuft: 70, brazier: 6 },
+  },
+  bog: {
+    floor: ['#3f4c36', '#313c2b', '#1f281d'], patch: ['rgba(20,30,18,0.4)', 'rgba(110,140,90,0.15)'], speck: ['rgba(16,24,14,0.5)', 'rgba(150,170,110,0.2)'],
+    flat: '#555a52', flame: '#c6f07a', leaf: ['#1b261c', '#243323', '#30442e'], trunk: '#2a2226', grass: ['#2c3c26', '#7c9a5c'], moss: '#5c7a48', stone: ['#575f55', '#3a4039', '#788374'],
+    pools: true,
+    props: { tree: 44, bush: 18, mushroom: 34, reed: 60, tuft: 220, stone: 5 },
+  },
+};
+
+const scenes = new Map();
+function buildScene(id = 'grove') {
+  const T = THEMES[id] || THEMES.grove;
+  if (scenes.has(id)) return scenes.get(id);
   const rng = makeRng(1337);
   const size = Math.round(FLOOR_HALF * 2 * FLOOR_SCALE);
   const floor = document.createElement('canvas');
@@ -36,25 +70,67 @@ function buildScene() {
 
   g.fillStyle = '#17121c';
   g.fillRect(0, 0, size, size);
-  // Mossy clearing.
   const base = g.createRadialGradient(W(0), W(0), S(40), W(0), W(0), S(EDGE_R + 30));
-  base.addColorStop(0, '#41594b');
-  base.addColorStop(0.75, '#34483f');
-  base.addColorStop(1, '#25332e');
+  base.addColorStop(0, T.floor[0]);
+  base.addColorStop(0.75, T.floor[1]);
+  base.addColorStop(1, T.floor[2]);
   g.fillStyle = base;
   g.beginPath(); g.arc(W(0), W(0), S(EDGE_R + 26), 0, TAU); g.fill();
-  // Patches and specks.
   g.save();
   g.beginPath(); g.arc(W(0), W(0), S(EDGE_R + 26), 0, TAU); g.clip();
+  if (T.tiles) {
+    // Worn flagstones, each a little different.
+    for (let y = -EDGE_R - 40; y < EDGE_R + 40; y += 46) {
+      const off = ((y / 46) & 1) * 23;
+      for (let x = -EDGE_R - 60 + off; x < EDGE_R + 60; x += 46) {
+        const w = rng.range(40, 45), h = rng.range(40, 44);
+        g.fillStyle = mix(T.flat, '#1a1420', rng.range(0.35, 0.6));
+        g.beginPath(); g.roundRect(W(x), W(y), S(w), S(h), S(3)); g.fill();
+        g.fillStyle = 'rgba(255,240,230,0.04)';
+        g.fillRect(W(x + 2), W(y + 2), S(w - 6), S(3));
+      }
+    }
+  }
   for (let i = 0; i < 70; i++) {
     const a = rng.range(0, TAU), r = Math.sqrt(rng.next()) * EDGE_R;
-    g.fillStyle = rng.chance(0.5) ? 'rgba(30,44,38,0.35)' : 'rgba(90,120,96,0.18)';
+    g.fillStyle = rng.chance(0.5) ? T.patch[0] : T.patch[1];
     g.beginPath(); g.ellipse(W(Math.cos(a) * r), W(Math.sin(a) * r), S(rng.range(18, 60)), S(rng.range(12, 40)), rng.range(0, 3), 0, TAU); g.fill();
   }
   for (let i = 0; i < 5000; i++) {
     const a = rng.range(0, TAU), r = Math.sqrt(rng.next()) * (EDGE_R + 20);
-    g.fillStyle = rng.chance(0.55) ? 'rgba(22,32,28,0.5)' : 'rgba(150,180,140,0.22)';
+    g.fillStyle = rng.chance(0.55) ? T.speck[0] : T.speck[1];
     g.fillRect(W(Math.cos(a) * r), W(Math.sin(a) * r), S(rng.range(1, 2.6)), S(rng.range(1, 2.6)));
+  }
+  if (T.pools) {
+    for (let i = 0; i < 12; i++) {
+      const a = rng.range(0, TAU), r = rng.range(200, EDGE_R - 30);
+      const x = W(Math.cos(a) * r), y = W(Math.sin(a) * r), rx = S(rng.range(26, 60)), ry = rx * rng.range(0.5, 0.75);
+      g.fillStyle = '#16201a';
+      g.beginPath(); g.ellipse(x, y, rx + S(3), ry + S(3), 0, 0, TAU); g.fill();
+      g.fillStyle = '#23342c';
+      g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, TAU); g.fill();
+      g.strokeStyle = 'rgba(200,240,190,0.22)'; g.lineWidth = S(1.5);
+      g.beginPath(); g.ellipse(x - rx * 0.2, y - ry * 0.3, rx * 0.5, ry * 0.25, 0, Math.PI * 1.1, Math.PI * 1.8); g.stroke();
+    }
+  }
+  if (T.snow) {
+    for (let i = 0; i < 40; i++) {
+      const a = rng.range(0, TAU), r = Math.sqrt(rng.next()) * EDGE_R;
+      g.fillStyle = 'rgba(235,244,250,0.14)';
+      g.beginPath(); g.ellipse(W(Math.cos(a) * r), W(Math.sin(a) * r), S(rng.range(20, 70)), S(rng.range(8, 22)), rng.range(-0.3, 0.3), 0, TAU); g.fill();
+    }
+  }
+  if (T.cracks) {
+    // Glowing seams in the ash.
+    g.lineCap = 'round';
+    for (let i = 0; i < 26; i++) {
+      let a = rng.range(0, TAU), r = rng.range(60, EDGE_R - 20);
+      let x = Math.cos(a) * r, y = Math.sin(a) * r;
+      g.beginPath(); g.moveTo(W(x), W(y));
+      for (let k = 0; k < 6; k++) { a += rng.range(-0.9, 0.9); x += Math.cos(a) * rng.range(12, 28); y += Math.sin(a) * rng.range(12, 28); g.lineTo(W(x), W(y)); }
+      g.strokeStyle = 'rgba(255,120,50,0.18)'; g.lineWidth = S(7); g.stroke();
+      g.strokeStyle = 'rgba(255,170,80,0.55)'; g.lineWidth = S(1.8); g.stroke();
+    }
   }
   // Flat stones.
   for (let i = 0; i < 26; i++) {
@@ -62,9 +138,9 @@ function buildScene() {
     const x = W(Math.cos(a) * r), y = W(Math.sin(a) * r), rx = S(rng.range(8, 20)), ry = rx * rng.range(0.6, 0.9);
     g.fillStyle = 'rgba(20,16,26,0.45)';
     g.beginPath(); g.ellipse(x + S(2), y + S(3), rx, ry, 0, 0, TAU); g.fill();
-    g.fillStyle = '#5d5866';
+    g.fillStyle = T.flat;
     g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, TAU); g.fill();
-    g.fillStyle = 'rgba(255,240,220,0.08)';
+    g.fillStyle = 'rgba(255,240,220,0.1)';
     g.beginPath(); g.ellipse(x - rx * 0.2, y - ry * 0.25, rx * 0.6, ry * 0.45, 0, 0, TAU); g.fill();
   }
   g.restore();
@@ -76,7 +152,6 @@ function buildScene() {
   g.lineWidth = S(2);
   g.beginPath(); g.arc(W(0), W(0), S(ARENA_R - 10), 0, TAU); g.stroke();
   g.beginPath(); g.arc(W(0), W(0), S(ARENA_R + 2), 0, TAU); g.stroke();
-  // Runes around the ring.
   g.strokeStyle = 'rgba(30,20,34,0.6)';
   g.lineWidth = S(2.2);
   g.lineCap = 'round';
@@ -93,7 +168,6 @@ function buildScene() {
     if (k === 2) { g.moveTo(W(cx + ux * 4), W(cy + uy * 4)); g.lineTo(W(cx - vx * 3.5), W(cy - vy * 3.5)); }
     g.stroke();
   }
-  // Inner seven-point star.
   g.strokeStyle = 'rgba(214,200,180,0.13)';
   g.lineWidth = S(5);
   g.beginPath();
@@ -106,7 +180,6 @@ function buildScene() {
   g.beginPath(); g.arc(W(0), W(0), S(170), 0, TAU); g.stroke();
   g.fillStyle = 'rgba(214,200,180,0.07)';
   g.beginPath(); g.arc(W(0), W(0), S(46), 0, TAU); g.fill();
-  // Edge darkening.
   const edge = g.createRadialGradient(W(0), W(0), S(EDGE_R - 60), W(0), W(0), S(EDGE_R + 40));
   edge.addColorStop(0, 'rgba(18,13,22,0)');
   edge.addColorStop(1, 'rgba(18,13,22,0.75)');
@@ -114,6 +187,7 @@ function buildScene() {
   g.beginPath(); g.arc(W(0), W(0), S(EDGE_R + 60), 0, TAU); g.fill();
 
   // Props, placed once.
+  const P = T.props;
   const props = [];
   const nCandles = 14;
   for (let i = 0; i < nCandles; i++) {
@@ -121,32 +195,29 @@ function buildScene() {
     const r = ARENA_R + 18;
     props.push({ kind: 'candle', x: Math.cos(a) * r, y: Math.sin(a) * r, h: rng.range(9, 15), phase: rng.range(0, 10) });
   }
-  for (let i = 0; i < 7; i++) {
-    const a = rng.range(0, TAU), r = EDGE_R + rng.range(-6, 18);
-    props.push({ kind: 'stone', x: Math.cos(a) * r, y: Math.sin(a) * r, h: rng.range(34, 58), w: rng.range(18, 26), rune: rng.chance(0.5) });
-  }
-  for (let i = 0; i < 40; i++) {
-    const a = rng.range(Math.PI * 1.02, Math.PI * 1.98), r = rng.range(EDGE_R + 50, EDGE_R + 220);
-    props.push({ kind: 'tree', x: Math.cos(a) * r, y: Math.sin(a) * r, h: rng.range(170, 260), w: rng.range(14, 22), seed: rng.seed() });
-  }
-  for (let i = 0; i < 14; i++) {
-    const a = rng.range(-0.05, Math.PI + 0.05), r = rng.range(EDGE_R + 40, EDGE_R + 120);
-    props.push({ kind: 'bush', x: Math.cos(a) * r, y: Math.sin(a) * r, s: rng.range(40, 70), seed: rng.seed() });
-  }
-  for (let i = 0; i < 16; i++) {
-    const a = rng.range(0, TAU), r = rng.range(ARENA_R - 30, EDGE_R + 8);
-    props.push({ kind: 'mushroom', x: Math.cos(a) * r, y: Math.sin(a) * r, s: rng.range(0.7, 1.3) });
-  }
-  for (let i = 0; i < 4; i++) {
-    const a = rng.range(0, TAU), r = rng.range(ARENA_R + 6, EDGE_R);
-    props.push({ kind: 'skull', x: Math.cos(a) * r, y: Math.sin(a) * r });
-  }
-  for (let i = 0; i < 300; i++) {
+  const ring = (n, kind, r0, r1, extra = () => ({}), a0 = 0, a1 = TAU) => {
+    for (let i = 0; i < (n || 0); i++) {
+      const a = rng.range(a0, a1), r = rng.range(r0, r1);
+      props.push({ kind, x: Math.cos(a) * r, y: Math.sin(a) * r, seed: rng.seed(), ...extra() });
+    }
+  };
+  ring(P.stone, 'stone', EDGE_R - 6, EDGE_R + 18, () => ({ h: rng.range(34, 58), w: rng.range(18, 26), rune: rng.chance(0.5) }));
+  ring(P.tree, 'tree', EDGE_R + 50, EDGE_R + 220, () => ({ h: rng.range(170, 260), w: rng.range(14, 22) }), Math.PI * 1.02, Math.PI * 1.98);
+  ring(P.bush, 'bush', EDGE_R + 40, EDGE_R + 120, () => ({ s: rng.range(40, 70) }), -0.05, Math.PI + 0.05);
+  ring(P.mushroom, 'mushroom', ARENA_R - 30, EDGE_R + 8, () => ({ s: rng.range(0.7, 1.3) }));
+  ring(P.skull, 'skull', ARENA_R + 6, EDGE_R, () => ({ s: rng.range(0.9, 1.2) }));
+  ring(P.grave, 'grave', EDGE_R + 4, EDGE_R + 70, () => ({ h: rng.range(30, 46), w: rng.range(20, 28), lean: rng.range(-0.15, 0.15) }));
+  ring(P.bones, 'bones', ARENA_R - 40, EDGE_R, () => ({ rot: rng.range(0, TAU) }));
+  ring(P.crystal, 'crystal', ARENA_R + 10, EDGE_R + 40, () => ({ h: rng.range(22, 44), lean: rng.range(-0.3, 0.3) }));
+  ring(P.brazier, 'brazier', ARENA_R + 30, ARENA_R + 34, () => ({ phase: rng.range(0, 10) }));
+  ring(P.reed, 'reed', ARENA_R - 10, EDGE_R + 30, () => ({ s: rng.range(0.8, 1.4), lean: rng.range(-0.3, 0.3) }));
+  for (let i = 0; i < (P.tuft || 0); i++) {
     const a = rng.range(0, TAU), r = Math.sqrt(rng.next()) * (EDGE_R + 10);
     if (r < 190 && rng.chance(0.7)) continue;
     props.push({ kind: 'tuft', x: Math.cos(a) * r, y: Math.sin(a) * r, s: rng.range(0.7, 1.3), lean: rng.range(-0.3, 0.3) });
   }
-  scene = { floor, props };
+  const scene = { floor, props, theme: T, id };
+  scenes.set(id, scene);
   return scene;
 }
 
@@ -162,12 +233,12 @@ export class Arena {
     this.ctx = canvas.getContext('2d');
     this.opts = { labels: false, aimLines: false, mine: 0, shake: 1, cardNames: [[], []], cardSigils: [[], []], ghostMark: null, ...opts };
     this.fx = new Fx();
-    this.scene = buildScene();
+    this.scene = buildScene(opts.arena || 'grove');
     this.decals = document.createElement('canvas');
     this.decals.width = this.decals.height = this.scene.floor.width;
     this.dctx = this.decals.getContext('2d');
     this.cam = { x: 0, y: 0, zoom: 0.7, focusX: 0, focusY: 0, focusT: 0 };
-    this.anim = [newAnim(), newAnim()];
+    this.anim = [];
     this.world = null;
     this.time = 0;
     this.screenFlash = 0;
@@ -180,12 +251,32 @@ export class Arena {
 
   setWorld(w) {
     this.world = w;
+    this.ensureAnims();
+  }
+
+  setArena(id) {
+    if (this.scene.id === id) return;
+    this.scene = buildScene(id);
+  }
+
+  ensureAnims() {
+    const n = this.world?.fighters.length || 0;
+    while (this.anim.length < n) this.anim.push(newAnim());
+  }
+
+  // Your team is candle gold and the other team is blood, whichever side you are on.
+  col(i) {
+    const fs = this.world?.fighters;
+    if (!fs) return SIDE[i] || SIDE[1];
+    const mine = fs[this.opts.mine]?.team ?? 0;
+    const t = fs[i]?.team ?? i;
+    return t === mine ? SIDE[0] : SIDE[1];
   }
 
   reset(snap = true) {
     this.fx.clear();
     this.dctx.clearRect(0, 0, this.decals.width, this.decals.height);
-    this.anim = [newAnim(), newAnim()];
+    this.anim = [];
     this.cam.focusT = 0;
     this.screenFlash = 0;
     this.hurtPulse = 0;
@@ -226,6 +317,7 @@ export class Arena {
   onEvents(events, { sound = true } = {}) {
     const w = this.world;
     if (!w) return;
+    this.ensureAnims();
     const fx = this.fx;
     const shk = this.opts.shake;
     const snd = (name, o = {}) => { if (sound) play(name, o); };
@@ -235,7 +327,7 @@ export class Arena {
         case 'swing': {
           const f = w.fighters[e.who];
           const wpn = WEAPONS[e.weapon];
-          fx.effect({ kind: 'slash', x: f.x, y: f.y, aim: e.aim, arc: Math.min(wpn.arc, 2.5), reach: wpn.reach + 6, dir: e.combo % 2 ? -1 : 1, dur: e.weapon === 'hammer' ? 0.2 : 0.14, color: SIDE[e.who], heavy: e.last, weapon: e.weapon, who: e.who });
+          fx.effect({ kind: 'slash', x: f.x, y: f.y, aim: e.aim, arc: e.spin ? TAU * 0.98 : Math.min(wpn.arc, 2.5), reach: wpn.reach + 6, dir: e.combo % 2 ? -1 : 1, dur: e.weapon === 'hammer' ? 0.2 : 0.14, color: this.col(e.who), heavy: e.last, weapon: e.weapon, who: e.who });
           const a = this.anim[e.who];
           a.vsx += 2.2; a.vsy -= 2.2;
           fx.dust(f.x - Math.cos(e.aim) * 8, f.y - Math.sin(e.aim) * 8, 2, 6, '#8f8a7c', 5);
@@ -281,9 +373,9 @@ export class Arena {
           snd('cast', { pan });
           break;
         case 'blast': {
-          fx.effect({ kind: 'beam', x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, dur: 0.24, color: SIDE[e.who] });
-          fx.sparks(e.x2, e.y2, 24, e.x2 - e.x1, e.y2 - e.y1, 12, SIDE[e.who]);
-          fx.pendingDecals.push({ kind: 'scorch', x: e.x1, y: e.y1, x2: e.x2, y2: e.y2, w: 16, color: SIDE[e.who] });
+          fx.effect({ kind: 'beam', x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, dur: 0.24, color: this.col(e.who) });
+          fx.sparks(e.x2, e.y2, 24, e.x2 - e.x1, e.y2 - e.y1, 12, this.col(e.who));
+          fx.pendingDecals.push({ kind: 'scorch', x: e.x1, y: e.y1, x2: e.x2, y2: e.y2, w: 16, color: this.col(e.who) });
           if (e.blocked) fx.chunks(e.x2, e.y2, 6);
           fx.shake(0.32 * shk, -(e.x2 - e.x1) / 120 * shk, 0);
           this.screenFlash = Math.max(this.screenFlash, 0.12);
@@ -300,7 +392,7 @@ export class Arena {
             spikes.push({ dx: Math.cos(a) * r, dy: Math.sin(a) * r, h: 26 + Math.random() * 30, w: 6 + Math.random() * 5, lean: (Math.random() - 0.5) * 0.5 });
           }
           spikes.sort((p, q) => p.dy - q.dy);
-          fx.effect({ kind: 'spikes', x: e.x, y: e.y, r: e.r, dur: 0.7, spikes, color: SIDE[e.who] });
+          fx.effect({ kind: 'spikes', x: e.x, y: e.y, r: e.r, dur: 0.7, spikes, color: this.col(e.who) });
           fx.dust(e.x, e.y, 12, e.r * 0.7, '#6d6158', 12);
           fx.chunks(e.x, e.y, 7, '#4a3a42');
           fx.pendingDecals.push({ kind: 'crack', x: e.x, y: e.y, r: e.r });
@@ -326,6 +418,28 @@ export class Arena {
           fx.dust(e.x, e.y, 8, 60, '#8f8a7c', 10);
           snd('wallFall', { pan });
           break;
+        case 'seeker':
+          fx.ring(e.x, e.y, 10, 40, 0.3, this.col(e.who), 2);
+          snd('seeker', { pan });
+          break;
+        case 'shotPop':
+          fx.sparks(e.x, e.y, 22, 0, -1, 7, this.col(e.who), 220);
+          fx.ring(e.x, e.y, 4, 26, 0.25, this.col(e.who), 2);
+          snd('pop', { pan, gap: 0.03 });
+          break;
+        case 'grasp': {
+          fx.effect({ kind: 'tendril', x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, caught: e.caught, dur: e.caught ? 0.45 : 0.3, color: this.col(e.who), seed: Math.random() * 10 });
+          if (e.caught) { fx.shake(0.28 * shk); fx.dust(e.x2, e.y2, 6, 14, '#8f8a7c', 8); }
+          snd('grasp', { pan });
+          break;
+        }
+        case 'mend': {
+          fx.ring(e.x, e.y, 8, 54, 0.5, '#9fe8a4', 3);
+          for (let i = 0; i < 3; i++) fx.wisp(e.x + (Math.random() - 0.5) * 30, e.y + (Math.random() - 0.5) * 20, '#9fe8a4');
+          if (e.amount > 0.5) fx.label(e.x, e.y, `+${Math.round(e.amount)}`, '#9fe8a4');
+          snd('mend', { pan });
+          break;
+        }
         case 'dash':
           fx.dust(e.x, e.y, 6, 8, '#9c9483', 8);
           snd('dash', { pan });
@@ -363,6 +477,7 @@ export class Arena {
 
   updateAnims(dt) {
     const w = this.world;
+    this.ensureAnims();
     w.fighters.forEach((f, i) => {
       const a = this.anim[i];
       const vx = f.vx + (f.kx || 0), vy = f.vy + (f.ky || 0);
@@ -391,7 +506,7 @@ export class Arena {
       a.deadT = f.st === 'dead' ? a.deadT + dt : 0;
       if (a.hurtT > 0) a.hurtT -= dt;
       if (f.st === 'dash' && Math.random() < 0.9) {
-        this.fx.effect({ kind: 'after', x: f.x, y: f.y, pose: this.poseFor(f, a), dur: 0.22, color: SIDE[i] });
+        this.fx.effect({ kind: 'after', x: f.x, y: f.y, pose: this.poseFor(f, a), dur: 0.22, color: this.col(i) });
       }
       if (f.st === 'roll' && Math.random() < 0.35) this.fx.dust(f.x, f.y, 1, 6, '#9c9483', 5);
     });
@@ -412,7 +527,7 @@ export class Arena {
       const step = wpn.combo[f.atk.i] || wpn.combo[0];
       const dir = (f.atk.i % 2 ? -1 : 1) * a.facing;
       const half = Math.min(wpn.arc, 2.4) / 2;
-      const start = sa - dir * (half + 0.55), end = sa + dir * half;
+      const start = sa - dir * (half + 0.55), end = step.spin ? start + dir * TAU : sa + dir * half;
       if (f.atk.phase === 0) {
         const k = clamp(f.atk.t / step.windup, 0, 1);
         weaponAngle = lerpAngle(rest, start, easeOut(k));
@@ -447,17 +562,20 @@ export class Arena {
       flash: f.flash > 0.02, hurt: f.st === 'hurt' || a.hurtT > 0.15, dead, deadT: a.deadT,
       blink: a.blinkT < 0, lookX: Math.cos(aim) * a.facing, lookY: Math.sin(aim) * 0.8,
       weaponAngle, showWeapon: showWeapon && !dead, weaponFront: Math.sin(aim) > -0.35,
-      cast, castColor: SIDE[f.side], roll, mouth, glow: cast,
+      cast, castColor: this.col(f.side), roll, mouth, glow: cast,
     };
   }
 
   updateCamera(dt, snap = false) {
     const w = this.world;
     const c = this.cam;
-    const fs = w.fighters;
-    let ax = fs[0].x, ay = fs[0].y, bx = fs[1].x, by = fs[1].y;
+    // Frame everyone still standing (or everyone, once the fight is over).
+    let fs = w.fighters.filter((f) => f.st !== 'dead');
+    if (fs.length < 2) fs = w.fighters;
+    const xs = fs.map((f) => f.x), ys = fs.map((f) => f.y);
+    const ax = Math.min(...xs), bx = Math.max(...xs), ay = Math.min(...ys), by = Math.max(...ys);
     let cx = (ax + bx) / 2, cy = (ay + by) / 2;
-    const dx = Math.abs(ax - bx), dy = Math.abs(ay - by);
+    const dx = bx - ax, dy = by - ay;
     const base = Math.min(this.W / 1240, this.H / (1240 * TILT + 150));
     let tz = Math.min((this.W - 160) / (dx + 300), (this.H - 120) / (dy * TILT + 260));
     tz = clamp(tz, base, base * (this.opts.maxZoom ?? 1.75));
@@ -548,11 +666,11 @@ export class Arena {
     // Candle light pools.
     ctx.globalCompositeOperation = 'lighter';
     for (const p of this.scene.props) {
-      if (p.kind !== 'candle') continue;
+      if (p.kind !== 'candle' && p.kind !== 'brazier') continue;
       const fl = 0.8 + Math.sin(this.time * 9 + p.phase) * 0.1 + Math.sin(this.time * 23 + p.phase) * 0.06;
       const gr = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 95);
-      gr.addColorStop(0, alpha(CANDLE, 0.22 * fl));
-      gr.addColorStop(1, alpha(CANDLE, 0));
+      gr.addColorStop(0, alpha(this.scene.theme.flame, 0.22 * fl));
+      gr.addColorStop(1, alpha(this.scene.theme.flame, 0));
       ctx.fillStyle = gr;
       ctx.beginPath(); ctx.arc(p.x, p.y, 95, 0, TAU); ctx.fill();
     }
@@ -590,11 +708,13 @@ export class Arena {
         items.push({ y: Math.sin(a) * r, thorn: { x: Math.cos(a) * r, y: Math.sin(a) * r, h: 16 + ((i * 7919) % 13), i } });
       }
     }
+    for (const sh of w.shots || []) items.push({ y: sh.y, shot: sh });
     w.fighters.forEach((f, i) => { if (f.mark && f.st !== 'dead') items.push({ y: f.mark.y - 0.1, stake: { ...f.mark, side: i, card: f.cmd } }); });
     if (this.opts.ghostMark) items.push({ y: this.opts.ghostMark.y, stake: { ...this.opts.ghostMark, ghost: true } });
     items.sort((a, b) => a.y - b.y);
     for (const it of items) {
-      if (it.stake) this.drawStake(ctx, it.stake);
+      if (it.shot) this.drawShot(ctx, it.shot);
+      else if (it.stake) this.drawStake(ctx, it.stake);
       else if (it.f) this.drawFighter(ctx, it.f, it.i);
       else if (it.block) this.drawWallBlock(ctx, it.block);
       else if (it.thorn) this.drawThorn(ctx, it.thorn);
@@ -660,7 +780,7 @@ export class Arena {
     const marks = w.fighters.map((f) => (f.mark && f.st !== 'dead' ? { ...f.mark, side: f.side, f } : null)).filter(Boolean);
     if (this.opts.ghostMark) marks.push({ ...this.opts.ghostMark, ghost: true });
     for (const m of marks) {
-      const col = SIDE[m.side];
+      const col = this.col(m.side);
       ctx.save();
       ctx.translate(m.x, m.y);
       ctx.globalAlpha = m.ghost ? 0.55 : 1;
@@ -690,7 +810,7 @@ export class Arena {
     // Bloom marks that are about to erupt.
     for (const h of w.hazards) {
       const k = clamp(h.t / h.delay, 0, 1);
-      const col = SIDE[h.owner];
+      const col = this.col(h.owner);
       ctx.save();
       ctx.translate(h.x, h.y);
       ctx.fillStyle = alpha(col, 0.1 + 0.25 * k);
@@ -715,7 +835,7 @@ export class Arena {
     }
     for (const f of w.fighters) {
       if (f.st === 'dead') continue;
-      const col = SIDE[f.side];
+      const col = this.col(f.side);
       // Charging beam telegraph.
       if (f.st === 'cast' && f.cast.phase === 0) {
         const sp = SPELLS[f.loadout.spell];
@@ -729,6 +849,15 @@ export class Arena {
           ctx.strokeStyle = alpha('#ffffff', 0.35 + 0.4 * Math.abs(Math.sin(this.time * 40)) * k);
           ctx.lineWidth = 1.5;
           ctx.stroke();
+        } else if (f.loadout.spell === 'grasp') {
+          ctx.strokeStyle = alpha(col, 0.15 + 0.35 * k);
+          ctx.lineWidth = 3 + 8 * k;
+          ctx.setLineDash([4, 8]);
+          ctx.beginPath(); ctx.moveTo(f.x + ax * 22, f.y + ay * 22); ctx.lineTo(f.x + ax * (22 + sp.length * k), f.y + ay * (22 + sp.length * k)); ctx.stroke();
+          ctx.setLineDash([]);
+        } else if (f.loadout.spell === 'mend') {
+          ctx.fillStyle = alpha('#9fe8a4', 0.12 + 0.2 * k);
+          ctx.beginPath(); ctx.arc(f.x, f.y, 26 + 20 * k, 0, TAU); ctx.fill();
         } else if (f.loadout.spell === 'bloom' || f.loadout.spell === 'wall') {
           const d = sp.range;
           ctx.strokeStyle = alpha(col, 0.5 * k + 0.2);
@@ -828,17 +957,46 @@ export class Arena {
     ctx.beginPath();
     ctx.moveTo(...top[0]); for (let k = 1; k < 4; k++) ctx.lineTo(...top[k]); ctx.closePath();
     ctx.fill(); ctx.stroke();
-    ctx.strokeStyle = alpha(SIDE[wl.owner], 0.7);
+    ctx.strokeStyle = alpha(this.col(wl.owner), 0.7);
     ctx.lineWidth = Math.max(1, this.cam.zoom * 1.4);
     const [mx, my] = P((x0 + x1) / 2, (y0 + y1) / 2, h * 0.55);
     ctx.beginPath(); ctx.moveTo(mx - 3 * this.cam.zoom, my - 5 * this.cam.zoom); ctx.lineTo(mx, my + 4 * this.cam.zoom); ctx.lineTo(mx + 3 * this.cam.zoom, my - 5 * this.cam.zoom); ctx.stroke();
   }
 
   // A planted stake with a banner that carries the card's sigil.
+  // A seeker wisp: a glowing orb with a short fading tail of where it has been.
+  drawShot(ctx, s) {
+    const z = this.cam.zoom;
+    const trails = this.trails || (this.trails = new Map());
+    let t = trails.get(s.id);
+    if (!t) { t = []; trails.set(s.id, t); if (trails.size > 60) trails.delete(trails.keys().next().value); }
+    if (!t.length || Math.hypot(t[t.length - 1][0] - s.x, t[t.length - 1][1] - s.y) > 6) t.push([s.x, s.y]);
+    if (t.length > 10) t.shift();
+    const col = this.col(s.owner);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    for (let i = 1; i < t.length; i++) {
+      const [ax, ay] = this.project(t[i - 1][0], t[i - 1][1], 22), [bx, by] = this.project(t[i][0], t[i][1], 22);
+      ctx.strokeStyle = alpha(col, 0.5 * i / t.length);
+      ctx.lineWidth = (2 + 8 * i / t.length) * z;
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+    }
+    const [x, y] = this.project(s.x, s.y, 22);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, 20 * z);
+    g.addColorStop(0, alpha('#ffffff', 0.95)); g.addColorStop(0.3, alpha(col, 0.8)); g.addColorStop(1, alpha(col, 0));
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, 20 * z, 0, TAU); ctx.fill();
+    ctx.restore();
+    const [gx, gy] = this.project(s.x, s.y, 0);
+    ctx.fillStyle = 'rgba(14,8,18,0.3)';
+    ctx.beginPath(); ctx.ellipse(gx, gy, 7 * z, 7 * z * TILT, 0, 0, TAU); ctx.fill();
+  }
+
   drawStake(ctx, m) {
     const z = this.cam.zoom;
     const [sx, sy] = this.project(m.x, m.y, 0);
-    const col = SIDE[m.side];
+    const col = this.col(m.side);
     const h = 58 * z, ol = Math.max(1.2, 1.6 * z);
     ctx.save();
     if (m.ghost) ctx.globalAlpha = 0.6;
@@ -904,13 +1062,38 @@ export class Arena {
     ctx.beginPath(); ctx.arc(sx + (t.i % 2 ? 3 : -3) * z, sy - h, 1.6 * z, 0, TAU); ctx.fill();
   }
 
+  // Props share the vessels' look: one ink outline, a hard cel shadow on the
+  // lower right and a rim of light on the upper left.
   drawProp(ctx, p, w) {
     const z = this.cam.zoom;
+    const T = this.scene.theme;
     const [sx, sy] = this.project(p.x, p.y, 0);
     if (sx < -200 || sx > this.W + 200 || sy < -320 || sy > this.H + 120) return;
     const ol = Math.max(1.1, z * 1.5);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
+    const cel = (path, [base, dark, lit], sd = 3, ld = 1.4) => {
+      ctx.strokeStyle = INK; ctx.lineWidth = ol * 1.6; ctx.stroke(path);
+      shade3(ctx, path, base, dark, lit, sd * z, ld * z);
+    };
+    const flame = (x, y, size, color, phase) => {
+      const fl = Math.sin(this.time * 11 + phase) * 1.2 * z;
+      ctx.globalCompositeOperation = 'lighter';
+      const gr = ctx.createRadialGradient(x, y - 6 * size, 0, x, y - 6 * size, 26 * size);
+      gr.addColorStop(0, alpha(color, 0.55));
+      gr.addColorStop(1, alpha(color, 0));
+      ctx.fillStyle = gr;
+      ctx.beginPath(); ctx.arc(x, y - 6 * size, 26 * size, 0, TAU); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(x, y - 12 * size + fl);
+      ctx.quadraticCurveTo(x + 4 * size, y - 3 * size, x, y - 1 * size);
+      ctx.quadraticCurveTo(x - 4 * size, y - 3 * size, x, y - 12 * size + fl);
+      ctx.fill();
+      ctx.fillStyle = '#fff3d6';
+      ctx.beginPath(); ctx.arc(x, y - 4 * size, 1.6 * size, 0, TAU); ctx.fill();
+    };
     switch (p.kind) {
       case 'tuft': {
         let bend = Math.sin(this.time * 1.6 + p.x * 0.02) * 1.6 + p.lean * 6;
@@ -919,7 +1102,7 @@ export class Arena {
           if (d < 46) bend += (dx / (d || 1)) * (46 - d) * 0.22;
         }
         const h = 11 * p.s * z, b = bend * z;
-        ctx.strokeStyle = '#2e4136';
+        ctx.strokeStyle = T.grass[0];
         ctx.lineWidth = 2.4 * z;
         ctx.beginPath();
         for (const o of [-3, 0, 3]) {
@@ -927,55 +1110,59 @@ export class Arena {
           ctx.quadraticCurveTo(sx + o * z * 1.2, sy - h * 0.6, sx + o * z * 1.6 + b, sy - h * (o === 0 ? 1.2 : 0.9));
         }
         ctx.stroke();
-        ctx.strokeStyle = '#6c8a68';
+        ctx.strokeStyle = T.grass[1];
         ctx.lineWidth = 1.2 * z;
         ctx.stroke();
         break;
       }
+      case 'reed': {
+        const sway = Math.sin(this.time * 1.3 + p.x * 0.03) * 2 * z + p.lean * 8 * z;
+        const h = 30 * p.s * z;
+        ctx.strokeStyle = INK; ctx.lineWidth = 3 * z;
+        for (const o of [-3, 2, 5]) { ctx.beginPath(); ctx.moveTo(sx + o * z, sy); ctx.quadraticCurveTo(sx + o * z, sy - h * 0.6, sx + o * z + sway, sy - h * (o === 2 ? 1.1 : 0.85)); ctx.stroke(); }
+        ctx.strokeStyle = T.grass[1]; ctx.lineWidth = 1.4 * z;
+        for (const o of [-3, 2, 5]) { ctx.beginPath(); ctx.moveTo(sx + o * z, sy); ctx.quadraticCurveTo(sx + o * z, sy - h * 0.6, sx + o * z + sway, sy - h * (o === 2 ? 1.1 : 0.85)); ctx.stroke(); }
+        const cat = new Path2D(); cat.ellipse(sx + 2 * z + sway * 0.95, sy - h * 1.02, 2.2 * z, 5.5 * z, 0.1, 0, TAU);
+        cel(cat, ['#5a3a2a', '#3a2418', '#8a6040'], 1, 0.6);
+        break;
+      }
       case 'candle': {
         const h = p.h * z, wv = 4 * z;
-        ctx.fillStyle = BONE;
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = ol;
-        ctx.beginPath(); ctx.roundRect(sx - wv, sy - h, wv * 2, h, 2 * z); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#cdb994';
-        ctx.fillRect(sx + wv * 0.2, sy - h + ol, wv * 0.7, h - ol * 2);
-        const fl = Math.sin(this.time * 11 + p.phase) * 1.2 * z;
-        ctx.globalCompositeOperation = 'lighter';
-        const gr = ctx.createRadialGradient(sx, sy - h - 6 * z, 0, sx, sy - h - 6 * z, 26 * z);
-        gr.addColorStop(0, alpha(CANDLE, 0.55));
-        gr.addColorStop(1, alpha(CANDLE, 0));
-        ctx.fillStyle = gr;
-        ctx.beginPath(); ctx.arc(sx, sy - h - 6 * z, 26 * z, 0, TAU); ctx.fill();
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.fillStyle = CANDLE;
-        ctx.beginPath();
-        ctx.moveTo(sx, sy - h - 12 * z + fl);
-        ctx.quadraticCurveTo(sx + 4 * z, sy - h - 3 * z, sx, sy - h - 1 * z);
-        ctx.quadraticCurveTo(sx - 4 * z, sy - h - 3 * z, sx, sy - h - 12 * z + fl);
-        ctx.fill();
-        ctx.fillStyle = '#fff3d6';
-        ctx.beginPath(); ctx.arc(sx, sy - h - 4 * z, 1.6 * z, 0, TAU); ctx.fill();
+        const body = new Path2D(); body.roundRect(sx - wv, sy - h, wv * 2, h, 2 * z);
+        cel(body, [BONE, '#b9a27c', '#fff6e2'], 1.4, 0.8);
+        ctx.strokeStyle = alpha('#b9a27c', 0.9); ctx.lineWidth = 1 * z;
+        ctx.beginPath(); ctx.moveTo(sx - wv * 0.5, sy - h + 1 * z); ctx.quadraticCurveTo(sx - wv * 0.6, sy - h + 4 * z, sx - wv * 0.3, sy - h + 6 * z); ctx.stroke();
+        flame(sx, sy - h, z, T.flame, p.phase);
+        break;
+      }
+      case 'brazier': {
+        const bowl = new Path2D();
+        bowl.moveTo(sx - 14 * z, sy - 22 * z); bowl.quadraticCurveTo(sx, sy - 8 * z, sx + 14 * z, sy - 22 * z); bowl.closePath();
+        const legs = new Path2D();
+        legs.moveTo(sx - 8 * z, sy); legs.lineTo(sx - 3 * z, sy - 14 * z); legs.lineTo(sx + 3 * z, sy - 14 * z); legs.lineTo(sx + 8 * z, sy); legs.lineTo(sx + 5 * z, sy); legs.lineTo(sx, sy - 10 * z); legs.lineTo(sx - 5 * z, sy); legs.closePath();
+        cel(legs, ['#3a2c30', '#21171a', '#5a4448'], 1.4, 0.8);
+        cel(bowl, ['#4a3438', '#2a1c20', '#7a5a5e'], 1.6, 0.8);
+        flame(sx - 4 * z, sy - 22 * z, z * 1.3, T.flame, p.phase);
+        flame(sx + 5 * z, sy - 21 * z, z * 1.1, T.flame, p.phase + 2);
         break;
       }
       case 'stone': {
         const h = p.h * z, wv = p.w * z / 2;
-        ctx.fillStyle = '#4f4859';
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = ol;
-        ctx.beginPath();
-        ctx.moveTo(sx - wv, sy);
-        ctx.lineTo(sx - wv * 0.85, sy - h * 0.8);
-        ctx.quadraticCurveTo(sx - wv * 0.2, sy - h * 1.05, sx + wv * 0.8, sy - h * 0.86);
-        ctx.lineTo(sx + wv, sy);
-        ctx.closePath();
-        ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#3d374a';
-        ctx.fillRect(sx + wv * 0.3, sy - h * 0.8, wv * 0.6, h * 0.78);
-        ctx.fillStyle = '#4a6646';
-        ctx.beginPath(); ctx.ellipse(sx - wv * 0.1, sy - h * 0.92, wv * 0.7, 3.5 * z, -0.1, 0, TAU); ctx.fill();
+        const path = new Path2D();
+        path.moveTo(sx - wv, sy);
+        path.lineTo(sx - wv * 0.85, sy - h * 0.8);
+        path.quadraticCurveTo(sx - wv * 0.2, sy - h * 1.05, sx + wv * 0.8, sy - h * 0.86);
+        path.lineTo(sx + wv, sy);
+        path.closePath();
+        cel(path, T.stone, 4, 1.6);
+        ctx.save(); ctx.clip(path);
+        ctx.strokeStyle = alpha(INK, 0.45); ctx.lineWidth = 1 * z;
+        ctx.beginPath(); ctx.moveTo(sx - wv * 0.4, sy - h * 0.2); ctx.lineTo(sx - wv * 0.1, sy - h * 0.45); ctx.lineTo(sx - wv * 0.3, sy - h * 0.6); ctx.stroke();
+        ctx.fillStyle = T.moss;
+        ctx.beginPath(); ctx.ellipse(sx - wv * 0.1, sy - h * 0.95, wv * 0.9, 4.5 * z, -0.1, 0, TAU); ctx.fill();
+        ctx.restore();
         if (p.rune) {
-          ctx.strokeStyle = alpha(CANDLE, 0.55 + 0.25 * Math.sin(this.time * 2 + p.x));
+          ctx.strokeStyle = alpha(T.flame, 0.55 + 0.25 * Math.sin(this.time * 2 + p.x));
           ctx.lineWidth = 1.6 * z;
           ctx.beginPath();
           ctx.moveTo(sx - 3 * z, sy - h * 0.55); ctx.lineTo(sx, sy - h * 0.35); ctx.lineTo(sx + 3 * z, sy - h * 0.55);
@@ -984,58 +1171,106 @@ export class Arena {
         }
         break;
       }
+      case 'grave': {
+        const h = p.h * z, wv = p.w * z / 2;
+        ctx.save(); ctx.translate(sx, sy); ctx.rotate(p.lean);
+        const path = new Path2D();
+        path.moveTo(-wv, 0); path.lineTo(-wv, -h + wv); path.arc(0, -h + wv, wv, Math.PI, 0); path.lineTo(wv, 0); path.closePath();
+        cel(path, T.stone, 3.5, 1.4);
+        ctx.strokeStyle = alpha(INK, 0.6); ctx.lineWidth = 1.4 * z;
+        ctx.beginPath(); ctx.moveTo(0, -h * 0.72); ctx.lineTo(0, -h * 0.35); ctx.moveTo(-wv * 0.4, -h * 0.6); ctx.lineTo(wv * 0.4, -h * 0.6); ctx.stroke();
+        ctx.restore();
+        break;
+      }
+      case 'crystal': {
+        const h = p.h * z;
+        ctx.save(); ctx.translate(sx, sy); ctx.rotate(p.lean);
+        for (const [ox, k, r] of [[-6, 0.6, -0.35], [0, 1, 0], [6, 0.7, 0.3]]) {
+          const path = new Path2D();
+          const hh = h * k;
+          path.moveTo(ox * z - 4 * z, 0); path.lineTo(ox * z - 4 * z + r * 10 * z, -hh * 0.75); path.lineTo(ox * z + r * 14 * z, -hh); path.lineTo(ox * z + 4 * z + r * 10 * z, -hh * 0.75); path.lineTo(ox * z + 4 * z, 0); path.closePath();
+          cel(path, ['#a9d8ef', '#5a86b0', '#f2fbff'], 2.4, 1);
+        }
+        ctx.restore();
+        ctx.globalCompositeOperation = 'lighter';
+        const gr = ctx.createRadialGradient(sx, sy - h * 0.6, 0, sx, sy - h * 0.6, 26 * z);
+        gr.addColorStop(0, 'rgba(160,230,255,0.25)'); gr.addColorStop(1, 'rgba(160,230,255,0)');
+        ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(sx, sy - h * 0.6, 26 * z, 0, TAU); ctx.fill();
+        ctx.globalCompositeOperation = 'source-over';
+        break;
+      }
       case 'tree': {
         const h = p.h * z, wv = p.w * z;
         const rng = makeRng(p.seed);
-        ctx.fillStyle = '#211a28';
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = ol;
-        ctx.beginPath();
-        ctx.moveTo(sx - wv, sy);
-        ctx.quadraticCurveTo(sx - wv * 0.6, sy - h * 0.5, sx - wv * 0.4, sy - h);
-        ctx.lineTo(sx + wv * 0.4, sy - h);
-        ctx.quadraticCurveTo(sx + wv * 0.6, sy - h * 0.5, sx + wv, sy);
-        ctx.closePath();
-        ctx.fill(); ctx.stroke();
-        const cols = ['#1a2421', '#20302b', '#172019'];
-        for (let i = 0; i < 7; i++) {
-          const ox = rng.range(-2.6, 2.6) * wv, oy = rng.range(0.6, 1.05) * h, r = rng.range(1.6, 2.8) * wv;
-          ctx.fillStyle = cols[i % 3];
-          ctx.beginPath(); ctx.arc(sx + ox, sy - oy, r, 0, TAU); ctx.fill(); ctx.stroke();
+        // A tapered, slightly crooked trunk with a couple of branches.
+        const lean = rng.range(-0.25, 0.25) * wv * 2;
+        const trunk = taper(bez([sx, sy], [sx - wv * 0.3, sy - h * 0.4], [sx + lean, sy - h * 0.7], [sx + lean * 1.4, sy - h * 1.02], 12), wv * 2, wv * 0.6);
+        const branches = [];
+        for (let i = 0; i < (T.bare ? 4 : 2); i++) {
+          const y0 = sy - h * rng.range(0.45, 0.85), dir = i % 2 ? 1 : -1, len = wv * rng.range(2.4, 4);
+          branches.push(taper(bez([sx + lean * 0.6, y0], [sx + dir * len * 0.4, y0 - len * 0.2], [sx + dir * len * 0.8, y0 - len * 0.6], [sx + dir * len, y0 - len * rng.range(0.7, 1.1)], 8), wv * 0.7, wv * 0.15));
+        }
+        const bark = [T.trunk, mix(T.trunk, '#000000', 0.4), mix(T.trunk, '#a08aa8', 0.35)];
+        for (const b of branches) cel(b, bark, 2, 1);
+        cel(trunk, bark, 3, 1.2);
+        if (!T.bare) {
+          // Scalloped leaf clumps, darkest at the back.
+          const clumps = [];
+          for (let i = 0; i < 6; i++) clumps.push([sx + lean + rng.range(-2.4, 2.4) * wv, sy - h * rng.range(0.8, 1.12), rng.range(1.7, 2.6) * wv, i]);
+          clumps.sort((a, b) => a[1] - b[1]);
+          for (const [cx, cy, r, i] of clumps) cel(cloud(cx, cy, r, 9, 0.85, i + p.seed % 7), [T.leaf[1], T.leaf[0], T.leaf[2]], 5, 2.2);
+        } else if (T.snow) {
+          ctx.fillStyle = '#eef6fa';
+          for (const b of branches) { ctx.save(); ctx.clip(b); ctx.fillRect(sx - 80 * z, sy - h * 1.2, 160 * z, 3 * z); ctx.restore(); }
         }
         break;
       }
       case 'bush': {
         const rng = makeRng(p.seed);
         const s = p.s * z;
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = ol;
-        for (let i = 0; i < 6; i++) {
-          ctx.fillStyle = i % 2 ? '#18201d' : '#1e2a25';
-          const ox = rng.range(-1, 1) * s, oy = rng.range(0.1, 0.7) * s, r = rng.range(0.4, 0.7) * s;
-          ctx.beginPath(); ctx.arc(sx + ox, sy - oy, r, 0, TAU); ctx.fill(); ctx.stroke();
-        }
+        const blobs = [];
+        for (let i = 0; i < 5; i++) blobs.push([sx + rng.range(-1, 1) * s, sy - rng.range(0.1, 0.6) * s, rng.range(0.4, 0.62) * s, i]);
+        blobs.sort((a, b) => a[1] - b[1]);
+        for (const [cx, cy, r, i] of blobs) cel(cloud(cx, cy, r, 8, 0.85, i + 3), [T.leaf[1], T.leaf[0], T.leaf[2]], 4, 1.8);
         break;
       }
       case 'mushroom': {
         const s = p.s * z;
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = ol;
+        const stem = new Path2D(); stem.roundRect(sx - 2 * s, sy - 8 * s, 4 * s, 8 * s, 1.5 * s);
+        cel(stem, [BONE, '#b9a27c', '#fff6e2'], 1, 0.6);
+        const cap = new Path2D();
+        cap.moveTo(sx - 7.5 * s, sy - 7.5 * s); cap.bezierCurveTo(sx - 7 * s, sy - 15 * s, sx + 7 * s, sy - 15 * s, sx + 7.5 * s, sy - 7.5 * s);
+        cap.quadraticCurveTo(sx, sy - 5.5 * s, sx - 7.5 * s, sy - 7.5 * s); cap.closePath();
+        const capC = T.pools ? ['#7a4a8a', '#4a2a5a', '#b07ac0'] : [BLOOD, '#7a1424', '#ef6a7e'];
+        cel(cap, capC, 2, 1);
         ctx.fillStyle = BONE;
-        ctx.beginPath(); ctx.roundRect(sx - 2 * s, sy - 8 * s, 4 * s, 8 * s, 1.5 * s); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = BLOOD;
-        ctx.beginPath(); ctx.ellipse(sx, sy - 8 * s, 7 * s, 5 * s, 0, Math.PI, TAU); ctx.closePath(); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = BONE;
-        ctx.beginPath(); ctx.arc(sx - 2.5 * s, sy - 10.5 * s, 1.2 * s, 0, TAU); ctx.arc(sx + 2.4 * s, sy - 9.5 * s, 0.9 * s, 0, TAU); ctx.fill();
+        ctx.beginPath(); ctx.arc(sx - 2.5 * s, sy - 11 * s, 1.2 * s, 0, TAU); ctx.arc(sx + 2.4 * s, sy - 10 * s, 0.9 * s, 0, TAU); ctx.fill();
         break;
       }
       case 'skull': {
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = ol;
-        ctx.fillStyle = '#ddd0b4';
-        ctx.beginPath(); ctx.ellipse(sx, sy - 5 * z, 6 * z, 5 * z, 0, 0, TAU); ctx.fill(); ctx.stroke();
+        const k = (p.s || 1) * z;
+        const head = new Path2D();
+        head.moveTo(sx - 6 * k, sy - 3 * k); head.bezierCurveTo(sx - 7 * k, sy - 12 * k, sx + 7 * k, sy - 12 * k, sx + 6 * k, sy - 3 * k);
+        head.lineTo(sx + 4 * k, sy - 1 * k); head.lineTo(sx + 4 * k, sy + 1 * k); head.lineTo(sx - 4 * k, sy + 1 * k); head.lineTo(sx - 4 * k, sy - 1 * k); head.closePath();
+        cel(head, ['#ddd0b4', '#a8987a', '#fff6e2'], 1.6, 0.8);
         ctx.fillStyle = INK;
-        ctx.beginPath(); ctx.arc(sx - 2.2 * z, sy - 5 * z, 1.5 * z, 0, TAU); ctx.arc(sx + 2.2 * z, sy - 5 * z, 1.5 * z, 0, TAU); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(sx - 2.4 * k, sy - 5 * k, 1.7 * k, 2 * k, 0, 0, TAU); ctx.ellipse(sx + 2.4 * k, sy - 5 * k, 1.7 * k, 2 * k, 0, 0, TAU); ctx.fill();
+        ctx.strokeStyle = INK; ctx.lineWidth = 0.8 * k;
+        ctx.beginPath(); ctx.moveTo(sx - 1.5 * k, sy - 0.5 * k); ctx.lineTo(sx - 1.5 * k, sy + 1 * k); ctx.moveTo(sx + 1.5 * k, sy - 0.5 * k); ctx.lineTo(sx + 1.5 * k, sy + 1 * k); ctx.stroke();
+        break;
+      }
+      case 'bones': {
+        ctx.save(); ctx.translate(sx, sy - 2 * z); ctx.scale(1, TILT); ctx.rotate(p.rot);
+        for (const r of [0, 1.1]) {
+          ctx.save(); ctx.rotate(r);
+          const b = new Path2D();
+          b.roundRect(-9 * z, -1.4 * z, 18 * z, 2.8 * z, 1.4 * z);
+          for (const e of [-1, 1]) { b.moveTo(e * 9 * z + 2.4 * z, -1.6 * z); b.arc(e * 9 * z, -1.6 * z, 2.4 * z, 0, TAU); b.moveTo(e * 9 * z + 2.4 * z, 1.6 * z); b.arc(e * 9 * z, 1.6 * z, 2.4 * z, 0, TAU); }
+          ctx.strokeStyle = INK; ctx.lineWidth = ol * 1.4; ctx.stroke(b);
+          ctx.fillStyle = '#d8cbb0'; ctx.fill(b);
+          ctx.restore();
+        }
+        ctx.restore();
         break;
       }
     }
@@ -1137,6 +1372,25 @@ export class Arena {
           }
           break;
         }
+        case 'tendril': {
+          // A thorny tendril that lashes out, then drags back.
+          ctx.setTransform(base);
+          const out = k < 0.35 ? easeOut(k / 0.35) : 1 - (k - 0.35) / 0.65 * 0.9;
+          const x2 = e.x1 + (e.x2 - e.x1) * out, y2 = e.y1 + (e.y2 - e.y1) * out;
+          const pts = [];
+          for (let i = 0; i <= 14; i++) {
+            const t = i / 14;
+            const wob = Math.sin(t * 9 + e.seed + this.time * 20) * 10 * (1 - t) * t * 4;
+            const nx = -(e.y2 - e.y1), ny = e.x2 - e.x1, nd = Math.hypot(nx, ny) || 1;
+            pts.push(this.project(e.x1 + (x2 - e.x1) * t + nx / nd * wob, e.y1 + (y2 - e.y1) * t + ny / nd * wob, 20));
+          }
+          const path = taper(pts, 10 * z, 3 * z);
+          ctx.strokeStyle = INK; ctx.lineWidth = 3 * z; ctx.stroke(path);
+          shade3(ctx, path, '#4a2640', '#2b1428', '#7a3a5e', 2 * z, 1 * z);
+          ctx.fillStyle = e.color;
+          for (let i = 3; i < pts.length; i += 3) { ctx.beginPath(); ctx.arc(pts[i][0], pts[i][1] - 3 * z, 1.8 * z, 0, TAU); ctx.fill(); }
+          break;
+        }
         case 'after': {
           ctx.setTransform(base);
           const [sx, sy] = this.project(e.x, e.y, 0);
@@ -1175,7 +1429,7 @@ export class Arena {
       const bw = 46, bh = 5;
       ctx.fillStyle = 'rgba(20,12,26,0.75)';
       ctx.fillRect(sx - bw / 2 - 1, sy - 1, bw + 2, bh + 2);
-      ctx.fillStyle = SIDE[i];
+      ctx.fillStyle = this.col(i);
       ctx.fillRect(sx - bw / 2, sy, bw * clamp(f.hp / (f.maxHp || 100), 0, 1), bh);
       const card = this.opts.cardNames?.[i]?.[f.cmd];
       ctx.font = `700 ${12}px "Alegreya Sans", system-ui, sans-serif`;

@@ -3,7 +3,8 @@
 // fresh mind cannot even walk toward the foe; it has to learn all of it.
 
 import { BODY_R, ARENA_R, SPIRIT_MAX, MAX_CARDS } from './constants.js';
-import { closestOnSegment } from './sim.js';
+import { closestOnSegment, foeOf, spellCost } from './sim.js';
+import { applyRules } from './rules.js';
 
 export const SENSES = [
   { key: 'bias', label: 'Always on', group: 'self' },
@@ -44,6 +45,20 @@ export const SENSES = [
   { key: 'card2', label: 'Card 2 is active', group: 'card' },
   { key: 'card3', label: 'Card 3 is active', group: 'card' },
   { key: 'card4', label: 'Card 4 is active', group: 'card' },
+  { key: 'foeAimsAtMe', label: 'Foe aims at me', group: 'foe' },
+  { key: 'foeOutreach', label: 'Foe outreaches me', group: 'foe' },
+  { key: 'foeSpirit', label: 'Foe spirit', group: 'foe' },
+  { key: 'foeSpellReady', label: 'Foe can cast', group: 'foe' },
+  { key: 'foeStaggered', label: 'Foe is staggered', group: 'foe' },
+  { key: 'foeFar', label: 'Foe distance', group: 'foe' },
+  { key: 'recovering', label: 'I am recovering', group: 'self' },
+  { key: 'lastStep', label: 'Last step', group: 'self' },
+  { key: 'lastStrafe', label: 'Last strafe', group: 'self' },
+  { key: 'ringClosed', label: 'How far the ring has closed', group: 'world' },
+  { key: 'allyF', label: 'Ally is ahead', group: 'ally' },
+  { key: 'allyR', label: 'Ally is to the right', group: 'ally' },
+  { key: 'allyNear', label: 'Ally is near', group: 'ally' },
+  { key: 'otherFoeNear', label: 'Another foe is near', group: 'ally' },
 ];
 
 export const ACTIONS = [
@@ -57,7 +72,7 @@ export const ACTIONS = [
 
 export const N_IN = SENSES.length;
 export const N_OUT = ACTIONS.length;
-export const HIDDEN = [24, 16];
+export const HIDDEN = [32, 24];
 export const LAYERS = [N_IN, ...HIDDEN, N_OUT];
 
 // Parameter layout: shared hidden layers (W1, b1, W2, b2), then one output head
@@ -162,7 +177,7 @@ const tmp = { x: 0, y: 0, t: 0 };
 // Build the sense vector for fighter `side`, in its own aim frame: "ahead" is
 // where it points, "right" is 90 degrees clockwise on screen.
 export function sense(world, side, mem, out) {
-  const f = world.fighters[side], o = world.fighters[1 - side];
+  const f = world.fighters[side], o = foeOf(world, f);
   const ca = Math.cos(f.aim), sa = Math.sin(f.aim);
   const fwd = (dx, dy) => dx * ca + dy * sa;
   const rgt = (dx, dy) => -dx * sa + dy * ca;
@@ -188,14 +203,20 @@ export function sense(world, side, mem, out) {
   // The most urgent danger: an enemy bloom mark or a charging beam's line.
   let best = 0, hx = 0, hy = 0;
   for (const h of world.hazards) {
-    if (h.owner === side) continue;
+    if (h.team === f.team) continue;
     const ex = h.x - f.x, ey = h.y - f.y, ed = Math.hypot(ex, ey);
     const p = clamp(1 - (ed - h.r) / 140, 0, 1) * (0.5 + 0.5 * h.t / h.delay);
     if (p > best) { best = p; hx = ex; hy = ey; }
   }
-  if (o.st === 'cast' && o.cast.phase === 0 && o.loadout.spell === 'blast') {
+  for (const s of world.shots) {
+    if (s.team === f.team) continue;
+    const ex = s.x - f.x, ey = s.y - f.y, ed = Math.hypot(ex, ey);
+    const p = clamp(1 - (ed - BODY_R) / 160, 0, 1);
+    if (p > best) { best = p; hx = ex; hy = ey; }
+  }
+  if (o.st === 'cast' && o.cast.phase === 0 && (o.loadout.spell === 'blast' || o.loadout.spell === 'grasp')) {
     const ax = Math.cos(o.aim), ay = Math.sin(o.aim);
-    const t = clamp((f.x - o.x) * ax + (f.y - o.y) * ay, 0, o.spell.length);
+    const t = clamp((f.x - o.x) * ax + (f.y - o.y) * ay, 0, o.spell.length + 30);
     const px = o.x + ax * t, py = o.y + ay * t;
     const ex = px - f.x, ey = py - f.y, ed = Math.hypot(ex, ey);
     const p = clamp(1 - (ed - BODY_R) / 120, 0, 1);
@@ -208,7 +229,7 @@ export function sense(world, side, mem, out) {
 
   out[15] = f.st === 'free' || (f.st === 'attack' && f.atk.phase === 2) ? 1 : 0;
   out[16] = f.rollCd <= 0 && (f.st === 'free' || f.st === 'attack') ? 1 : 0;
-  out[17] = f.spirit >= f.spell.cost && f.spellCd <= 0 ? 1 : 0;
+  out[17] = f.spirit >= spellCost(f) && f.spellCd <= 0 ? 1 : 0;
   out[18] = f.spirit / SPIRIT_MAX;
   out[19] = f.hp / f.maxHp;
   out[20] = o.hp / o.maxHp;
@@ -248,6 +269,30 @@ export function sense(world, side, mem, out) {
     out[30] = out[31] = out[32] = out[33] = 0;
   }
   for (let c = 0; c < MAX_CARDS; c++) out[34 + c] = f.cmd === c ? CARD_SIGNAL : 0;
+
+  // Richer context: what the foe is about to do and how it measures up.
+  out[38] = (-dx * Math.cos(o.aim) - dy * Math.sin(o.aim)) / d;
+  out[39] = clamp((o.weapon.reach - f.weapon.reach) / 70, -1, 1);
+  out[40] = o.spirit / SPIRIT_MAX;
+  out[41] = o.spirit >= spellCost(o) && o.spellCd <= 0 ? 1 : 0;
+  out[42] = o.st === 'hurt' || (o.st === 'attack' && o.atk.phase === 2) || (o.st === 'cast' && o.cast.phase === 1) ? 1 : 0;
+  out[43] = clamp(d / 1000, 0, 1);
+  out[44] = (f.st === 'attack' && f.atk.phase === 2) || (f.st === 'cast' && f.cast.phase === 1) || f.st === 'hurt' ? 1 : 0;
+  out[45] = mem ? mem.fwd : 0;
+  out[46] = mem ? mem.strafe : 0;
+  out[47] = clamp((ARENA_R - world.borderR) / ARENA_R, 0, 1);
+  // Team fights: the nearest ally and a second foe, if there are any.
+  let ally = null, ad = Infinity, other = null, od = Infinity;
+  for (const x of world.fighters) {
+    if (x === f || x.st === 'dead') continue;
+    const xd = Math.hypot(x.x - f.x, x.y - f.y);
+    if (x.team === f.team) { if (xd < ad) { ad = xd; ally = x; } } else if (x !== o && xd < od) { od = xd; other = x; }
+  }
+  if (ally) {
+    const ex = ally.x - f.x, ey = ally.y - f.y, ed = ad || 1;
+    out[48] = fwd(ex, ey) / ed; out[49] = rgt(ex, ey) / ed; out[50] = 1 - clamp(ed / 500, 0, 1);
+  } else out[48] = out[49] = out[50] = 0;
+  out[51] = other ? 1 - clamp(od / 500, 0, 1) : 0;
   return out;
 }
 
@@ -259,14 +304,17 @@ export function decode(outputs, act) {
   act.attack = outputs[3] > 0;
   act.roll = outputs[4] > 0;
   act.cast = outputs[5] > 0;
+  act.mx = undefined;
+  act.my = undefined;
   return act;
 }
 
 // A controller that thinks every few ticks and repeats its last action between.
-export function mindController(params) {
+// `rules` (optional) holds strict rules per head: [usual, card 1, ...].
+export function mindController(params, rules = null) {
   const brain = makeBrain(params);
   const input = new Float32Array(N_IN);
-  const mem = { turn: 0, swing: 0 };
+  const mem = { turn: 0, swing: 0, fwd: 0, strafe: 0 };
   const act = { turn: 0, mf: 0, mr: 0, attack: false, roll: false, cast: false };
   return {
     brain,
@@ -274,10 +322,15 @@ export function mindController(params) {
     act,
     think(world, side) {
       sense(world, side, mem, input);
-      const out = brain.forward(input, world.fighters[side].cmd + 1);
+      const head = world.fighters[side].cmd + 1;
+      const out = brain.forward(input, head);
       decode(out, act);
+      const r = rules && rules[head];
+      if (r) applyRules(world, side, act, r);
       mem.turn = out[0];
       mem.swing = out[3];
+      mem.fwd = out[1];
+      mem.strafe = out[2];
       return act;
     },
   };

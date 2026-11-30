@@ -1,9 +1,10 @@
 // Draft: choose weapon, spell and cloak as tarot cards, and dress the vessel.
 // The vessel stands on a candle-lit plinth and shows off each choice.
 
-import { WEAPONS, SPELLS, CLOAKS, LOOK, MAX_HP } from '../sim/constants.js';
+import { WEAPONS, SPELLS, CLOAKS, LOOK, MAX_HP, KIND_NAMES, UNLOCKS, levelXp, unlockLevel } from '../sim/constants.js';
+import { unlockName } from './names.js';
 import { drawVessel, idlePose, drawWeaponIcon, drawSpellIcon, portrait, INK, BONE, CANDLE, WISP, BLOOD, TILT, alpha } from '../render/art.js';
-import { $, el, tarotButton, heartsHTML } from './widgets.js';
+import { $, el, tarotButton, heartsHTML, toast, fmt } from './widgets.js';
 import { play } from '../audio.js';
 
 const pips = (n) => '●'.repeat(n) + '○'.repeat(3 - n);
@@ -12,7 +13,9 @@ const LOOK_LABEL = {
   floppy: 'Floppy', perky: 'Perky', tuft: 'Tufts',
   round: 'Round', sleepy: 'Sleepy', bright: 'Bright', glow: 'Hollow glow',
   moon: 'Moon', eye: 'Third eye', runes: 'Runes', spots: 'Spots',
+  ...KIND_NAMES,
 };
+const LOCK_KIND = { cloak: 'cloakDye' };
 
 export class DraftScreen {
   constructor(app) {
@@ -22,6 +25,21 @@ export class DraftScreen {
     this.t = 0;
     this.demo = null;
     this.motes = [];
+    const name = $('#vessel-name');
+    name.addEventListener('input', () => {
+      this.s.vessel.name = name.value.trim().slice(0, 18) || 'Vessel';
+      this.changed(false);
+    });
+    $('#look-random').addEventListener('click', () => {
+      const look = this.s.vessel.look;
+      for (const k of ['kind', 'horns', 'ears', 'eyes', 'mark', 'wool', 'cloak']) {
+        const open = LOOK[k].filter((v) => this.app.unlocked(LOCK_KIND[k] || k, v));
+        look[k] = open[Math.floor(Math.random() * open.length)];
+      }
+      this.buildLook();
+      this.playDemo('twirl');
+      this.changed();
+    });
     this.build();
     this.canvas.addEventListener('click', () => this.playDemo(['swing', 'cast', 'roll'][Math.floor(Math.random() * 3)]));
   }
@@ -34,10 +52,16 @@ export class DraftScreen {
     const wrap = (host, entries, key, art, accent) => {
       host.innerHTML = '';
       const buttons = entries.map(([id, def]) => {
+        const lv = unlockLevel(key, id);
+        const open = this.app.unlocked(key, id);
         const b = tarotButton({
           w: 80, h: 112,
-          label: def.name.replace(' cloak', ''), accent, selected: lo[key] === id, art: (ctx, size) => art(ctx, id, size),
+          label: def.name.replace(' cloak', ''), accent, selected: lo[key] === id,
+          title: open ? def.blurb : `${def.blurb} Unlocks at level ${lv}.`,
+          tag: open ? undefined : `Lv ${lv}`,
+          art: (ctx, size) => { if (!open) ctx.globalAlpha = 0.32; art(ctx, id, size); },
           onClick: () => {
+            if (!open) { toast(`${def.name} unlocks at level ${lv}. Train and fight to earn XP.`); return; }
             lo[key] = id;
             buttons.forEach((x) => x.setSelected(x === b));
             this.notes();
@@ -45,6 +69,7 @@ export class DraftScreen {
             this.changed();
           },
         });
+        if (!open) b.classList.add('locked');
         return b;
       });
       host.append(...buttons);
@@ -61,34 +86,48 @@ export class DraftScreen {
       drawVessel(ctx, p, 1.7);
     }, BLOOD);
     this.cloakButtons = [...$('#pick-cloak').children];
-
-    const name = $('#vessel-name');
-    name.value = s.vessel.name;
-    name.addEventListener('input', () => {
-      s.vessel.name = name.value.trim().slice(0, 18) || 'Vessel';
-      this.changed(false);
-    });
+    $('#vessel-name').value = s.vessel.name;
     this.buildLook();
-    $('#look-random').addEventListener('click', () => {
-      for (const k of ['horns', 'ears', 'eyes', 'mark', 'wool', 'cloak']) s.vessel.look[k] = LOOK[k][Math.floor(Math.random() * LOOK[k].length)];
-      this.buildLook();
-      this.playDemo('twirl');
-      this.changed();
-    });
     $('#stage-hearts').innerHTML = heartsHTML(MAX_HP);
     this.notes();
+    this.buildPath();
+  }
+
+  // The road of levels and what each one unlocks.
+  buildPath() {
+    const host = $('#path-panel');
+    const xp = this.s.progress.xp, lv = this.app.level;
+    const next = levelXp(lv + 1), cur = levelXp(lv);
+    host.innerHTML = '';
+    host.append(
+      el('div', { class: 'path-head' }, el('h2', { text: `Level ${lv}` }), el('span', { text: `${fmt(xp - cur)} of ${fmt(next - cur)} XP to level ${lv + 1}` })),
+      el('div', { class: 'path-bar' }, el('i', { style: `width:${Math.round(((xp - cur) / (next - cur)) * 100)}%` })),
+      el('p', { class: 'fine', text: 'Earn XP by training (up to 400 a day), fighting, and winning fights. Online fights are worth double.' }),
+    );
+    const list = el('ol', { class: 'path-steps' });
+    for (const u of UNLOCKS) {
+      const done = u.level <= lv;
+      list.append(el('li', { class: done ? 'done' : u.level === UNLOCKS.find((x) => x.level > lv)?.level ? 'next' : '' },
+        el('b', { text: String(u.level) }),
+        el('span', { text: [...new Set(u.items.map(([k, v]) => unlockName(k, v)))].join(', ') })));
+    }
+    host.append(list);
   }
 
   buildLook() {
     const s = this.s;
-    for (const key of ['horns', 'ears', 'eyes', 'mark']) {
+    for (const key of ['kind', 'horns', 'ears', 'eyes', 'mark']) {
       const host = $(`#opt-${key}`);
       host.innerHTML = '';
       const buttons = LOOK[key].map((v) => {
         const look = { ...s.vessel.look, [key]: v };
-        const b = el('button', { type: 'button', role: 'radio', 'aria-checked': String(s.vessel.look[key] === v), title: LOOK_LABEL[v] || v, 'aria-label': LOOK_LABEL[v] || v },
-          portrait(look, { ...s.vessel.loadout }, 44, 44, { scale: key === 'horns' ? 0.7 : 1.1, feet: key === 'horns' ? -10 : -18, weapon: false }));
+        const open = this.app.unlocked(key, v);
+        const label = `${LOOK_LABEL[v] || v}${open ? '' : `, unlocks at level ${unlockLevel(key, v)}`}`;
+        const wide = key === 'horns' || key === 'kind';
+        const b = el('button', { type: 'button', role: 'radio', class: open ? '' : 'locked', 'aria-checked': String(s.vessel.look[key] === v), title: label, 'aria-label': label },
+          portrait(look, { ...s.vessel.loadout }, 44, 44, { scale: wide ? 0.7 : 1.1, feet: wide ? -10 : -18, weapon: false }));
         b.addEventListener('click', () => {
+          if (!open) { toast(`${LOOK_LABEL[v] || v} unlocks at level ${unlockLevel(key, v)}.`); return; }
           s.vessel.look[key] = v;
           play('pick');
           this.buildLook();
@@ -102,8 +141,11 @@ export class DraftScreen {
       const host = $(`#opt-${key}`);
       host.innerHTML = '';
       for (const c of LOOK[key]) {
-        const b = el('button', { type: 'button', role: 'radio', 'aria-checked': String(s.vessel.look[key] === c), style: `background:${c}`, 'aria-label': `${key} color ${c}` });
+        const lk = LOCK_KIND[key] || key;
+        const open = this.app.unlocked(lk, c);
+        const b = el('button', { type: 'button', role: 'radio', class: open ? '' : 'locked', 'aria-checked': String(s.vessel.look[key] === c), style: `background:${c}`, 'aria-label': `${key === 'wool' ? 'Fur' : 'Cloak'} color ${c}${open ? '' : `, unlocks at level ${unlockLevel(lk, c)}`}`, title: open ? '' : `Unlocks at level ${unlockLevel(lk, c)}` });
         b.addEventListener('click', () => {
+          if (!open) { toast(`This color unlocks at level ${unlockLevel(lk, c)}.`); return; }
           s.vessel.look[key] = c;
           play('pick');
           this.buildLook();
@@ -129,7 +171,7 @@ export class DraftScreen {
     const s = this.s;
     const lo = s.vessel.loadout;
     $('#stage-name').textContent = s.vessel.name;
-    $('#stage-line').textContent = `${WEAPONS[lo.weapon].name}, ${SPELLS[lo.spell].name.toLowerCase()} spell, ${CLOAKS[lo.cloak].name.toLowerCase()}. Every vessel has five hearts.`;
+    $('#stage-line').textContent = `${WEAPONS[lo.weapon].name}, ${SPELLS[lo.spell].name.toLowerCase()} spell, ${CLOAKS[lo.cloak].name.toLowerCase()}. Every vessel has eight hearts.`;
     const tw = s.mind.trainedWith || {};
     let mind = s.mind.rounds ? `Its mind has trained for ${s.mind.rounds.toLocaleString('en-US')} rounds.` : 'Its mind is fresh. It cannot even walk toward a foe yet.';
     const changedWeapon = tw.weapon && tw.weapon !== lo.weapon;

@@ -2,7 +2,7 @@
 // movement, but turn no faster than a mind can.
 
 import { BODY_R, ARENA_R } from './constants.js';
-import { angleDiff } from './sim.js';
+import { angleDiff, foeOf } from './sim.js';
 
 export const PARTNERS = {
   straw: {
@@ -73,7 +73,7 @@ export function scriptedController(kind, rng) {
       return act;
     },
     brawler(world, side) {
-      const f = world.fighters[side], o = world.fighters[1 - side];
+      const f = world.fighters[side], o = foeOf(world, f);
       const dx = o.x - f.x, dy = o.y - f.y, d = Math.hypot(dx, dy) || 1;
       const ang = Math.atan2(dy, dx);
       act.aimAt = ang;
@@ -95,7 +95,7 @@ export function scriptedController(kind, rng) {
       return act;
     },
     hexer(world, side) {
-      const f = world.fighters[side], o = world.fighters[1 - side];
+      const f = world.fighters[side], o = foeOf(world, f);
       const dx = o.x - f.x, dy = o.y - f.y, d = Math.hypot(dx, dy) || 1;
       const ang = Math.atan2(dy, dx);
       // Leads the target a little.

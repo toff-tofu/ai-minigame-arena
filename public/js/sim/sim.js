@@ -54,17 +54,37 @@ function wallCut(world, px, py, qx, qy) {
   return best;
 }
 
+// Fighters on different teams are enemies. One-on-one bouts put each fighter
+// on its own team (its side), so fighters[1 - side] is simply the foe.
+export function enemies(world, f) {
+  return world.fighters.filter((o) => o.team !== f.team);
+}
+// The nearest enemy still standing (or the nearest at all once every enemy is down).
+export function foeOf(world, f) {
+  const fs = world.fighters;
+  if (fs.length === 2) return fs[1 - f.side];
+  let best = null, bd = Infinity, alive = false;
+  for (const o of fs) {
+    if (o.team === f.team) continue;
+    const live = o.st !== 'dead';
+    const d = Math.hypot(o.x - f.x, o.y - f.y);
+    if ((live && !alive) || (live === alive && d < bd)) { best = o; bd = d; alive = live; }
+  }
+  return best || fs[1 - f.side] || fs[0];
+}
+
 export function makeFighter(side, spec, x, y, aim) {
   const loadout = { weapon: 'sword', spell: 'blast', cloak: 'none', ...(spec.loadout || {}) };
   const cloak = CLOAKS[loadout.cloak] || CLOAKS.none;
   return {
     side,
+    team: spec.team ?? side,
     name: spec.name || (side === 0 ? 'Vessel' : 'Foe'),
     look: spec.look || null,
     loadout,
     cloak,
-    weapon: WEAPONS[loadout.weapon],
-    spell: SPELLS[loadout.spell],
+    weapon: WEAPONS[loadout.weapon] || WEAPONS.sword,
+    spell: SPELLS[loadout.spell] || SPELLS.blast,
     hp: spec.hp ?? MAX_HP,
     maxHp: spec.hp ?? MAX_HP,
     x, y, px: x, py: y,
@@ -77,7 +97,7 @@ export function makeFighter(side, spec, x, y, aim) {
     cast: { phase: 0, t: 0 },
     rollDir: { x: 1, y: 0 },
     dashHit: false,
-    rollCd: 0, spellCd: 0, iframes: 0, stun: 0, flash: 0, burnT: 0,
+    rollCd: 0, spellCd: 0, iframes: 0, stun: 0, flash: 0, burnT: 0, calmT: 0,
     spirit: SPIRIT_START,
     cmd: -1, // active strategy card, -1 = none
     mark: null, // { x, y } planted for cards that need a place
@@ -95,6 +115,8 @@ export function createWorld({ fighters, seed = 1, ring = null, hitstop = true })
     fighters: f,
     hazards: [], // pending blooms
     walls: [],
+    shots: [], // seeker wisps in flight
+    nextShot: 1,
     events: [],
     ring, // { from, to, start, end } in world seconds, or null for a fixed ring
     borderR: ring ? ring.from : ARENA_R,
@@ -112,9 +134,13 @@ function emit(world, e) {
 
 const hitstopFor = (dmg) => (dmg >= 20 ? 0.13 : dmg >= 12 ? 0.09 : 0.055);
 
+export const spellCost = (f) => f.spell.cost * (f.cloak.spellCost ?? 1);
+
 export function applyDamage(world, t, src, dmg, dx, dy, kb, stun, kind) {
   if (t.st === 'dead' || dmg <= 0) return;
+  dmg *= kind === 'burn' ? (t.cloak.burnMul ?? 1) : (t.cloak.dmgMul ?? 1);
   t.hp -= dmg;
+  if (kind !== 'burn') t.calmT = 0;
   t.flash = 0.13;
   const kbm = t.cloak.kbMul ?? 1;
   t.kx += dx * kb * kbm;
@@ -131,10 +157,11 @@ export function applyDamage(world, t, src, dmg, dx, dy, kb, stun, kind) {
     t.stT = 0;
     t.vx = t.vy = 0;
     emit(world, { type: 'ko', who: t.side, by: src ? src.side : -1, x: t.x, y: t.y });
-    if (!world.over) {
+    // The bout ends when a whole team is down.
+    if (!world.over && world.fighters.every((o) => o.team !== t.team || o.st === 'dead')) {
       world.over = true;
-      const other = world.fighters[1 - t.side];
-      world.winner = other.st === 'dead' ? -1 : other.side;
+      const left = world.fighters.filter((o) => o.st !== 'dead');
+      world.winner = left.length ? left[0].team : -1;
     }
   }
 }
@@ -143,6 +170,7 @@ export function applyDamage(world, t, src, dmg, dx, dy, kb, stun, kind) {
 function tryHit(world, attacker, target, dmg, dx, dy, kb, stun, kind) {
   if (target.st === 'dead') return false;
   if (target.iframes > 0) {
+    if (target.cloak.spiritOnDodge) target.spirit = Math.min(SPIRIT_MAX, target.spirit + target.cloak.spiritOnDodge);
     emit(world, { type: 'dodge', who: target.side, x: target.x, y: target.y, kind });
     return false;
   }
@@ -179,7 +207,7 @@ function startRoll(world, f, mx, my) {
 }
 
 function startCast(world, f) {
-  f.spirit -= f.spell.cost;
+  f.spirit -= spellCost(f);
   f.st = 'cast';
   f.stT = 0;
   f.cast.phase = 0;
@@ -188,13 +216,14 @@ function startCast(world, f) {
 }
 
 function spellReady(f) {
-  return f.spirit >= f.spell.cost && f.spellCd <= 0;
+  return f.spirit >= spellCost(f) && f.spellCd <= 0;
 }
 
 function releaseSpell(world, f) {
   const sp = f.spell, kind = f.loadout.spell;
   const ax = Math.cos(f.aim), ay = Math.sin(f.aim);
-  const foe = world.fighters[1 - f.side];
+  const foe = foeOf(world, f);
+  const foes = enemies(world, f);
   if (kind === 'blast') {
     const x1 = f.x + ax * 22, y1 = f.y + ay * 22;
     let x2 = x1 + ax * sp.length, y2 = y1 + ay * sp.length;
@@ -202,9 +231,11 @@ function releaseSpell(world, f) {
     x2 = x1 + (x2 - x1) * cut;
     y2 = y1 + (y2 - y1) * cut;
     emit(world, { type: 'blast', who: f.side, x1, y1, x2, y2, blocked: cut < 1 });
-    const c = closestOnSegment(foe.x, foe.y, x1, y1, x2, y2, {});
-    if (Math.hypot(foe.x - c.x, foe.y - c.y) <= sp.width / 2 + BODY_R) {
-      if (tryHit(world, f, foe, sp.dmg, ax, ay, sp.kb, 0.3, 'blast')) emit(world, { type: 'spellHit', who: f.side, dmg: sp.dmg });
+    for (const t of foes) {
+      const c = closestOnSegment(t.x, t.y, x1, y1, x2, y2, {});
+      if (Math.hypot(t.x - c.x, t.y - c.y) <= sp.width / 2 + BODY_R) {
+        if (tryHit(world, f, t, sp.dmg, ax, ay, sp.kb, 0.3, 'blast')) emit(world, { type: 'spellHit', who: f.side, dmg: sp.dmg });
+      }
     }
     f.kx -= ax * 140;
     f.ky -= ay * 140;
@@ -212,7 +243,7 @@ function releaseSpell(world, f) {
     let x = f.x + ax * sp.range, y = f.y + ay * sp.range;
     const d = Math.hypot(x, y);
     if (d > EDGE_R) { x *= EDGE_R / d; y *= EDGE_R / d; }
-    world.hazards.push({ type: 'bloom', owner: f.side, x, y, r: sp.radius, t: 0, delay: sp.delay });
+    world.hazards.push({ type: 'bloom', owner: f.side, team: f.team, x, y, r: sp.radius, t: 0, delay: sp.delay });
     emit(world, { type: 'bloomMark', who: f.side, x, y, r: sp.radius });
   } else if (kind === 'wall') {
     const cx = f.x + ax * sp.range, cy = f.y + ay * sp.range;
@@ -226,14 +257,48 @@ function releaseSpell(world, f) {
     }
     world.walls.push(wall);
     emit(world, { type: 'wallRise', who: f.side, x: cx, y: cy, id: wall.id });
-    // A wall that rises under the foe throws them out.
-    const c = closestOnSegment(foe.x, foe.y, wall.x1, wall.y1, wall.x2, wall.y2, {});
-    const dd = Math.hypot(foe.x - c.x, foe.y - c.y);
-    if (dd < sp.thick / 2 + BODY_R) {
-      let nx = foe.x - c.x, ny = foe.y - c.y;
-      if (dd < 1e-3) { nx = ax; ny = ay; } else { nx /= dd; ny /= dd; }
-      if (tryHit(world, f, foe, sp.dmg, nx, ny, sp.kb, 0.25, 'wall')) emit(world, { type: 'spellHit', who: f.side, dmg: sp.dmg });
+    // A wall that rises under a foe throws them out.
+    for (const t of foes) {
+      const c = closestOnSegment(t.x, t.y, wall.x1, wall.y1, wall.x2, wall.y2, {});
+      const dd = Math.hypot(t.x - c.x, t.y - c.y);
+      if (dd < sp.thick / 2 + BODY_R) {
+        let nx = t.x - c.x, ny = t.y - c.y;
+        if (dd < 1e-3) { nx = ax; ny = ay; } else { nx /= dd; ny /= dd; }
+        if (tryHit(world, f, t, sp.dmg, nx, ny, sp.kb, 0.25, 'wall')) emit(world, { type: 'spellHit', who: f.side, dmg: sp.dmg });
+      }
     }
+  } else if (kind === 'seeker') {
+    for (let i = 0; i < sp.count; i++) {
+      const a = f.aim + (i - (sp.count - 1) / 2) * sp.spread;
+      world.shots.push({ owner: f.side, team: f.team, x: f.x + Math.cos(a) * 26, y: f.y + Math.sin(a) * 26, ang: a, t: 0, id: world.nextShot++ });
+    }
+    emit(world, { type: 'seeker', who: f.side, x: f.x, y: f.y });
+  } else if (kind === 'grasp') {
+    const x1 = f.x + ax * 20, y1 = f.y + ay * 20;
+    let x2 = x1 + ax * sp.length, y2 = y1 + ay * sp.length;
+    const cut = wallCut(world, x1, y1, x2, y2);
+    x2 = x1 + (x2 - x1) * cut;
+    y2 = y1 + (y2 - y1) * cut;
+    const c = closestOnSegment(foe.x, foe.y, x1, y1, x2, y2, {});
+    let caught = false;
+    if (foe.st !== 'dead' && Math.hypot(foe.x - c.x, foe.y - c.y) <= sp.width / 2 + BODY_R) {
+      if (tryHit(world, f, foe, sp.dmg, -ax, -ay, 0, sp.stun, 'grasp')) {
+        caught = true;
+        emit(world, { type: 'spellHit', who: f.side, dmg: sp.dmg });
+        // Drag the foe to a spot just in front of the caster. Knockback decays
+        // exponentially, so a push of D * decay travels about D in total.
+        const tx = f.x + ax * (BODY_R * 2 + 10), ty = f.y + ay * (BODY_R * 2 + 10);
+        const k = KNOCK_DECAY * Math.sqrt(foe.cloak.kbMul ?? 1);
+        foe.kx = (tx - foe.x) * k;
+        foe.ky = (ty - foe.y) * k;
+        x2 = foe.x; y2 = foe.y;
+      }
+    }
+    emit(world, { type: 'grasp', who: f.side, x1, y1, x2, y2, caught });
+  } else if (kind === 'mend') {
+    const before = f.hp;
+    f.hp = Math.min(f.maxHp, f.hp + sp.heal);
+    emit(world, { type: 'mend', who: f.side, x: f.x, y: f.y, amount: f.hp - before });
   } else if (kind === 'dash') {
     f.st = 'dash';
     f.stT = 0;
@@ -257,6 +322,8 @@ function control(world, f, act) {
   if (f.flash > 0) f.flash -= dt;
   if (f.st === 'dead') { f.vx = f.vy = 0; return; }
   f.spirit = Math.min(SPIRIT_MAX, f.spirit + SPIRIT_REGEN * (f.cloak.spiritRegen ?? 1) * dt);
+  f.calmT += dt;
+  if (f.cloak.regen && f.calmT > f.cloak.regenAfter && f.hp < f.maxHp) f.hp = Math.min(f.maxHp, f.hp + f.cloak.regen * dt);
 
   // Turning speed depends on what the body is busy with.
   let turnMul = 1;
@@ -307,7 +374,7 @@ function control(world, f, act) {
         a.t = 0;
         f.kx += Math.cos(f.aim) * step.lunge;
         f.ky += Math.sin(f.aim) * step.lunge;
-        emit(world, { type: 'swing', who: f.side, weapon: f.loadout.weapon, combo: a.i, last: a.i === f.weapon.combo.length - 1, x: f.x, y: f.y, aim: f.aim });
+        emit(world, { type: 'swing', who: f.side, weapon: f.loadout.weapon, combo: a.i, last: a.i === f.weapon.combo.length - 1, spin: !!step.spin, x: f.x, y: f.y, aim: f.aim });
       }
       if (a.phase === 1) {
         if (!a.hitDone) meleeCheck(world, f, step);
@@ -367,8 +434,8 @@ function control(world, f, act) {
       const sp = f.spell;
       f.vx = f.rollDir.x * sp.speed;
       f.vy = f.rollDir.y * sp.speed;
-      const foe = world.fighters[1 - f.side];
-      if (!f.dashHit && foe.st !== 'dead' && Math.hypot(foe.x - f.x, foe.y - f.y) < BODY_R * 2.3) {
+      const foe = enemies(world, f).find((o) => o.st !== 'dead' && Math.hypot(o.x - f.x, o.y - f.y) < BODY_R * 2.3);
+      if (!f.dashHit && foe) {
         f.dashHit = true;
         let nx = foe.x - f.x, ny = foe.y - f.y;
         const d = Math.hypot(nx, ny) || 1;
@@ -396,24 +463,30 @@ function control(world, f, act) {
 }
 
 function meleeCheck(world, f, step) {
-  const t = world.fighters[1 - f.side];
-  if (t.st === 'dead') return;
+  if (step.quake && f.atk.t <= DT * 1.01) {
+    emit(world, { type: 'quake', who: f.side, x: f.x + Math.cos(f.aim) * f.weapon.reach * 0.7, y: f.y + Math.sin(f.aim) * f.weapon.reach * 0.7, r: step.quake });
+  }
+  // A swing lands on the first enemy it finds.
+  for (const t of enemies(world, f)) {
+    if (f.atk.hitDone) return;
+    if (t.st !== 'dead') meleeOne(world, f, step, t);
+  }
+}
+
+function meleeOne(world, f, step, t) {
   const w = f.weapon;
   const dx = t.x - f.x, dy = t.y - f.y;
   const d = Math.hypot(dx, dy);
   let inArc = false;
   if (d <= w.reach + BODY_R) {
     const off = Math.abs(angleDiff(Math.atan2(dy, dx), f.aim));
-    inArc = off <= w.arc / 2 || d < BODY_R * 1.6;
+    inArc = step.spin || off <= w.arc / 2 || d < BODY_R * 1.6;
   }
   let dmg = step.dmg;
   if (!inArc && step.quake) {
     // The hammer finisher's shockwave catches anyone near the impact point.
     const ix = f.x + Math.cos(f.aim) * w.reach * 0.7, iy = f.y + Math.sin(f.aim) * w.reach * 0.7;
     if (Math.hypot(t.x - ix, t.y - iy) <= step.quake + BODY_R) { inArc = true; dmg = Math.round(step.dmg * 0.55); }
-  }
-  if (step.quake && f.atk.t <= DT * 1.01) {
-    emit(world, { type: 'quake', who: f.side, x: f.x + Math.cos(f.aim) * w.reach * 0.7, y: f.y + Math.sin(f.aim) * w.reach * 0.7, r: step.quake });
   }
   if (!inArc) return;
   if (wallCut(world, f.x, f.y, t.x, t.y) < 1) {
@@ -467,8 +540,10 @@ function physics(world) {
     }
   }
   // Bodies push each other unless one of them is rolling or dashing through.
-  const a = fs[0], b = fs[1];
-  if (a.st !== 'dead' && b.st !== 'dead' && a.st !== 'roll' && b.st !== 'roll' && a.st !== 'dash' && b.st !== 'dash') {
+  const solid = (f) => f.st !== 'dead' && f.st !== 'roll' && f.st !== 'dash';
+  for (let i = 0; i < fs.length; i++) for (let j = i + 1; j < fs.length; j++) {
+    const a = fs[i], b = fs[j];
+    if (!solid(a) || !solid(b)) continue;
     const dx = b.x - a.x, dy = b.y - a.y;
     const d = Math.hypot(dx, dy), min = BODY_R * 2;
     if (d < min && d > 1e-4) {
@@ -486,12 +561,14 @@ function hazards(world) {
     if (h.t >= h.delay) {
       world.hazards.splice(i, 1);
       emit(world, { type: 'bloomErupt', who: h.owner, x: h.x, y: h.y, r: h.r });
-      const t = world.fighters[1 - h.owner];
-      const dx = t.x - h.x, dy = t.y - h.y, d = Math.hypot(dx, dy);
-      if (d <= h.r + BODY_R * 0.5 && t.st !== 'dead') {
-        const sp = SPELLS.bloom, src = world.fighters[h.owner];
-        const nx = d > 1 ? dx / d : 1, ny = d > 1 ? dy / d : 0;
-        if (tryHit(world, src, t, sp.dmg, nx, ny, sp.kb, 0.35, 'bloom')) emit(world, { type: 'spellHit', who: h.owner, dmg: sp.dmg });
+      const src = world.fighters[h.owner];
+      for (const t of enemies(world, src)) {
+        const dx = t.x - h.x, dy = t.y - h.y, d = Math.hypot(dx, dy);
+        if (d <= h.r + BODY_R * 0.5 && t.st !== 'dead') {
+          const sp = SPELLS.bloom;
+          const nx = d > 1 ? dx / d : 1, ny = d > 1 ? dy / d : 0;
+          if (tryHit(world, src, t, sp.dmg, nx, ny, sp.kb, 0.35, 'bloom')) emit(world, { type: 'spellHit', who: h.owner, dmg: sp.dmg });
+        }
       }
     }
   }
@@ -501,6 +578,35 @@ function hazards(world) {
     if (w.t >= w.life) {
       world.walls.splice(i, 1);
       emit(world, { type: 'wallFall', x: (w.x1 + w.x2) / 2, y: (w.y1 + w.y2) / 2, id: w.id });
+    }
+  }
+}
+
+// Seeker wisps drift forward and curve toward the foe of whoever cast them.
+function shots(world) {
+  const sp = SPELLS.seeker;
+  for (let i = world.shots.length - 1; i >= 0; i--) {
+    const s = world.shots[i];
+    const src = world.fighters[s.owner];
+    const t = foeOf(world, src);
+    s.t += DT;
+    if (t.st !== 'dead') {
+      const want = Math.atan2(t.y - s.y, t.x - s.x);
+      s.ang = wrapAngle(s.ang + clamp(angleDiff(want, s.ang), -sp.turn * DT, sp.turn * DT));
+    }
+    const nx = s.x + Math.cos(s.ang) * sp.speed * DT, ny = s.y + Math.sin(s.ang) * sp.speed * DT;
+    let pop = s.t >= sp.life || Math.hypot(nx, ny) > EDGE_R || wallCut(world, s.x, s.y, nx, ny) < 1;
+    s.x = nx;
+    s.y = ny;
+    const struck = pop ? null : enemies(world, src).find((o) => o.st !== 'dead' && Math.hypot(o.x - s.x, o.y - s.y) < BODY_R + sp.radius);
+    if (struck) {
+      pop = true;
+      const t = struck;
+      if (tryHit(world, src, t, sp.dmg, Math.cos(s.ang), Math.sin(s.ang), sp.kb, 0.12, 'seeker')) emit(world, { type: 'spellHit', who: s.owner, dmg: sp.dmg });
+    }
+    if (pop) {
+      world.shots.splice(i, 1);
+      emit(world, { type: 'shotPop', who: s.owner, x: s.x, y: s.y, id: s.id });
     }
   }
 }
@@ -533,6 +639,7 @@ export function step(world, actions) {
   for (let i = 0; i < fs.length; i++) control(world, fs[i], actions[i] || {});
   physics(world);
   hazards(world);
+  shots(world);
   ring(world);
   world.tick += 1;
   world.time += DT;

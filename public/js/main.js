@@ -5,6 +5,10 @@ import { loadState, saveState } from './store.js';
 import { initAudio, setSound } from './audio.js';
 import { portrait } from './render/art.js';
 import { Trainer } from './train/trainer.js';
+import { headRules } from './sim/rules.js';
+import { XP, UNLOCKS, levelFor, levelXp, unlockLevel } from './sim/constants.js';
+import { unlockName } from './ui/names.js';
+
 import { DraftScreen } from './ui/draft.js';
 import { TrainScreen } from './ui/train.js';
 import { FightScreen } from './ui/fight.js';
@@ -18,12 +22,57 @@ const app = {
   active: null,
   toast,
   save(soon = false) { saveState(state, soon); },
+  // Freezes a copy of the current mind as an echo.
+  saveEcho(source = 'echo') {
+    const s = state;
+    const id = Math.random().toString(36).slice(2, 8);
+    const name = `${s.vessel.name} at ${fmt(s.mind.rounds)}`;
+    const sk = app.trainer.lastSkills;
+    s.echoes.push({
+      id, name, source, at: Date.now(), rounds: s.mind.rounds,
+      params: s.mind.params.slice(), loadout: { ...s.vessel.loadout }, look: { ...s.vessel.look },
+      rules: headRules(s.rules, s.cards),
+      skills: sk ? { koRate: sk.koRate, ratio: sk.ratio, aim: sk.aim, accuracy: sk.accuracy, dodge: sk.dodge } : null,
+      curve: s.history.slice(-48).map((p) => p.fit),
+    });
+    app.save();
+    return s.echoes[s.echoes.length - 1];
+  },
+  get level() { return levelFor(state.progress.xp); },
+  unlocked(kind, id) { return unlockLevel(kind, id) <= levelFor(state.progress.xp); },
+  // Adds XP and announces anything a new level unlocks.
+  gainXp(amount, source) {
+    const p = state.progress;
+    if (source === 'train') {
+      const day = new Date().toDateString();
+      if (p.day !== day) { p.day = day; p.dayXp = 0; }
+      amount = Math.max(0, Math.min(amount, XP.roundCap - p.dayXp));
+      p.dayXp += amount;
+    }
+    if (!amount) return;
+    const before = levelFor(p.xp);
+    p.xp += amount;
+    const after = levelFor(p.xp);
+    if (after > before) {
+      const items = UNLOCKS.filter((u) => u.level > before && u.level <= after).flatMap((u) => u.items.map(([k, v]) => unlockName(k, v)));
+      toast(`Level ${after}! Unlocked: ${[...new Set(items)].join(', ')}.`, 6500);
+      screens.draft?.build?.();
+      screens.fight?.renderLobby?.();
+    }
+    app.refreshChip();
+    app.save(true);
+  },
   refreshChip() {
     const host = $('#chip-portrait');
     host.innerHTML = '';
     host.append(portrait(state.vessel.look, state.vessel.loadout, 42, 42, { scale: 0.62, feet: -6, weapon: false }));
     $('#chip-name').textContent = state.vessel.name;
     $('#chip-mind').textContent = state.mind.rounds ? `Mind: ${fmt(state.mind.rounds)} rounds` : 'A fresh mind';
+    const xp = state.progress.xp, lv = levelFor(xp);
+    const k = (xp - levelXp(lv)) / Math.max(1, levelXp(lv + 1) - levelXp(lv));
+    $('#chip-lv').textContent = lv;
+    $('#chip-xp').style.width = `${Math.round(k * 100)}%`;
+    $('#chip-level').title = `Level ${lv}: ${fmt(xp - levelXp(lv))} of ${fmt(levelXp(lv + 1) - levelXp(lv))} XP to level ${lv + 1}`;
   },
 };
 

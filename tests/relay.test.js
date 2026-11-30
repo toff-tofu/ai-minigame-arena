@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { makeRng } from '../public/js/sim/rng.js';
 import { createMind, encodeParams, decodeParams, PARAM_COUNT, copyHead, LAYOUT } from '../public/js/sim/brain.js';
 import { runEpisode, readSkills } from '../public/js/sim/episode.js';
@@ -66,7 +69,7 @@ test('a deathmatch always ends', () => {
 
 test('two players can find each other and fight online', async () => {
   const port = 4300 + Math.floor(Math.random() * 500);
-  const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', RELAY_DATA: mkdtempSync(join(tmpdir(), 'relay-')) }, stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     await new Promise((resolve, reject) => {
       server.stdout.on('data', (d) => { if (String(d).includes('running')) resolve(); });
@@ -98,6 +101,99 @@ test('two players can find each other and fight online', async () => {
     assert.equal(snap.s.f.length, 2);
     a.ws.close();
     b.ws.close();
+  } finally {
+    server.kill();
+  }
+});
+
+// ---------------------------------------------------------------- rules, targets, teams, cloaks
+
+import { markPoint, applyRules } from '../public/js/sim/rules.js';
+import { createWorld, step, applyDamage } from '../public/js/sim/sim.js';
+import { DEFAULT_PRAISE as DP, levelFor, unlockLevel } from '../public/js/sim/constants.js';
+
+test('strict rules hold no matter what the mind wants', () => {
+  const params = createMind(makeRng(3));
+  const rules = [{ swing: 'never', cast: 'never', roll: 'never', aim: 'foe', step: 'free', ring: 'free' }];
+  const r = runEpisode({ params, spec: { name: 'a', loadout: { weapon: 'sword', spell: 'blast', cloak: 'moth' } }, partner: 'brawler', profiles: [DP], rotation: [], seed: 4, duration: 10, ring: false, rules });
+  assert.equal(r.stats.swings, 0);
+  assert.equal(r.stats.casts, 0);
+  assert.equal(r.stats.rolls, 0);
+  assert.ok(r.stats.aimOn / r.stats.ticks > 0.8, 'aim lock keeps it facing the foe');
+});
+
+test('card targets put the marker where they say', () => {
+  const w = createWorld({ fighters: [{ x: -100, y: 0 }, { x: 100, y: 0 }] });
+  const flank = markPoint(w, 0, 'flank', null, null);
+  assert.ok(flank.x > 100, 'behind the foe is past the foe');
+  const edge = markPoint(w, 0, 'edge', null, null);
+  assert.ok(edge.x > 400 && Math.abs(edge.y) < 1, 'the dark behind the foe sits on the ring edge');
+  assert.deepEqual(markPoint(w, 0, 'center'), { x: 0, y: 0 });
+  const act = { turn: 0, mf: 0, mr: 0, attack: true, roll: false, cast: true };
+  applyRules(w, 0, act, { swing: 'never', cast: 'free', roll: 'free', aim: 'free', step: 'free', ring: 'free' });
+  assert.equal(act.attack, false);
+});
+
+test('a two against two fight ends with a winning team', () => {
+  const v = (s, team) => ({ name: `V${s}`, look: {}, loadout: { weapon: 'sword', spell: 'seeker', cloak: 'tide' }, cards: [], params: createMind(makeRng(s)), team });
+  const m = new Match({ vessels: [v(1, 0), v(2, 0), v(3, 1), v(4, 1)], seed: 5 });
+  let guard = 0;
+  while (!m.result && guard++ < 60 * 150) m.update(1 / 60);
+  assert.ok(m.result);
+  assert.equal(m.world.fighters.length, 4);
+  assert.ok([-1, 0, 1].includes(m.result.winner));
+});
+
+test('cloaks change the numbers they promise', () => {
+  const w = createWorld({ fighters: [{ loadout: { cloak: 'bone' } }, { loadout: { cloak: 'ash' } }], hitstop: false });
+  const [a, b] = w.fighters;
+  const hp = a.hp;
+  a.iframes = 0;
+  w.fighters[1].x = 0;
+  // Bone softens hits; ash softens the dark.
+  applyDamage(w, a, b, 10, 1, 0, 0, 0, 'melee');
+  assert.ok(Math.abs(hp - a.hp - 8.6) < 0.01);
+  const bh = b.hp;
+  applyDamage(w, b, null, 10, 0, 0, 0, 0, 'burn');
+  assert.ok(Math.abs(bh - b.hp - 4) < 0.01);
+  assert.equal(levelFor(0), 1);
+  assert.equal(unlockLevel('weapon', 'sword'), 1);
+  assert.ok(unlockLevel('weapon', 'spear') > 1);
+});
+
+test('a party of two finds another pair online', async () => {
+  const port = 4900 + Math.floor(Math.random() * 400);
+  const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', RELAY_DATA: mkdtempSync(join(tmpdir(), 'relay-')) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    await new Promise((resolve, reject) => {
+      server.stdout.on('data', (d) => { if (String(d).includes('running')) resolve(); });
+      setTimeout(() => reject(new Error('server did not start')), 5000);
+    });
+    const vessel = { name: 'Netty', look: {}, loadout: { weapon: 'spear', spell: 'grasp', cloak: 'raven' }, cards: [], params: encodeParams(createMind(makeRng(5))), rounds: 10 };
+    const client = () => new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+      const seen = [];
+      ws.onmessage = (e) => seen.push(JSON.parse(e.data));
+      ws.onopen = () => { ws.send(JSON.stringify({ t: 'hello', vessel })); resolve({ ws, seen }); };
+      ws.onerror = reject;
+    });
+    const waitFor = (c, t) => new Promise((resolve, reject) => {
+      const iv = setInterval(() => { const m = c.seen.find((x) => x.t === t && (t !== 'party' || x.code)); if (m) { clearInterval(iv); resolve(m); } }, 20);
+      setTimeout(() => { clearInterval(iv); reject(new Error(`no ${t}`)); }, 5000);
+    });
+    const [a, b, c, d] = await Promise.all([client(), client(), client(), client()]);
+    a.ws.send(JSON.stringify({ t: 'partyCreate' }));
+    const party = await waitFor(a, 'party');
+    b.ws.send(JSON.stringify({ t: 'partyJoin', code: party.code }));
+    await new Promise((r) => setTimeout(r, 100));
+    a.ws.send(JSON.stringify({ t: 'queue', mode: 'team' }));
+    c.ws.send(JSON.stringify({ t: 'queue', mode: 'team' }));
+    d.ws.send(JSON.stringify({ t: 'queue', mode: 'team' }));
+    const starts = await Promise.all([a, b, c, d].map((x) => waitFor(x, 'start')));
+    assert.ok(starts.every((s) => s.vessels.length === 4));
+    assert.equal(starts[0].team, starts[1].team, 'party members share a team');
+    assert.notEqual(starts[0].team, starts[2].team);
+    for (const x of [a, b, c, d]) x.ws.close();
   } finally {
     server.kill();
   }

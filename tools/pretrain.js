@@ -7,18 +7,19 @@ import { makeRng } from '../public/js/sim/rng.js';
 import { createMind, encodeParams, PARAM_COUNT } from '../public/js/sim/brain.js';
 import { makeOptimizer, trainRound, DEFAULT_SETTINGS } from '../public/js/sim/es.js';
 import { readSkills } from '../public/js/sim/episode.js';
-import { DEFAULT_PRAISE, CARD_TEMPLATES } from '../public/js/sim/constants.js';
+import { DEFAULT_PRAISE, CARD_TEMPLATES, cardTarget, cleanRules } from '../public/js/sim/constants.js';
+import { headRules } from '../public/js/sim/rules.js';
 
 const OUT = fileURLToPath(new URL('../public/rivals/', import.meta.url));
-const card = (name, tweak = {}) => {
+const card = (name, tweak = {}, rules = {}) => {
   const t = CARD_TEMPLATES.find((c) => c.name === name);
-  return { name: t.name, sigil: t.sigil, place: t.place, praise: { ...DEFAULT_PRAISE, ...t.praise, ...tweak } };
+  return { name: t.name, sigil: t.sigil, target: cardTarget(t), rules: cleanRules({ ...t.rules, ...rules }), praise: { ...DEFAULT_PRAISE, ...t.praise, ...tweak } };
 };
 
 export const RIVALS = {
   bramble: {
     name: 'Bramble', blurb: 'A hammer-swinging bully who walls you in.',
-    look: { horns: 'curl', ears: 'floppy', eyes: 'bright', mark: 'runes', wool: '#9a8c86', cloak: '#c08a2b' },
+    look: { kind: 'lamb', horns: 'curl', ears: 'floppy', eyes: 'bright', mark: 'runes', wool: '#9a8c86', cloak: '#c08a2b' },
     loadout: { weapon: 'hammer', spell: 'wall', cloak: 'bell' },
     praise: { ...DEFAULT_PRAISE, close: 1.6, hit: 2.4, hurt: 1 },
     cards: [card('Press'), card('Drive there'), card('Guard')],
@@ -26,7 +27,7 @@ export const RIVALS = {
   },
   pip: {
     name: 'Pip', blurb: 'A darting dagger fighter that dashes through you.',
-    look: { horns: 'moth', ears: 'perky', eyes: 'round', mark: 'spots', wool: '#c7875f', cloak: '#4a6b39' },
+    look: { kind: 'fox', horns: 'none', ears: 'perky', eyes: 'round', mark: 'spots', wool: '#e08a4a', cloak: '#4a6b39' },
     loadout: { weapon: 'dagger', spell: 'dash', cloak: 'moth' },
     praise: { ...DEFAULT_PRAISE, dodge: 2, hit: 2.2, close: 1.3 },
     cards: [card('Press'), card('Guard'), card('Hold here')],
@@ -34,7 +35,7 @@ export const RIVALS = {
   },
   sorrel: {
     name: 'Sorrel', blurb: 'Keeps its distance and burns you with beams.',
-    look: { horns: 'halo', ears: 'tuft', eyes: 'glow', mark: 'eye', wool: '#433746', cloak: '#6a3d7c' },
+    look: { kind: 'cat', horns: 'halo', ears: 'tuft', eyes: 'glow', mark: 'eye', wool: '#433746', cloak: '#6a3d7c' },
     loadout: { weapon: 'sword', spell: 'blast', cloak: 'ember' },
     praise: { ...DEFAULT_PRAISE, spell: 2.4, far: 0.6, face: 1.4 },
     cards: [card('Cast'), card('Guard'), card('Hold here')],
@@ -42,11 +43,27 @@ export const RIVALS = {
   },
   nettle: {
     name: 'Nettle', blurb: 'A patient sword fighter with thorns that bite back.',
-    look: { horns: 'spike', ears: 'floppy', eyes: 'sleepy', mark: 'moon', wool: '#efe4d0', cloak: '#a8243a' },
+    look: { kind: 'hare', horns: 'spike', ears: 'floppy', eyes: 'sleepy', mark: 'moon', wool: '#efe4d0', cloak: '#a8243a' },
     loadout: { weapon: 'sword', spell: 'bloom', cloak: 'thorn' },
     praise: { ...DEFAULT_PRAISE },
     cards: [card('Press'), card('Guard'), card('Hold center'), card('Drive there')],
     seed: 41,
+  },
+  hollow: {
+    name: 'Hollow', blurb: 'An owl that keeps its spear between you and it, and sends wisps after you.',
+    look: { kind: 'owl', horns: 'none', ears: 'tuft', eyes: 'bright', mark: 'eye', wool: '#5b6f8c', cloak: '#d0c8b8' },
+    loadout: { weapon: 'spear', spell: 'seeker', cloak: 'star' },
+    praise: { ...DEFAULT_PRAISE, spell: 2.4, far: 1, hurt: 2 },
+    cards: [card('Cast'), card('Flee'), card('Press')],
+    seed: 53,
+  },
+  gloam: {
+    name: 'Gloam', blurb: 'A bat with a scythe that drags you in for the reaping spin.',
+    look: { kind: 'bat', horns: 'nub', ears: 'perky', eyes: 'glow', mark: 'runes', wool: '#2a2430', cloak: '#5a1830' },
+    loadout: { weapon: 'scythe', spell: 'grasp', cloak: 'raven' },
+    praise: { ...DEFAULT_PRAISE, hit: 2.6, close: 1.5, dodge: 1.5 },
+    cards: [card('Press'), card('Guard'), card('Drive there')],
+    seed: 67,
   },
 };
 
@@ -71,7 +88,8 @@ export function trainRival(id, rounds = 1200, log = console.log) {
       spec: { name: r.name, look: r.look, loadout: r.loadout },
       profiles: [r.praise, ...r.cards.map((c) => c.praise), r.praise],
       rotation: r.cards.map((_, i) => i),
-      places: r.cards.map((c) => !!c.place),
+      places: r.cards.map((c) => (c.target !== 'none' ? c.target : null)),
+      rules: headRules(null, r.cards),
       duration: 14,
       ring: true,
     },
@@ -89,7 +107,7 @@ export function trainRival(id, rounds = 1200, log = console.log) {
   }
   return {
     name: r.name, blurb: r.blurb, look: r.look, loadout: r.loadout,
-    cards: r.cards.map((c) => ({ name: c.name, sigil: c.sigil, place: !!c.place })),
+    cards: r.cards.map((c) => ({ name: c.name, sigil: c.sigil, target: c.target, rules: c.rules })),
     rounds, params: encodeParams(theta),
   };
 }

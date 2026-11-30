@@ -3,12 +3,14 @@
 
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
+import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handleUpgrade } from './ws.js';
 import { Match } from '../public/js/sim/match.js';
 import { decodeParams } from '../public/js/sim/brain.js';
-import { WEAPONS, SPELLS, CLOAKS, LOOK, DEFAULT_LOOK, CARD_SIGILS, MAX_CARDS } from '../public/js/sim/constants.js';
+import { WEAPONS, SPELLS, CLOAKS, LOOK, DEFAULT_LOOK, CARD_SIGILS, MAX_CARDS, ARENAS, cardTarget, cleanRules } from '../public/js/sim/constants.js';
 
 const ROOT = resolve(fileURLToPath(new URL('../public', import.meta.url)));
 const PORT = Number(process.env.PORT) || 4173;
@@ -31,7 +33,7 @@ const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://local');
     if (url.pathname === '/health') {
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, online: clients.size, matches: matches.size }));
+      res.end(JSON.stringify({ ok: true, online: clients.size, matches: matches.size, waiting: waitingCounts() }));
       return;
     }
     let path = decodeURIComponent(url.pathname);
@@ -58,11 +60,58 @@ const server = createServer(async (req, res) => {
   }
 });
 
+// ---------------------------------------------------------------- ladder
+
+// Ratings and records live in a small JSON file next to the server.
+const DATA_DIR = process.env.RELAY_DATA ? resolve(process.env.RELAY_DATA) : resolve(fileURLToPath(new URL('./data', import.meta.url)));
+const LADDER_FILE = join(DATA_DIR, 'ladder.json');
+const START_RATING = 1000;
+let ladder = {};
+try { ladder = JSON.parse(readFileSync(LADDER_FILE, 'utf8')); } catch { ladder = {}; }
+let ladderTimer = 0;
+function saveLadder() {
+  if (ladderTimer) return;
+  ladderTimer = setTimeout(() => {
+    ladderTimer = 0;
+    try {
+      mkdirSync(DATA_DIR, { recursive: true });
+      writeFileSync(LADDER_FILE + '.tmp', JSON.stringify(ladder));
+      renameSync(LADDER_FILE + '.tmp', LADDER_FILE);
+    } catch (err) { console.warn('Could not save the ladder', err.message); }
+  }, 1000);
+}
+
+const token = (n) => randomBytes(n).toString('hex');
+function profileFor(id, key) {
+  const p = typeof id === 'string' && /^[a-f0-9]{16}$/.test(id) ? ladder[id] : null;
+  if (p && p.key === key) return p;
+  const fresh = { id: token(8), key: token(16), name: 'Vessel', look: null, rating: START_RATING, best: START_RATING, wins: 0, losses: 0, draws: 0, kos: 0, dealt: 0, taken: 0, fights: 0, streak: 0, history: [], joined: Date.now() };
+  ladder[fresh.id] = fresh;
+  saveLadder();
+  return fresh;
+}
+
+function rankOf(p) {
+  if (!p.fights) return null;
+  return 1 + Object.values(ladder).filter((o) => o.fights && o.rating > p.rating).length;
+}
+
+function publicProfile(p) {
+  const { key, ...rest } = p;
+  return { ...rest, rank: rankOf(p), players: Object.values(ladder).filter((o) => o.fights).length };
+}
+
+function ladderTop(n = 25) {
+  return Object.values(ladder).filter((p) => p.fights).sort((a, b) => b.rating - a.rating).slice(0, n)
+    .map((p, i) => ({ rank: i + 1, id: p.id, name: p.name, look: p.look, rating: p.rating, wins: p.wins, losses: p.losses, draws: p.draws, fights: p.fights }));
+}
+
 // ---------------------------------------------------------------- players
 
 const clients = new Map(); // id -> client
-const queue = []; // clients waiting for a random opponent
-const rooms = new Map(); // code -> host client
+const queue = []; // entries: { unit: [clients], mode: 'duel' | 'team', since }
+const rooms = new Map(); // invite code -> host client (friendly duels, unrated)
+const parties = new Map(); // party code -> { code, members: [clients] }
 const matches = new Set();
 let nextId = 1;
 
@@ -78,7 +127,7 @@ function cleanVessel(v) {
   const params = typeof v.params === 'string' ? decodeParams(v.params) : null;
   if (!params) return null;
   const look = { ...DEFAULT_LOOK };
-  for (const k of ['horns', 'ears', 'eyes', 'mark', 'wool', 'cloak']) if (LOOK[k].includes(v.look?.[k])) look[k] = v.look[k];
+  for (const k of Object.keys(LOOK)) if (LOOK[k].includes(v.look?.[k])) look[k] = v.look[k];
   const l = v.loadout || {};
   const loadout = {
     weapon: WEAPONS[l.weapon] ? l.weapon : 'sword',
@@ -88,71 +137,182 @@ function cleanVessel(v) {
   const cards = Array.isArray(v.cards) ? v.cards.slice(0, MAX_CARDS).map((c, i) => ({
     name: cleanText(c?.name, 14, `Card ${i + 1}`),
     sigil: CARD_SIGILS.includes(c?.sigil) ? c.sigil : CARD_SIGILS[i % CARD_SIGILS.length],
-    place: c?.place === true,
+    target: cardTarget(c),
+    rules: cleanRules(c?.rules),
   })) : [];
   return {
     name: cleanText(v.name, 18, 'Vessel'),
-    look, loadout, cards, params,
+    look, loadout, cards, params, rules: cleanRules(v.rules),
     rounds: Math.max(0, Math.min(1e9, Math.floor(Number(v.rounds) || 0))),
     paramsB64: v.params,
   };
 }
 
-function publicVessel(v) {
-  return { name: v.name, look: v.look, loadout: v.loadout, cards: v.cards, rounds: v.rounds, params: v.paramsB64 };
+function publicVessel(c, team) {
+  const v = c.vessel;
+  return { name: v.name, look: v.look, loadout: v.loadout, cards: v.cards, rules: v.rules, rounds: v.rounds, params: v.paramsB64, team, rating: c.profile?.rating ?? START_RATING, pid: c.profile?.id };
 }
 
+const unitOf = (c) => (c.party ? c.party.members : [c]);
+const unitRating = (unit) => unit.reduce((a, c) => a + (c.profile?.rating ?? START_RATING), 0) / unit.length;
+
 function leaveQueue(c) {
-  const i = queue.indexOf(c);
-  if (i >= 0) queue.splice(i, 1);
+  for (let i = queue.length - 1; i >= 0; i--) {
+    if (queue[i].unit.includes(c)) {
+      for (const o of queue[i].unit) if (o !== c) send(o, { t: 'cancelled', why: `${c.vessel?.name || 'Your partner'} stopped looking.` });
+      queue.splice(i, 1);
+    }
+  }
   if (c.room) { rooms.delete(c.room); c.room = null; }
 }
 
+function waitingCounts() {
+  const w = { duel: 0, team: 0 };
+  for (const e of queue) w[e.mode] += e.unit.length;
+  return w;
+}
+
 function broadcastOnline() {
-  const msg = { t: 'online', count: clients.size, waiting: queue.length };
+  const msg = { t: 'online', count: clients.size, waiting: waitingCounts(), fights: matches.size };
   for (const c of clients.values()) send(c, msg);
 }
 
-function makeCode() {
+function makeCode(taken) {
   const letters = 'ABCDEFGHJKMNPQRSTUVWXYZ';
   for (;;) {
     let code = '';
     for (let i = 0; i < 4; i++) code += letters[Math.floor(Math.random() * letters.length)];
-    if (!rooms.has(code)) return code;
+    if (!taken.has(code)) return code;
   }
 }
 
-// ---------------------------------------------------------------- matches
+// ---------------------------------------------------------------- parties
 
-function startMatch(a, b) {
-  leaveQueue(a);
-  leaveQueue(b);
-  const seed = Math.floor(Math.random() * 2 ** 31);
-  const match = new Match({ vessels: [a.vessel, b.vessel], seed });
-  const m = { match, players: [a, b], last: performance.now(), sendAcc: 0, events: [], doneAt: 0, rematch: [false, false], id: nextId++ };
-  a.match = m; a.side = 0;
-  b.match = m; b.side = 1;
-  matches.add(m);
-  [a, b].forEach((c, side) => send(c, {
-    t: 'start', side, seed,
-    vessels: [publicVessel(a.vessel), publicVessel(b.vessel)],
-    snap: match.snapshot(),
-  }));
-  console.log(`[match ${m.id}] ${a.vessel.name} (${a.vessel.loadout.weapon}) vs ${b.vessel.name} (${b.vessel.loadout.weapon})`);
+function partyState(p) {
+  for (const c of p.members) {
+    send(c, {
+      t: 'party', code: p.code, leader: p.members[0] === c,
+      members: p.members.map((m) => ({ name: m.vessel?.name || 'Vessel', look: m.vessel?.look, loadout: m.vessel?.loadout, rating: m.profile?.rating ?? START_RATING, you: m === c })),
+    });
+  }
+}
+
+function leaveParty(c) {
+  const p = c.party;
+  if (!p) return;
+  leaveQueue(c);
+  p.members = p.members.filter((m) => m !== c);
+  c.party = null;
+  send(c, { t: 'party', code: null, members: [] });
+  if (!p.members.length) parties.delete(p.code);
+  else { for (const m of p.members) send(m, { t: 'note', text: `${c.vessel?.name || 'Your partner'} left the party.` }); partyState(p); }
+}
+
+// ---------------------------------------------------------------- matchmaking
+
+function enqueue(c, mode) {
+  if (!c.vessel || c.match) return;
+  const unit = unitOf(c);
+  if (c.party && c.party.members[0] !== c) { send(c, { t: 'error', text: 'Only the party leader can start looking.' }); return; }
+  if (unit.some((m) => !m.vessel || m.match)) { send(c, { t: 'error', text: 'Your partner is still in a fight. Wait for it to end.' }); return; }
+  if (unit.length > 1) mode = 'team';
+  if (mode !== 'team') mode = 'duel';
+  leaveQueue(c);
+  queue.push({ unit, mode, since: Date.now() });
+  for (const m of unit) send(m, { t: 'queued', mode, since: Date.now() });
+  tryMatch();
   broadcastOnline();
+}
+
+// Pairs the longest-waiting entry with the closest rating it can find. The
+// allowed rating gap widens the longer someone waits.
+function tryMatch() {
+  const now = Date.now();
+  const duels = queue.filter((e) => e.mode === 'duel' && e.unit.every((c) => c.ws.open));
+  while (duels.length >= 2) {
+    const a = duels.shift();
+    const allow = 150 + (now - a.since) / 1000 * 25;
+    let best = -1, gap = Infinity;
+    duels.forEach((b, i) => { const g = Math.abs(unitRating(a.unit) - unitRating(b.unit)); if (g < gap) { gap = g; best = i; } });
+    if (gap > allow && duels.every((b) => Math.abs(unitRating(a.unit) - unitRating(b.unit)) > 150 + (now - b.since) / 1000 * 25)) continue;
+    const [b] = duels.splice(best, 1);
+    startMatch([a.unit, b.unit], 'duel', [a, b]);
+  }
+  // Team fights: parties are teams; lone players are paired into teams.
+  const teams = queue.filter((e) => e.mode === 'team' && e.unit.every((c) => c.ws.open));
+  const units = teams.filter((e) => e.unit.length === 2).map((e) => ({ members: e.unit, entries: [e] }));
+  const solos = teams.filter((e) => e.unit.length === 1);
+  for (let i = 0; i + 1 < solos.length; i += 2) units.push({ members: [...solos[i].unit, ...solos[i + 1].unit], entries: [solos[i], solos[i + 1]] });
+  while (units.length >= 2) {
+    const a = units.shift(), b = units.shift();
+    startMatch([a.members, b.members], 'team', [...a.entries, ...b.entries]);
+  }
+}
+setInterval(tryMatch, 2000);
+
+function startMatch(sides, mode, entries = []) {
+  for (const e of entries) { const i = queue.indexOf(e); if (i >= 0) queue.splice(i, 1); }
+  const players = [];
+  sides.forEach((unit, team) => unit.forEach((c) => { leaveQueue(c); c.team = team; players.push(c); }));
+  const seed = Math.floor(Math.random() * 2 ** 31);
+  const vessels = players.map((c) => ({ ...c.vessel, team: c.team }));
+  const match = new Match({ vessels, seed });
+  const m = { match, players, mode, rated: mode !== 'friendly', last: performance.now(), sendAcc: 0, events: [], doneAt: 0, rematch: players.map(() => false), id: nextId++, settled: false };
+  matches.add(m);
+  const pub = players.map((c) => publicVessel(c, c.team));
+  players.forEach((c, side) => {
+    c.match = m; c.side = side;
+    send(c, { t: 'start', side, team: c.team, mode, seed, arena: ARENAS[seed % ARENAS.length].id, vessels: pub, snap: match.snapshot() });
+  });
+  console.log(`[match ${m.id}] ${mode}: ${sides.map((u) => u.map((c) => c.vessel.name).join(' + ')).join(' vs ')}`);
+  broadcastOnline();
+}
+
+// Elo on team averages: beating a stronger team moves you further.
+function settle(m) {
+  if (m.settled) return;
+  m.settled = true;
+  const r = m.match.result;
+  if (!r) return;
+  const avg = [0, 1].map((t) => { const ps = m.players.filter((c) => c.team === t); return ps.reduce((a, c) => a + (c.profile?.rating ?? START_RATING), 0) / Math.max(1, ps.length); });
+  m.players.forEach((c, side) => {
+    const p = c.profile;
+    if (!p) return;
+    const st = r.stats[side];
+    const score = r.winner < 0 ? 0.5 : r.winner === c.team ? 1 : 0;
+    const expect = 1 / (1 + 10 ** ((avg[1 - c.team] - avg[c.team]) / 400));
+    const k = p.fights < 10 ? 40 : 24;
+    const delta = m.rated ? Math.round(k * (score - expect)) : 0;
+    p.rating += delta;
+    p.best = Math.max(p.best, p.rating);
+    p.fights += 1;
+    if (score === 1) { p.wins++; p.streak = Math.max(1, p.streak + 1); } else if (score === 0) { p.losses++; p.streak = Math.min(-1, p.streak - 1); } else { p.draws++; p.streak = 0; }
+    p.kos += st.kos || 0;
+    p.dealt += Math.round(st.dealt);
+    p.taken += Math.round(st.taken);
+    p.name = c.vessel.name;
+    p.look = c.vessel.look;
+    const vs = m.players.filter((o) => o.team !== c.team).map((o) => o.vessel.name);
+    p.history.unshift({ at: Date.now(), mode: m.mode, score, vs, delta, rating: p.rating, reason: r.reason, time: r.time });
+    p.history = p.history.slice(0, 12);
+    c.lastDelta = delta;
+  });
+  saveLadder();
 }
 
 function endMatch(m) {
   matches.delete(m);
+  settle(m);
   for (const c of m.players) {
     if (c.match === m) {
-      send(c, { t: 'over', result: m.match.result, side: c.side });
+      send(c, { t: 'over', result: m.match.result, side: c.side, team: c.team, delta: c.lastDelta ?? 0, profile: c.profile ? publicProfile(c.profile) : null });
       c.match = null;
       c.lastMatch = m;
     }
   }
   const r = m.match.result;
-  console.log(`[match ${m.id}] over: ${r ? (r.winner < 0 ? 'draw' : m.players[r.winner].vessel.name + ' wins') : 'abandoned'} (${r?.reason ?? 'left'})`);
+  console.log(`[match ${m.id}] over: ${r ? (r.winner < 0 ? 'draw' : `team ${r.winner} wins`) : 'abandoned'} (${r?.reason ?? 'left'})`);
+  broadcastOnline();
 }
 
 const STEP_MS = 1000 / 60;
@@ -173,7 +333,12 @@ setInterval(() => {
       if (!m.doneAt) m.doneAt = now;
       else if (now - m.doneAt > 3200) endMatch(m);
     }
-    if (m.players.every((c) => c.match !== m || !c.ws.open)) matches.delete(m);
+    // Nobody is watching any more: finish the fight instantly so it still counts.
+    if (m.players.every((c) => c.match !== m || !c.ws.open)) {
+      let guard = 0;
+      while (!m.match.result && guard++ < 60 * 200) m.match.update(1 / 60);
+      endMatch(m);
+    }
   }
 }, STEP_MS);
 
@@ -187,22 +352,49 @@ function onMessage(c, raw) {
       const v = cleanVessel(msg.vessel);
       if (!v) { send(c, { t: 'error', text: 'That vessel could not be read. Train it once and try again.' }); return; }
       c.vessel = v;
-      send(c, { t: 'welcome', id: c.id });
+      if (!c.profile || (msg.id && c.profile.id !== msg.id)) c.profile = profileFor(msg.id, msg.key);
+      c.profile.name = v.name;
+      c.profile.look = v.look;
+      send(c, { t: 'welcome', id: c.profile.id, key: c.profile.key, profile: publicProfile(c.profile) });
+      if (c.party) partyState(c.party);
       broadcastOnline();
       break;
     }
-    case 'queue': {
+    case 'queue': enqueue(c, msg.mode); break;
+    case 'ladder':
+      send(c, { t: 'ladder', top: ladderTop(), me: c.profile ? publicProfile(c.profile) : null });
+      break;
+    case 'partyCreate': {
       if (!c.vessel || c.match) return;
+      leaveParty(c);
       leaveQueue(c);
-      const other = queue.find((o) => o !== c && o.ws.open);
-      if (other) startMatch(other, c);
-      else { queue.push(c); send(c, { t: 'queued' }); broadcastOnline(); }
+      const code = makeCode(parties);
+      const p = { code, members: [c] };
+      parties.set(code, p);
+      c.party = p;
+      partyState(p);
       break;
     }
+    case 'partyJoin': {
+      if (!c.vessel || c.match) return;
+      const code = String(msg.code || '').toUpperCase().trim();
+      const p = parties.get(code);
+      if (!p || p.members.includes(c)) { send(c, { t: 'error', text: `No party is using code ${code || '(blank)'}. Check the code and try again.` }); return; }
+      if (p.members.length >= 2) { send(c, { t: 'error', text: 'That party already has two vessels.' }); return; }
+      leaveParty(c);
+      leaveQueue(c);
+      for (const m of p.members) leaveQueue(m);
+      p.members.push(c);
+      c.party = p;
+      partyState(p);
+      for (const m of p.members) if (m !== c) send(m, { t: 'note', text: `${c.vessel.name} joined your party.` });
+      break;
+    }
+    case 'partyLeave': leaveParty(c); break;
     case 'host': {
       if (!c.vessel || c.match) return;
       leaveQueue(c);
-      c.room = makeCode();
+      c.room = makeCode(rooms);
       rooms.set(c.room, c);
       send(c, { t: 'room', code: c.room });
       break;
@@ -212,7 +404,7 @@ function onMessage(c, raw) {
       const code = String(msg.code || '').toUpperCase().trim();
       const host = rooms.get(code);
       if (!host || !host.ws.open || host === c) { send(c, { t: 'error', text: `No one is waiting with code ${code || '(blank)'}. Check the code and try again.` }); return; }
-      startMatch(host, c);
+      startMatch([[host], [c]], 'friendly');
       break;
     }
     case 'cancel':
@@ -225,13 +417,13 @@ function onMessage(c, raw) {
       break;
     case 'rematch': {
       const m = c.lastMatch;
-      if (!m) return;
+      if (!m || m.players.length !== 2) return;
       const other = m.players[1 - c.side];
       m.rematch[c.side] = true;
       if (!other.ws.open || other.match) { send(c, { t: 'error', text: 'Your opponent has left.' }); return; }
       if (m.rematch[1 - c.side]) {
         c.lastMatch = other.lastMatch = null;
-        startMatch(m.players[0], m.players[1]);
+        startMatch([[m.players[0]], [m.players[1]]], m.mode);
       } else {
         send(other, { t: 'rematchAsked' });
         send(c, { t: 'rematchWaiting' });
@@ -242,8 +434,8 @@ function onMessage(c, raw) {
       if (c.match) {
         const m = c.match;
         c.match = null;
-        const other = m.players[1 - c.side];
-        if (other.match === m) send(other, { t: 'opponentLeft' });
+        c.lastMatch = m;
+        for (const o of m.players) if (o !== c && o.match === m) send(o, { t: 'opponentLeft', name: c.vessel.name, ally: o.team === c.team });
       }
       break;
   }
@@ -252,19 +444,18 @@ function onMessage(c, raw) {
 server.on('upgrade', (req, socket) => {
   if (!req.url.startsWith('/ws')) { socket.destroy(); return; }
   handleUpgrade(req, socket, (ws) => {
-    const c = { id: nextId++, ws, vessel: null, match: null, side: 0, room: null, lastMatch: null };
+    const c = { id: nextId++, ws, vessel: null, profile: null, match: null, side: 0, team: 0, room: null, party: null, lastMatch: null };
     clients.set(c.id, c);
     ws.on('message', (raw) => onMessage(c, raw));
     ws.on('close', () => {
       clients.delete(c.id);
       leaveQueue(c);
+      leaveParty(c);
       if (c.match) {
-        const other = c.match.players[1 - c.side];
-        if (other.match === c.match) send(other, { t: 'opponentLeft' });
+        for (const o of c.match.players) if (o !== c && o.match === c.match) send(o, { t: 'opponentLeft', name: c.vessel?.name, ally: o.team === c.team });
       }
       if (c.lastMatch) {
-        const other = c.lastMatch.players[1 - c.side];
-        if (other && !other.match) send(other, { t: 'opponentGone' });
+        for (const o of c.lastMatch.players) if (o !== c && !o.match) send(o, { t: 'opponentGone' });
       }
       broadcastOnline();
     });

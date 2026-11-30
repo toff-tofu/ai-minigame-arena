@@ -4,7 +4,7 @@
 // and every experiment can run in a separate worker.
 
 import { makeRng } from './rng.js';
-import { runEpisode, emptyStats, addStats, makeSchedule } from './episode.js';
+import { runEpisode, emptyStats, addStats, makeSchedule, targetOf } from './episode.js';
 import { unusedMask } from './brain.js';
 
 export const DEFAULT_SETTINGS = {
@@ -156,6 +156,7 @@ export function evaluateTasks(shared, tasks) {
         hold: task.hold,
         ghost: task.ghost,
         places: shared.places,
+        rules: shared.rules,
         duration: shared.duration,
         ring: shared.ring,
       });
@@ -193,9 +194,9 @@ export function planObedience(partners, rotation, seeds, places = []) {
   const tasks = [];
   const ps = seeds.map((_, i) => partners[i % partners.length]);
   for (const hold of [-1, ...rotation]) tasks.push({ pair: -2, sign: 0, hold, seeds, partners: ps });
-  // For cards with a place, also measure where the usual mind wanders relative
+  // For cards with a marker, also measure where the usual mind wanders relative
   // to the same hidden markers, as a fair baseline.
-  if (rotation.some((c) => places[c])) tasks.push({ pair: -2, sign: 0, hold: -1, ghost: 1, seeds, partners: ps });
+  for (const c of rotation) if (targetOf(places, c)) tasks.push({ pair: -2, sign: 0, hold: -1, ghost: c, seeds, partners: ps });
   return tasks;
 }
 

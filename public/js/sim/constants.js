@@ -8,8 +8,11 @@ export const DECIDE_EVERY = 3; // a mind thinks at 20 Hz and holds its choice be
 export const ARENA_R = 520; // radius of the clearing; the closing ring starts here
 export const EDGE_R = ARENA_R + 34; // trees stop anyone from leaving
 export const BODY_R = 20;
-export const MAX_HP = 160;
-export const HEARTS = 5; // 160 health shown as five hearts of 32
+export const MAX_HP = 240;
+export const HEARTS = 8; // 240 health shown as eight hearts of 30
+// Training bouts are short, so vessels spar with less health there; the mind
+// only ever sees health as a share of its maximum, so it carries over.
+export const TRAIN_HP = 160;
 export const MOVE_SPEED = 235;
 export const ACCEL = 2600;
 export const KNOCK_DECAY = 9; // per second
@@ -56,6 +59,27 @@ export const WEAPONS = {
       { windup: 0.08, active: 0.06, recover: 0.22, dmg: 9, kb: 240, lunge: 260, stun: 0.22 },
     ],
   },
+  scythe: {
+    name: 'Scythe',
+    blurb: 'Two wide reaps. The second spins all the way around.',
+    reach: 88, arc: 2.9, moveMul: 0.96, slowDuring: 0.25,
+    stats: { damage: 2, speed: 2, reach: 3 },
+    combo: [
+      { windup: 0.18, active: 0.10, recover: 0.26, dmg: 12, kb: 200, lunge: 120, stun: 0.2 },
+      { windup: 0.24, active: 0.16, recover: 0.40, dmg: 17, kb: 340, lunge: 40, stun: 0.3, spin: true },
+    ],
+  },
+  spear: {
+    name: 'Spear',
+    blurb: 'Three long, narrow thrusts. Strikes from far away, but only straight ahead.',
+    reach: 122, arc: 0.62, moveMul: 1, slowDuring: 0.35,
+    stats: { damage: 2, speed: 2, reach: 3 },
+    combo: [
+      { windup: 0.13, active: 0.07, recover: 0.2, dmg: 9, kb: 170, lunge: 60, stun: 0.14 },
+      { windup: 0.13, active: 0.07, recover: 0.2, dmg: 9, kb: 170, lunge: 60, stun: 0.14 },
+      { windup: 0.2, active: 0.09, recover: 0.32, dmg: 15, kb: 380, lunge: 150, stun: 0.26 },
+    ],
+  },
 };
 
 export const SPELLS = {
@@ -65,15 +89,27 @@ export const SPELLS = {
   },
   bloom: {
     name: 'Bloom', blurb: 'Marks the ground ahead. Thorns erupt a moment later.',
-    cost: 45, windup: 0.18, recover: 0.2, cd: 0.6, dmg: 24, kb: 380, range: 160, radius: 82, delay: 0.6,
+    cost: 42, windup: 0.18, recover: 0.2, cd: 0.6, dmg: 28, kb: 400, range: 170, radius: 88, delay: 0.55,
   },
   wall: {
     name: 'Wall', blurb: 'Raises a stone wall ahead that blocks steps, cuts and beams.',
-    cost: 35, windup: 0.14, recover: 0.16, cd: 0.8, dmg: 10, kb: 300, range: 96, length: 176, thick: 24, life: 4.2, max: 2,
+    cost: 32, windup: 0.14, recover: 0.16, cd: 0.8, dmg: 15, kb: 340, range: 96, length: 186, thick: 24, life: 4.6, max: 2,
   },
   dash: {
     name: 'Dash', blurb: 'Bursts forward, untouchable, and rams whoever is in the way.',
-    cost: 30, windup: 0.06, recover: 0.14, cd: 1.0, dmg: 16, kb: 300, speed: 1500, dur: 0.17,
+    cost: 28, windup: 0.06, recover: 0.14, cd: 0.9, dmg: 19, kb: 330, speed: 1500, dur: 0.18,
+  },
+  seeker: {
+    name: 'Seekers', blurb: 'Looses three slow wisps that curve after the foe.',
+    cost: 38, windup: 0.22, recover: 0.2, cd: 0.7, dmg: 8, kb: 150, count: 3, spread: 0.42, speed: 340, turn: 2.6, life: 2.4, radius: 9,
+  },
+  grasp: {
+    name: 'Grasp', blurb: 'A tendril lashes ahead and drags whoever it catches to your feet.',
+    cost: 34, windup: 0.2, recover: 0.26, cd: 0.8, dmg: 11, length: 340, width: 30, stun: 0.45,
+  },
+  mend: {
+    name: 'Mend', blurb: 'Kneels for a long moment, then knits its wounds closed. A hit cancels it.',
+    cost: 52, windup: 0.55, recover: 0.2, cd: 2.4, heal: 36,
   },
 };
 
@@ -82,65 +118,162 @@ export const CLOAKS = {
   thorn: { name: 'Thorn cloak', blurb: 'Anyone who cuts it gets cut back.', thorns: 4 },
   ember: { name: 'Ember cloak', blurb: 'Spirit refills faster, so spells come more often.', spiritRegen: 1.7 },
   bell: { name: 'Bell cloak', blurb: 'Hard to shove or stagger, but a little slower.', kbMul: 0.55, stunMul: 0.65, speedMul: 0.94 },
+  raven: { name: 'Raven cloak', blurb: 'Every dodge gives back a gulp of spirit.', spiritOnDodge: 18 },
+  bone: { name: 'Bone cloak', blurb: 'Hits lose some of their bite, but it walks a little slower.', dmgMul: 0.86, speedMul: 0.95 },
+  tide: { name: 'Tide cloak', blurb: 'Slowly mends whenever it has gone a few seconds unhurt.', regen: 2.2, regenAfter: 3 },
+  star: { name: 'Star cloak', blurb: 'Spells cost a fifth less spirit.', spellCost: 0.8 },
+  ash: { name: 'Ash cloak', blurb: 'Shrugs off most of the closing dark.', burnMul: 0.4 },
   none: { name: 'No cloak', blurb: '', hidden: true },
 };
 
 export const LOOK = {
+  kind: ['lamb', 'fox', 'cat', 'hare', 'owl', 'frog', 'bat'],
   horns: ['curl', 'spike', 'antler', 'moth', 'halo', 'nub', 'none'],
   ears: ['floppy', 'perky', 'tuft'],
   eyes: ['round', 'sleepy', 'bright', 'glow'],
   mark: ['moon', 'eye', 'runes', 'spots', 'none'],
-  wool: ['#efe4d0', '#d8bd92', '#9a8c86', '#433746', '#c7875f', '#b5c6bb'],
-  cloak: ['#a8243a', '#3d5c8c', '#4a6b39', '#6a3d7c', '#c08a2b', '#2f2934'],
+  wool: ['#efe4d0', '#d8bd92', '#9a8c86', '#433746', '#c7875f', '#b5c6bb', '#e08a4a', '#7a8a5c', '#5b6f8c', '#2a2430'],
+  cloak: ['#a8243a', '#3d5c8c', '#4a6b39', '#6a3d7c', '#c08a2b', '#2f2934', '#1f6b6b', '#8c4a2b', '#d0c8b8', '#5a1830'],
 };
+export const KIND_NAMES = { lamb: 'Lamb', fox: 'Fox', cat: 'Cat', hare: 'Hare', owl: 'Owl', frog: 'Frog', bat: 'Bat' };
 
-export const DEFAULT_LOOK = { horns: 'curl', ears: 'floppy', eyes: 'round', mark: 'moon', wool: LOOK.wool[0], cloak: LOOK.cloak[0] };
+export const DEFAULT_LOOK = { kind: 'lamb', horns: 'curl', ears: 'floppy', eyes: 'round', mark: 'moon', wool: LOOK.wool[0], cloak: LOOK.cloak[0] };
+
+// Clearings to fight in. They only change how the ground looks.
+export const ARENAS = [
+  { id: 'grove', name: 'Moss grove', line: 'Candles and old stones under the trees.' },
+  { id: 'crypt', name: 'Bone crypt', line: 'Flagstones, skulls and a cold draft.' },
+  { id: 'frost', name: 'Frost hollow', line: 'Snow, pale crystals and bare trees.' },
+  { id: 'ember', name: 'Ember shrine', line: 'Cracked ash glowing from below.' },
+  { id: 'bog', name: 'Witch bog', line: 'Murky water, reeds and toadstools.' },
+];
+
+// Progression. Everything not in STARTER is earned by reaching a level.
+// XP comes from training rounds, fights, and winning fights.
+export const XP = { round: 1, roundCap: 400, practice: 25, practiceWin: 25, online: 50, onlineWin: 50 };
+export const levelXp = (l) => 50 * (l - 1) * l; // total XP needed to reach level l
+export const levelFor = (xp) => { let l = 1; while (xp >= levelXp(l + 1)) l++; return l; };
+export const STARTER = {
+  weapon: ['sword', 'dagger'], spell: ['blast', 'dash'], cloak: ['moth', 'bell'],
+  kind: ['lamb', 'fox'], horns: ['curl', 'nub', 'none'], ears: ['floppy', 'perky', 'tuft'], eyes: ['round', 'sleepy'], mark: ['moon', 'none'],
+  wool: LOOK.wool.slice(0, 4), cloakDye: LOOK.cloak.slice(0, 3), arena: ['grove'],
+};
+export const UNLOCKS = [
+  { level: 2, items: [['weapon', 'hammer'], ['kind', 'cat'], ['horns', 'spike'], ['cloakDye', LOOK.cloak[3]], ['wool', LOOK.wool[4]]] },
+  { level: 3, items: [['spell', 'bloom'], ['cloak', 'thorn'], ['kind', 'hare'], ['eyes', 'bright'], ['arena', 'crypt']] },
+  { level: 4, items: [['spell', 'wall'], ['cloak', 'ember'], ['mark', 'eye'], ['horns', 'antler'], ['cloakDye', LOOK.cloak[4]]] },
+  { level: 5, items: [['weapon', 'scythe'], ['kind', 'owl'], ['cloak', 'raven'], ['arena', 'frost'], ['wool', LOOK.wool[5]]] },
+  { level: 6, items: [['spell', 'seeker'], ['cloak', 'tide'], ['eyes', 'glow'], ['horns', 'moth'], ['cloakDye', LOOK.cloak[5]]] },
+  { level: 7, items: [['weapon', 'spear'], ['kind', 'frog'], ['cloak', 'star'], ['arena', 'ember'], ['wool', LOOK.wool[6]]] },
+  { level: 8, items: [['spell', 'grasp'], ['cloak', 'bone'], ['horns', 'halo'], ['mark', 'runes'], ['cloakDye', LOOK.cloak[6]]] },
+  { level: 9, items: [['spell', 'mend'], ['kind', 'bat'], ['cloak', 'ash'], ['arena', 'bog'], ['wool', LOOK.wool[7]]] },
+  { level: 10, items: [['mark', 'spots'], ['cloakDye', LOOK.cloak[7]], ['cloakDye', LOOK.cloak[8]], ['wool', LOOK.wool[8]]] },
+  { level: 12, items: [['cloakDye', LOOK.cloak[9]], ['wool', LOOK.wool[9]]] },
+];
+// The level an item unlocks at (1 for starter items).
+export function unlockLevel(kind, id) {
+  if (STARTER[kind]?.includes(id)) return 1;
+  for (const u of UNLOCKS) if (u.items.some(([k, v]) => k === kind && v === id)) return u.level;
+  return 1;
+}
 export const DEFAULT_LOADOUT = { weapon: 'sword', spell: 'blast', cloak: 'moth' };
 
-// What the player can praise or scold during training. `unit` is the reward
-// scale used by the episode runner; sliders multiply it.
+// What the player can praise or scold during training. The episode runner
+// turns each into a reward scale; sliders multiply it.
+export const PRAISE_GROUPS = [
+  { key: 'fight', label: 'Fighting' },
+  { key: 'safe', label: 'Staying safe' },
+  { key: 'where', label: 'Where to stand' },
+  { key: 'marker', label: 'The marker' },
+];
 export const PRAISE = [
-  { key: 'hit', label: 'Land hits', hint: 'Praise for every bit of damage it deals.' },
-  { key: 'hurt', label: 'Avoid hits', hint: 'Scold for every bit of damage it takes.' },
-  { key: 'face', label: 'Face the foe', hint: 'Praise for pointing its aim at the foe.' },
-  { key: 'close', label: 'Close in', hint: 'Praise for staying near striking distance.' },
-  { key: 'far', label: 'Keep distance', hint: 'Praise for staying at spell range, not too close.' },
-  { key: 'dodge', label: 'Dodge in time', hint: 'Praise for rolling or dashing through an attack.' },
-  { key: 'spell', label: 'Spell hits', hint: 'Extra praise when the spell does the damage.' },
-  { key: 'inside', label: 'Stay inside the ring', hint: 'Scold for standing in the closing dark.' },
-  { key: 'center', label: 'Hold the center', hint: 'Praise for standing near the middle.' },
-  { key: 'mark', label: 'Hold the marked spot', hint: 'Praise for staying near the marker you plant. Only matters for cards that need a place.' },
-  { key: 'herd', label: 'Drive the foe to the spot', hint: 'Praise when the foe is near the marker. Only matters for cards that need a place.' },
-  { key: 'win', label: 'Win the bout', hint: 'A big reward for knocking the foe out.' },
-  { key: 'care', label: 'Careful swings', hint: 'Scold for swinging at empty air.' },
+  { key: 'hit', group: 'fight', label: 'Weapon hits', hint: 'Praise for damage dealt with its weapon. Set to 0 to stop rewarding swings.' },
+  { key: 'spell', group: 'fight', label: 'Spell hits', hint: 'Praise for damage dealt with its spell. Set to 0 to stop rewarding casts.' },
+  { key: 'win', group: 'fight', label: 'Win the bout', hint: 'A big reward for knocking the foe out.' },
+  { key: 'care', group: 'fight', label: 'Careful swings', hint: 'Scold for swinging at empty air.' },
+  { key: 'hurt', group: 'safe', label: 'Avoid hits', hint: 'Scold for every bit of damage it takes.' },
+  { key: 'dodge', group: 'safe', label: 'Dodge in time', hint: 'Praise for rolling or dashing through an attack.' },
+  { key: 'inside', group: 'safe', label: 'Stay inside the ring', hint: 'Scold for standing in the closing dark.' },
+  { key: 'face', group: 'where', label: 'Face the foe', hint: 'Praise for pointing its aim at the foe.' },
+  { key: 'close', group: 'where', label: 'Close in', hint: 'Praise for staying near striking distance.' },
+  { key: 'far', group: 'where', label: 'Keep spell range', hint: 'Praise for hanging a few steps beyond striking distance.' },
+  { key: 'run', group: 'where', label: 'Run away', hint: 'Praise for every step of distance between it and the foe.' },
+  { key: 'center', group: 'where', label: 'Hold the center', hint: 'Praise for standing near the middle.' },
+  { key: 'mark', group: 'marker', label: 'Hold the marked spot', hint: 'Praise for staying near the marker you plant.' },
+  { key: 'herd', group: 'marker', label: 'Drive the foe to the spot', hint: 'Praise when the foe is near the marker.' },
 ];
 
 export const PRAISE_MAX = 3;
+const ZERO = Object.fromEntries(PRAISE.map((p) => [p.key, 0]));
 
-export const DEFAULT_PRAISE = { hit: 2, hurt: 1.5, face: 1, close: 1, far: 0, dodge: 1, spell: 1, inside: 1.5, center: 0, mark: 0, herd: 0, win: 2, care: 0.5 };
+export const DEFAULT_PRAISE = { ...ZERO, hit: 2, spell: 2, win: 2, care: 0.5, hurt: 1.5, dodge: 1, inside: 1.5, face: 1, close: 1 };
+
+// One-click goals. Each sets every praise slider (marker sliders are kept).
+const G = (o) => ({ ...ZERO, inside: 1.5, ...o });
+export const GOALS = [
+  { id: 'brawl', name: 'Brawl', sigil: 'fang', line: 'Trade blows up close and go for the knockout.', praise: G({ hit: 3, spell: 1.5, win: 2.5, hurt: 1, close: 2, face: 1, dodge: 0.5 }) },
+  { id: 'close', name: 'Close in', sigil: 'pin', line: 'Get to striking distance and stay there. Hits do not matter.', praise: G({ close: 3, face: 2, hurt: 0.5 }) },
+  { id: 'run', name: 'Run', sigil: 'moon', line: 'Keep as far from the foe as it can, and never get caught.', praise: G({ run: 3, hurt: 2.5, dodge: 1.5, inside: 2.5 }) },
+  { id: 'kite', name: 'Kite', sigil: 'star', line: 'Hang back at spell range and let the spell do the work.', praise: G({ spell: 3, far: 2.5, face: 1.5, hurt: 2, dodge: 1, win: 1.5 }) },
+  { id: 'duel', name: 'Duel', sigil: 'eye', line: 'Patient. Dodge, avoid hits, then punish.', praise: G({ hit: 2, spell: 1, win: 2, hurt: 2.5, dodge: 2, care: 1, face: 1, close: 0.5 }) },
+  { id: 'hold', name: 'Hold ground', sigil: 'knot', line: 'Keep the middle of the clearing and stay out of the dark.', praise: G({ center: 3, inside: 3, hurt: 1.5, hit: 1, spell: 1, face: 1 }) },
+];
+
+// Strict rules: hard limits on what the mind may do while a card (or no card)
+// is active. They are applied after the mind decides, in training and in
+// fights alike, so the mind learns to play within them.
+export const RULES = [
+  { key: 'swing', label: 'Weapon', options: [['free', 'Free'], ['never', 'Never swing'], ['reach', 'Only in reach']] },
+  { key: 'cast', label: 'Spell', options: [['free', 'Free'], ['never', 'Never cast'], ['aimed', 'Only on target']] },
+  { key: 'roll', label: 'Roll', options: [['free', 'Free'], ['never', 'Never roll'], ['threat', 'Only to dodge']] },
+  { key: 'aim', label: 'Aim', options: [['free', 'Free'], ['foe', 'Lock on the foe']] },
+  { key: 'step', label: 'Footwork', options: [['free', 'Free'], ['advance', 'Never back off'], ['retreat', 'Never close in'], ['mark', 'Stay by the marker']] },
+  { key: 'ring', label: 'Ring', options: [['free', 'Free'], ['inside', 'Never enter the dark']] },
+];
+export const DEFAULT_RULES = Object.fromEntries(RULES.map((r) => [r.key, 'free']));
+export function cleanRules(r) {
+  const out = { ...DEFAULT_RULES };
+  if (r && typeof r === 'object') for (const rule of RULES) if (rule.options.some(([v]) => v === r[rule.key])) out[rule.key] = r[rule.key];
+  return out;
+}
+export const hasRules = (r) => !!r && RULES.some((x) => r[x.key] && r[x.key] !== 'free');
 
 // Strategy cards the player can give during a fight. Each card is its own praise
 // profile; the mind learns to change its behavior when a card is active.
-// Cards with `place: true` need a spot chosen on the ground when called.
+// Cards with a target get a marker (see CARD_TARGETS) while they are active.
+// Where a card's marker goes. Only 'spot' asks the player to click the ground;
+// the rest are worked out from the fight itself, every moment.
+export const CARD_TARGETS = [
+  { id: 'none', name: 'No marker', line: 'The card needs no place.' },
+  { id: 'spot', name: 'A spot you pick', line: 'You click the ground when you call it.' },
+  { id: 'here', name: 'Where it stands', line: 'Marks the spot your vessel is on when you call it.' },
+  { id: 'center', name: 'The center', line: 'The middle of the clearing.' },
+  { id: 'flank', name: 'Behind the foe', line: 'A spot just past the foe, on the far side from your vessel. It moves with them.' },
+  { id: 'edge', name: 'The dark behind the foe', line: 'The closing dark on the foe\'s side of the clearing. Good for driving them into it.' },
+];
+export const TARGET_IDS = CARD_TARGETS.map((t) => t.id);
+export const cardTarget = (c) => (c && TARGET_IDS.includes(c.target) ? c.target : c?.place ? 'spot' : 'none');
+
 export const CARD_SIGILS = ['fang', 'eye', 'star', 'moon', 'pin', 'flame', 'knot'];
-const P = (o) => ({ hit: 1, hurt: 1, face: 1, close: 0, far: 0, dodge: 1, spell: 1, inside: 1.5, center: 0, mark: 0, herd: 0, win: 1, care: 0.5, ...o });
+const P = (o) => ({ ...ZERO, hit: 1, spell: 1, hurt: 1, face: 1, dodge: 1, inside: 1.5, win: 1, care: 0.5, ...o });
 export const CARD_TEMPLATES = [
-  { name: 'Press', sigil: 'fang', place: false, praise: P({ hit: 3, hurt: 0.5, close: 3, dodge: 0.5, spell: 0.5, inside: 1, win: 2, care: 0 }) },
-  { name: 'Guard', sigil: 'eye', place: false, praise: P({ hit: 0.5, hurt: 3, far: 3, dodge: 2.5, win: 0.5 }) },
-  { name: 'Hold here', sigil: 'pin', place: true, praise: P({ hit: 1.5, hurt: 1.5, close: 0.5, mark: 3 }) },
-  { name: 'Drive there', sigil: 'flame', place: true, praise: P({ hit: 1.5, hurt: 0.5, close: 1.5, dodge: 0.5, herd: 3, win: 1.5, care: 0 }) },
-  { name: 'Cast', sigil: 'star', place: false, praise: P({ hit: 0.5, face: 1.5, far: 2, spell: 3, care: 1.5 }) },
-  { name: 'Hold center', sigil: 'moon', place: false, praise: P({ close: 0.5, spell: 0.5, inside: 2, center: 3 }) },
+  { name: 'Press', sigil: 'fang', target: 'none', praise: P({ hit: 3, spell: 1, hurt: 0.5, close: 3, dodge: 0.5, inside: 1, win: 2, care: 0 }) },
+  { name: 'Guard', sigil: 'eye', target: 'none', praise: P({ hit: 0.5, spell: 0.5, hurt: 3, far: 3, dodge: 2.5, win: 0.5 }) },
+  { name: 'Hold here', sigil: 'pin', target: 'spot', praise: P({ hit: 1.5, spell: 1.5, hurt: 1.5, close: 0.5, mark: 3 }), rules: { step: 'mark' } },
+  { name: 'Drive there', sigil: 'flame', target: 'edge', praise: P({ hit: 1.5, spell: 1, hurt: 0.5, close: 1.5, dodge: 0.5, herd: 3, win: 1.5, care: 0 }) },
+  { name: 'Cast', sigil: 'star', target: 'none', praise: P({ hit: 0, spell: 3, face: 1.5, far: 2, care: 1.5 }), rules: { cast: 'aimed' } },
+  { name: 'Flee', sigil: 'moon', target: 'none', praise: P({ hit: 0, spell: 0, win: 0, face: 0, run: 3, hurt: 3, dodge: 2, inside: 2.5, care: 0 }), rules: { swing: 'never', step: 'retreat' } },
+  { name: 'Hold center', sigil: 'knot', target: 'none', praise: P({ close: 0.5, spell: 0.5, inside: 2, center: 3 }) },
 ];
 export const MAX_CARDS = 4;
 
 // Online and practice fights: one life each, a closing ring, a time limit.
 export const FIGHT = {
   intro: 3.2, // countdown before minds take control
-  limit: 90, // seconds of fighting before time runs out
-  ringStart: 20,
-  ringEnd: 75,
+  limit: 120, // seconds of fighting before time runs out
+  ringStart: 30,
+  ringEnd: 100,
   ringTo: 150,
   suddenDur: 9, // ring collapses to nothing after a tie
-  burnDps: 12,
+  burnDps: 14,
 };

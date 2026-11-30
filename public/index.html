@@ -28,6 +28,7 @@
     <div class="chip" id="vessel-chip">
       <span class="chip-portrait" id="chip-portrait"></span>
       <span class="chip-text"><strong id="chip-name">Vessel</strong><span id="chip-mind">A fresh mind</span></span>
+      <span class="chip-level" id="chip-level" title="Your level"><b id="chip-lv">1</b><i><em id="chip-xp"></em></i></span>
       <button class="icon-btn" id="sound-toggle" type="button" aria-pressed="true" title="Sound on">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h4l5 4V6L8 10H4z" fill="currentColor"/><path class="wave" d="M16 8.5c1.2 1 1.8 2.2 1.8 3.5s-.6 2.5-1.8 3.5M18.5 6c2 1.7 3 3.7 3 6s-1 4.3-3 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       </button>
@@ -61,7 +62,7 @@
           <div class="stage-caption">
             <h1 id="stage-name">Vessel</h1>
             <p id="stage-line"></p>
-            <div class="hearts" id="stage-hearts" aria-label="Five hearts of health"></div>
+            <div class="hearts" id="stage-hearts" aria-label="Eight hearts of health"></div>
             <p class="stage-mind" id="stage-mind"></p>
             <a class="btn btn-primary" href="#train">Train its mind</a>
           </div>
@@ -73,13 +74,15 @@
             <span>Name</span>
             <input id="vessel-name" maxlength="18" autocomplete="off" spellcheck="false">
           </label>
+          <div class="look-row"><span>Animal</span><div class="options" id="opt-kind"></div></div>
           <div class="look-row"><span>Horns</span><div class="options" id="opt-horns"></div></div>
           <div class="look-row"><span>Ears</span><div class="options" id="opt-ears"></div></div>
           <div class="look-row"><span>Eyes</span><div class="options" id="opt-eyes"></div></div>
           <div class="look-row"><span>Mark</span><div class="options" id="opt-mark"></div></div>
-          <div class="look-row"><span>Wool</span><div class="swatches" id="opt-wool"></div></div>
+          <div class="look-row"><span>Fur and wool</span><div class="swatches" id="opt-wool"></div></div>
           <div class="look-row"><span>Cloak dye</span><div class="swatches" id="opt-cloak"></div></div>
           <button class="btn btn-quiet" id="look-random" type="button">Roll a random look</button>
+          <section class="path-panel" id="path-panel" aria-label="Your path of unlocks"></section>
         </div>
       </div>
     </section>
@@ -107,13 +110,14 @@
             <button role="tab" aria-selected="false" data-tab="mind">Mind</button>
             <button role="tab" aria-selected="false" data-tab="reflex">Reflexes</button>
             <button role="tab" aria-selected="false" data-tab="cards">Card drills</button>
+            <button role="tab" aria-selected="false" data-tab="echoes">Echoes</button>
           </div>
           <div class="tab-panels frame">
             <div class="tab-panel" data-panel="progress">
               <div class="progress-grid">
                 <div class="skills" id="skills"></div>
                 <div class="curve">
-                  <div class="panel-head"><h3>Learning curve</h3><span class="legend"><i class="lg-score"></i>Score <i class="lg-dealt"></i>Dealt <i class="lg-taken"></i>Taken</span></div>
+                  <div class="panel-head"><h3>Learning curve</h3><span id="curve-read">Same test bouts every round</span></div>
                   <canvas id="curve"></canvas>
                 </div>
                 <div class="experiments">
@@ -139,7 +143,8 @@
             <div class="tab-panel" data-panel="reflex" hidden>
               <div class="reflex-wrap">
                 <div class="reflex-head">
-                  <p>Reflexes wire each sense straight to each action, on top of the deeper network. Drag a cell up or down to change its weight. Double-click to clear it. Training keeps adjusting them.</p>
+                  <p>Reflexes wire each sense straight to each action, on top of the deeper network. Drag a cell up or down, or scroll over it, to change its weight. Double-click to clear it. Training keeps adjusting them.</p>
+                  <div class="seg" role="group" aria-label="Show senses about" id="reflex-filter"></div>
                 </div>
                 <div class="reflex-grid" id="reflex-grid"></div>
               </div>
@@ -147,12 +152,16 @@
             <div class="tab-panel" data-panel="cards" hidden>
               <div class="obey" id="obey"></div>
             </div>
+            <div class="tab-panel" data-panel="echoes" hidden>
+              <div class="echo-shelf" id="echoes"></div>
+            </div>
           </div>
         </div>
 
         <aside class="train-side">
           <div class="run frame">
             <button class="btn btn-primary btn-big" id="train-toggle" type="button">Start training</button>
+            <p class="coach-line" id="coach-line"></p>
             <div class="run-stats">
               <div><strong id="stat-rounds">0</strong><span>rounds</span></div>
               <div><strong id="stat-rate">0</strong><span>rounds a second</span></div>
@@ -165,38 +174,39 @@
             </div>
           </div>
 
+          <div class="advice" id="advice" aria-live="polite"></div>
+
           <details open>
             <summary>Sparring partners</summary>
-            <p class="fine">Bouts are drawn from every partner you pick. Start with the straw dummy until it can walk, aim and swing.</p>
+            <p class="fine" id="partners-note"></p>
             <div class="cards cards-small" id="partners"></div>
           </details>
 
           <details open>
-            <summary>What earns praise</summary>
+            <summary>Goals and praise</summary>
             <div class="praise-tabs" id="praise-tabs" role="tablist" aria-label="Praise profile"></div>
             <p class="fine" id="praise-note"></p>
+            <div class="goals" id="goals" role="group" aria-label="Quick goals"></div>
+            <div class="balance" id="balance"></div>
             <div class="sliders" id="praise-sliders"></div>
+            <div class="rules" id="rules"></div>
           </details>
 
           <details open>
             <summary>Playbook</summary>
-            <p class="fine">Cards are the plans you can call during a fight. Each one is a separate set of praise. The mind only obeys cards it has practiced.</p>
+            <p class="fine">Cards are the plans you can call during a fight. Each has its own goals, its own strict rules and, if you like, a marker. The mind only obeys cards it has practiced.</p>
             <div class="playbook" id="playbook"></div>
             <button class="btn btn-quiet" id="card-add" type="button">Add a card</button>
           </details>
 
           <details>
             <summary>How it learns</summary>
-            <div class="sliders" id="learn-sliders"></div>
+            <label class="toggle"><input type="checkbox" id="opt-coach"><span>Let the coach pick sparring partners</span></label>
+            <label class="toggle"><input type="checkbox" id="opt-autoecho"><span>Keep an echo every 200 rounds</span></label>
             <label class="toggle"><input type="checkbox" id="opt-ring"><span>Practice with the closing ring</span></label>
-          </details>
-
-          <details>
-            <summary>Echoes</summary>
-            <p class="fine">An echo is a frozen copy of a mind. Spar against old echoes, or bring one back if training went somewhere you don't like.</p>
-            <div class="echoes" id="echoes"></div>
+            <div class="sliders" id="learn-sliders"></div>
             <div class="row">
-              <button class="btn btn-quiet" id="echo-save" type="button">Save an echo</button>
+              <button class="btn btn-quiet" id="learn-defaults" type="button">Restore defaults</button>
               <button class="btn btn-danger" id="mind-reset" type="button">Start a new mind</button>
             </div>
           </details>
@@ -208,27 +218,66 @@
     <section class="screen" id="screen-fight" data-screen="fight" hidden>
       <canvas id="ring" aria-label="The fighting ring"></canvas>
       <div class="lobby" id="lobby">
-        <div class="lobby-vessel frame" id="lobby-vessel"></div>
-        <div class="lobby-modes">
-          <div class="mode frame">
-            <h2>Fight another player</h2>
-            <p>Both vessels enter the ring with the minds they have now. One life each. The ring closes after 20 seconds, and time runs out at 90.</p>
-            <div class="row">
-              <button class="btn btn-primary" id="find-match" type="button">Find an opponent</button>
-              <button class="btn btn-quiet" id="host-room" type="button">Invite a friend</button>
+        <div class="lobby-left">
+          <section class="gate frame" aria-labelledby="gate-title">
+            <div class="gate-head">
+              <h2 id="gate-title">The gate</h2>
+              <div class="seg mode-seg" role="radiogroup" aria-label="Kind of fight" id="mode-seg">
+                <button type="button" role="radio" data-mode="duel">Duel</button>
+                <button type="button" role="radio" data-mode="team">Pair fight</button>
+              </div>
             </div>
-            <form class="row join" id="join-form">
-              <label class="sr" for="join-code">Invite code</label>
-              <input id="join-code" placeholder="Code" maxlength="4" autocomplete="off" spellcheck="false">
-              <button class="btn btn-quiet" type="submit">Join</button>
-            </form>
-            <p class="status" id="net-status" role="status"></p>
-          </div>
-          <div class="mode frame">
-            <h2>Practice against a rival</h2>
-            <p>House rivals were trained the same way yours is. Practice fights run on this device.</p>
+            <div class="seal" id="seal" data-state="idle">
+              <svg class="seal-runes" viewBox="0 0 200 200" aria-hidden="true">
+                <circle cx="100" cy="100" r="96" />
+                <circle cx="100" cy="100" r="84" />
+                <g id="seal-ticks"></g>
+                <path d="M100 22 L168 140 L32 140 Z" />
+                <path d="M100 178 L32 60 L168 60 Z" />
+              </svg>
+              <button class="seal-core" id="seal-core" type="button">
+                <span class="seal-big" id="seal-big">Find a fight</span>
+                <span class="seal-small" id="seal-small"></span>
+              </button>
+            </div>
+            <p class="gate-line" id="gate-line" role="status"></p>
+            <label class="toggle auto-toggle"><input type="checkbox" id="opt-autoqueue"><span>Look for fights whenever Relay is open</span></label>
+          </section>
+
+          <section class="party frame" aria-labelledby="party-title">
+            <div class="panel-head"><h3 id="party-title">Party</h3><span id="party-code"></span></div>
+            <div class="party-slots" id="party-slots"></div>
+            <div class="row party-actions" id="party-actions"></div>
+          </section>
+        </div>
+
+        <div class="lobby-right">
+          <section class="standing frame" id="standing" aria-label="Your standing"></section>
+          <section class="ladder frame" aria-labelledby="ladder-title">
+            <div class="panel-head"><h3 id="ladder-title">Ladder</h3><span id="ladder-note"></span></div>
+            <ol class="ladder-list" id="ladder-list"></ol>
+          </section>
+        </div>
+
+        <div class="lobby-bottom">
+          <section class="practice frame" aria-labelledby="practice-title">
+            <div class="panel-head"><h3 id="practice-title">Practice against a rival</h3><span>On this device, not rated</span></div>
+            <div class="seg arena-pick" id="arena-pick" role="group" aria-label="Arena for practice and training"></div>
             <div class="cards cards-small" id="rivals"></div>
-          </div>
+          </section>
+          <section class="friendly frame" aria-labelledby="friendly-title">
+            <div class="panel-head"><h3 id="friendly-title">Friendly duel</h3><span>Not rated</span></div>
+            <p class="fine">Share a four-letter code to fight one friend directly.</p>
+            <div class="row">
+              <button class="btn btn-quiet" id="host-room" type="button">Make a code</button>
+              <form class="row join" id="join-form">
+                <label class="sr" for="join-code">Invite code</label>
+                <input id="join-code" placeholder="Code" maxlength="4" autocomplete="off" spellcheck="false">
+                <button class="btn btn-quiet" type="submit">Join</button>
+              </form>
+            </div>
+            <p class="status" id="net-status" role="status"></p>
+          </section>
         </div>
       </div>
 
@@ -251,6 +300,11 @@
   </main>
 
   <div class="toast frame" id="toast" role="status" aria-live="polite"></div>
+  <div class="fight-banner" id="fight-banner" hidden>
+    <span class="fight-banner-dot" aria-hidden="true"></span>
+    <p id="fight-banner-text"></p>
+    <a class="btn btn-primary" href="#fight">Watch and call cards</a>
+  </div>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

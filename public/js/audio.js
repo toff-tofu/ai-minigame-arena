@@ -81,6 +81,8 @@ const SOUNDS = {
   swing({ weapon = 'sword', pan }) {
     if (weapon === 'hammer') noise(0.26, { freq: 260, to: 900, q: 1.2, gain: 0.35, attack: 0.05, pan });
     else if (weapon === 'dagger') noise(0.08, { freq: 2400, to: 4200, q: 2, gain: 0.22, pan });
+    else if (weapon === 'scythe') noise(0.22, { freq: 700, to: 3000, q: 1.2, gain: 0.3, attack: 0.04, pan });
+    else if (weapon === 'spear') noise(0.1, { freq: 1600, to: 3400, q: 2.5, gain: 0.24, pan });
     else noise(0.13, { freq: 900, to: 2600, q: 1.5, gain: 0.28, attack: 0.02, pan });
   },
   hit({ heavy, pan }) {
@@ -109,6 +111,10 @@ const SOUNDS = {
     tone(90, 0.25, { to: 50, gain: 0.4, pan, delay: 0.05 });
   },
   wallFall({ pan }) { noise(0.3, { type: 'lowpass', freq: 500, to: 150, gain: 0.25, pan }); },
+  seeker({ pan }) { [660, 880, 990].forEach((f, i) => tone(f, 0.18, { type: 'triangle', to: f * 1.5, gain: 0.05, delay: i * 0.05, pan })); },
+  pop({ pan }) { tone(1200, 0.08, { to: 600, gain: 0.06, pan }); noise(0.05, { type: 'highpass', freq: 3000, gain: 0.08, pan }); },
+  grasp({ pan }) { noise(0.24, { type: 'bandpass', freq: 400, to: 1400, q: 2, gain: 0.35, attack: 0.02, pan }); tone(140, 0.2, { type: 'sawtooth', to: 70, gain: 0.08, pan }); },
+  mend({ pan }) { [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.5, { gain: 0.06, delay: i * 0.06, pan })); },
   dash({ pan }) { noise(0.2, { freq: 600, to: 3200, q: 1, gain: 0.3, attack: 0.01, pan }); },
   clang({ pan }) {
     tone(1320, 0.3, { type: 'triangle', gain: 0.12, pan });

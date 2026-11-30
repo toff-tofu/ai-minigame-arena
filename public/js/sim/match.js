@@ -4,7 +4,8 @@
 
 import { createWorld, step } from './sim.js';
 import { mindController } from './brain.js';
-import { FIGHT, ARENA_R, EDGE_R, DT, DECIDE_EVERY, MAX_CARDS, WEAPONS, SPELLS, CLOAKS } from './constants.js';
+import { markPoint, headRules } from './rules.js';
+import { FIGHT, ARENA_R, EDGE_R, DT, DECIDE_EVERY, MAX_CARDS, MAX_HP, WEAPONS, SPELLS, CLOAKS, cardTarget } from './constants.js';
 
 export const STATES = ['free', 'attack', 'roll', 'cast', 'dash', 'hurt', 'dead'];
 const STATE_CODE = Object.fromEntries(STATES.map((s, i) => [s, i]));
@@ -12,17 +13,22 @@ const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
 
 function emptySide() {
-  return { dealt: 0, taken: 0, swings: 0, hits: 0, dodges: 0, casts: 0, spellHits: 0, burned: 0, cards: 0 };
+  return { dealt: 0, taken: 0, swings: 0, hits: 0, dodges: 0, casts: 0, spellHits: 0, burned: 0, cards: 0, kos: 0 };
 }
 
 export class Match {
-  /** vessels: [{ name, look, loadout, params: Float32Array, cards: [{name, sigil}] }, ...] */
+  /** vessels: [{ name, look, loadout, params: Float32Array, rules, cards: [{name, sigil, target, rules}] }, ...] */
+  // Each vessel may carry a `team` (0 or 1); without one, vessel i is team i.
   constructor({ vessels, seed = 1 }) {
     this.vessels = vessels;
-    const spawn = [
-      { x: -210, y: 30, aim: 0 },
-      { x: 210, y: -30, aim: Math.PI },
-    ];
+    const teams = vessels.map((v, i) => (v.team ?? i));
+    const count = [0, 0];
+    const spawn = teams.map((t) => {
+      const k = count[t]++, n = teams.filter((x) => x === t).length;
+      const y = (k - (n - 1) / 2) * 130 + (t ? -30 : 30);
+      return { x: t ? 220 : -220, y, aim: t ? Math.PI : 0, team: t };
+    });
+    this.teams = teams;
     this.world = createWorld({
       fighters: vessels.map((v, i) => ({ name: v.name, look: v.look, loadout: v.loadout, ...spawn[i] })),
       seed,
@@ -30,15 +36,16 @@ export class Match {
       hitstop: true,
     });
     this.world.burnDps = FIGHT.burnDps;
-    this.controllers = vessels.map((v) => mindController(v.params));
+    this.controllers = vessels.map((v) => mindController(v.params, headRules(v.rules, v.cards || [])));
+    this.marks = vessels.map(() => null); // { target, spot, anchor } for the active card, per fighter
     this.phase = 'intro';
     this.freeze = 0;
     this.slow = 0;
     this.acc = 0;
     this.result = null;
     this.endedAt = 0;
-    this.stats = [emptySide(), emptySide()];
-    this.acts = [{}, {}];
+    this.stats = vessels.map(() => emptySide());
+    this.acts = vessels.map(() => ({}));
   }
 
   get fightTime() {
@@ -52,22 +59,35 @@ export class Match {
     return Math.max(0, FIGHT.limit - this.fightTime);
   }
 
-  // Call a strategy card. Cards that need a place take the spot (x, y).
+  // Call a strategy card. Cards that target a picked spot take (x, y).
   setCommand(side, card, x, y) {
-    const f = this.world.fighters[side];
+    const w = this.world, f = w.fighters[side];
     const cards = this.vessels[side].cards || [];
     const max = Math.min(MAX_CARDS, cards.length);
     const c = Number.isInteger(card) && card >= 0 && card < max ? card : -1;
-    let mark = null;
-    if (c >= 0 && cards[c]?.place && Number.isFinite(x) && Number.isFinite(y)) {
+    const target = c >= 0 ? cardTarget(cards[c]) : 'none';
+    let spot = null;
+    if (target === 'spot' && Number.isFinite(x) && Number.isFinite(y)) {
       const d = Math.hypot(x, y), lim = EDGE_R - 10;
-      mark = d > lim ? { x: x / d * lim, y: y / d * lim } : { x, y };
+      spot = d > lim ? { x: x / d * lim, y: y / d * lim } : { x, y };
     }
-    const changed = f.cmd !== c || (mark && (!f.mark || mark.x !== f.mark.x || mark.y !== f.mark.y));
+    const prev = this.marks[side];
+    const same = f.cmd === c;
+    const changed = !same || (spot && (!prev?.spot || spot.x !== prev.spot.x || spot.y !== prev.spot.y)) || target === 'here';
     f.cmd = c;
-    f.mark = c >= 0 && cards[c]?.place ? (mark || f.mark) : null;
+    this.marks[side] = target === 'none' ? null : {
+      target,
+      spot: spot || (same ? prev?.spot : null) || null,
+      anchor: same && target !== 'here' && prev?.anchor ? prev.anchor : { x: f.x, y: f.y },
+    };
+    this.placeMark(side);
     if (changed) this.stats[side].cards += 1;
     return changed;
+  }
+
+  placeMark(side) {
+    const m = this.marks[side];
+    this.world.fighters[side].mark = m ? markPoint(this.world, side, m.target, m.spot, m.anchor) : null;
   }
 
   // Advance by real elapsed seconds. Honors hitstop and the knock-out slow motion.
@@ -91,10 +111,12 @@ export class Match {
     const w = this.world;
     const live = this.phase === 'fight' || this.phase === 'sudden';
     if (live && w.tick % DECIDE_EVERY === 0) {
-      this.acts[0] = this.controllers[0].think(w, 0);
-      this.acts[1] = this.controllers[1].think(w, 1);
+      for (let i = 0; i < w.fighters.length; i++) {
+        this.placeMark(i);
+        this.acts[i] = w.fighters[i].st === 'dead' ? {} : this.controllers[i].think(w, i);
+      }
     } else if (!live) {
-      this.acts[0] = this.acts[1] = {};
+      this.acts = this.acts.map(() => ({}));
     }
     const events = step(w, this.acts);
     for (const e of events) {
@@ -110,14 +132,18 @@ export class Match {
     if (this.phase === 'fight' && !w.over) {
       if (Math.abs(w.time - (FIGHT.intro + FIGHT.ringStart)) < DT / 2) out.push({ type: 'ringMoves' });
       if (this.fightTime >= FIGHT.limit) {
-        const [a, b] = w.fighters;
-        if (Math.abs(a.hp - b.hp) < 0.5) {
+        // Compare each team's share of its health left.
+        const share = [0, 1].map((t) => {
+          const fs = w.fighters.filter((f) => f.team === t);
+          return fs.reduce((x, f) => x + f.hp, 0) / Math.max(1, fs.reduce((x, f) => x + f.maxHp, 0));
+        });
+        if (Math.abs(share[0] - share[1]) < 0.003) {
           this.phase = 'sudden';
           w.ring = { from: w.borderR, to: 0, start: w.time, end: w.time + FIGHT.suddenDur };
           out.push({ type: 'sudden' });
         } else {
           w.over = true;
-          w.winner = a.hp > b.hp ? 0 : 1;
+          w.winner = share[0] > share[1] ? 0 : 1;
           this.finish('time', out);
         }
       }
@@ -134,7 +160,7 @@ export class Match {
     this.phase = 'end';
     this.endedAt = w.time;
     w.ring = null; // the ring stops where it is
-    this.result = { winner: w.winner, reason, time: Math.round(this.fightTime), hp: w.fighters.map((f) => Math.round(f.hp)), stats: this.stats };
+    this.result = { winner: w.winner, reason, time: Math.round(this.fightTime), hp: w.fighters.map((f) => Math.round(f.hp)), teams: this.teams, stats: this.stats };
     out.push({ type: 'end', ...this.result });
   }
 
@@ -150,6 +176,7 @@ export class Match {
       case 'dodge': s[e.who].dodges += 1; break;
       case 'cast': s[e.who].casts += 1; break;
       case 'spellHit': s[e.who].spellHits += 1; break;
+      case 'ko': if (e.by >= 0 && e.by !== e.who) s[e.by].kos += 1; break;
     }
   }
 
@@ -169,6 +196,7 @@ export class Match {
       ]),
       h: w.hazards.map((h) => [r1(h.x), r1(h.y), h.r, r2(h.t), h.delay, h.owner]),
       wl: w.walls.map((x) => [x.id, r1(x.x1), r1(x.y1), r1(x.x2), r1(x.y2), r2(x.t), x.life, x.owner, x.thick, x.len]),
+      sh: w.shots.map((x) => [x.id, r1(x.x), r1(x.y), r2(x.ang), x.owner]),
     };
   }
 }
@@ -178,12 +206,12 @@ export function viewFromSnapshot(snap, vessels, view) {
   if (!view) {
     view = {
       fighters: vessels.map((v, i) => ({
-        side: i, name: v.name, look: v.look, loadout: v.loadout,
+        side: i, team: v.team ?? i, name: v.name, look: v.look, loadout: v.loadout,
         weapon: WEAPONS[v.loadout.weapon], spell: SPELLS[v.loadout.spell], cloak: CLOAKS[v.loadout.cloak] || CLOAKS.none,
-        maxHp: 100, atk: { i: 0, phase: 0, t: 0 }, cast: { phase: 0, t: 0 }, rollDir: { x: 1, y: 0 },
+        maxHp: v.maxHp || MAX_HP, atk: { i: 0, phase: 0, t: 0 }, cast: { phase: 0, t: 0 }, rollDir: { x: 1, y: 0 },
         x: 0, y: 0, px: 0, py: 0,
       })),
-      hazards: [], walls: [], borderR: ARENA_R, time: 0, tick: 0,
+      hazards: [], walls: [], shots: [], borderR: ARENA_R, time: 0, tick: 0,
     };
   }
   view.tick = snap.k;
@@ -204,6 +232,7 @@ export function viewFromSnapshot(snap, vessels, view) {
     f.mark = a[21] ? { x: a[21][0], y: a[21][1] } : null;
   });
   view.hazards = snap.h.map(([x, y, r, t, delay, owner]) => ({ type: 'bloom', x, y, r, t, delay, owner }));
+  view.shots = (snap.sh || []).map(([id, x, y, ang, owner]) => ({ id, x, y, ang, owner }));
   view.walls = snap.wl.map(([id, x1, y1, x2, y2, t, life, owner, thick, len]) => ({ id, x1, y1, x2, y2, t, life, owner, thick, len }));
   return view;
 }

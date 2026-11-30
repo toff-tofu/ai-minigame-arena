@@ -2,21 +2,23 @@
 // what happened into a single score. Strategy cards switch on and off during
 // the bout so the mind learns what each one asks for.
 
-import { DT, DECIDE_EVERY, ARENA_R, BODY_R, MAX_CARDS, PRAISE, DEFAULT_PRAISE } from './constants.js';
+import { DT, DECIDE_EVERY, ARENA_R, BODY_R, MAX_CARDS, PRAISE, DEFAULT_PRAISE, TRAIN_HP } from './constants.js';
 import { createWorld, step } from './sim.js';
 import { mindController } from './brain.js';
+import { markPoint } from './rules.js';
 import { scriptedController, PARTNERS } from './partners.js';
 import { makeRng } from './rng.js';
 
 // Reward scale per praise point. Rates are per second; others per event.
 const UNIT = {
-  hit: 0.1, // per damage dealt
+  hit: 0.1, // per weapon damage dealt
   hurt: -0.1, // per damage taken
   face: 0.35, // per second, times how squarely it faces the foe
   close: 0.5, // per second, times closeness to striking distance
-  far: 0.5, // per second, times how far beyond striking distance (ramps to full at ~300)
+  far: 0.5, // per second, peaks a few steps beyond striking distance
+  run: 0.5, // per second, grows with every step of distance from the foe
   dodge: 0.6, // per dodged attack
-  spell: 0.1, // per spell damage, on top of hit
+  spell: 0.1, // per spell damage dealt
   inside: -0.7, // per second outside the ring
   center: 0.4, // per second, times closeness to the middle
   win: 4, // knock-out bonus (half as much scolding for being knocked out)
@@ -68,9 +70,9 @@ export function partnerSpec(kind, ownSpec, extra) {
 }
 
 // Builds a controller for the partner side.
-export function makePartner(kind, rng, mirrorParams, echo) {
-  if (kind === 'mirror') return mindController(mirrorParams);
-  if (kind === 'echo' && echo?.params) return mindController(echo.params);
+export function makePartner(kind, rng, mirrorParams, echo, mirrorRules = null) {
+  if (kind === 'mirror') return mindController(mirrorParams, mirrorRules);
+  if (kind === 'echo' && echo?.params) return mindController(echo.params, echo.rules || null);
   if (kind === 'echo') return scriptedController('brawler', rng);
   return scriptedController(kind, rng);
 }
@@ -78,28 +80,33 @@ export function makePartner(kind, rng, mirrorParams, echo) {
 // A command schedule. With practiced cards, about half the bouts drill a single
 // card from start to finish (a clean signal for what that card asks for); the
 // rest switch every 3-6 s so the mind also learns to change plans mid-fight.
-// Cards that need a place get a marker somewhere in the clearing, moved every
-// few seconds so the mind learns to follow it rather than memorise a spot.
-// `hold` forces one card (or -1 for none). `ghost` plants markers for card
-// `ghost` without telling the mind, to measure where it would go anyway.
+// Cards with a target get a marker. Picked spots move every few seconds so the
+// mind learns to follow the marker rather than memorise a place.
+// `hold` forces one card (or -1 for none). `ghost` (a card index) works out
+// that card's markers without telling the mind, to measure where it would go anyway.
 function randomMark(rng) {
   const a = rng.range(0, Math.PI * 2), r = Math.sqrt(rng.next()) * 330;
   return { x: Math.cos(a) * r, y: Math.sin(a) * r };
 }
-function segmentsFor(rng, cmd, duration, places, ghost = false) {
-  if (!(cmd >= 0 && places[cmd]) && !ghost) return [{ until: Infinity, cmd }];
+export const targetOf = (places, i) => {
+  const t = i >= 0 ? places[i] : null;
+  return t === true ? 'spot' : t && t !== 'none' ? t : null;
+};
+function segmentsFor(rng, cmd, duration, places, ghost = -1) {
+  const target = targetOf(places, ghost >= 0 ? ghost : cmd);
+  if (!target) return [{ until: Infinity, cmd }];
   const segs = [];
   let t = 0;
   while (t < duration) {
     const len = rng.range(4, 7);
-    segs.push({ until: t + len, cmd, mark: randomMark(rng), ghost });
+    segs.push({ until: t + len, cmd, target, mark: target === 'spot' ? randomMark(rng) : null, ghost: ghost >= 0 });
     t += len;
   }
   segs[segs.length - 1].until = Infinity;
   return segs;
 }
 export function makeSchedule(rng, rotation, duration, hold, places = [], ghost = -1) {
-  if (ghost >= 0) return segmentsFor(rng, -1, duration, places, true);
+  if (ghost >= 0) return segmentsFor(rng, -1, duration, places, ghost);
   if (hold !== undefined) return segmentsFor(rng, hold, duration, places);
   if (!rotation.length) return [{ until: Infinity, cmd: -1 }];
   if (rng.next() < 0.5) {
@@ -112,10 +119,28 @@ export function makeSchedule(rng, rotation, duration, hold, places = [], ghost =
     const len = rng.range(3, 6);
     let cmd = -1;
     if (rng.next() < 0.75) cmd = rotation[rng.int(rotation.length)];
-    segs.push({ until: t + len, cmd, mark: cmd >= 0 && places[cmd] ? randomMark(rng) : null });
+    const target = targetOf(places, cmd);
+    segs.push({ until: t + len, cmd, target, mark: target === 'spot' ? randomMark(rng) : null });
     t += len;
   }
   return segs;
+}
+
+// Follows a schedule for one fighter: switches cards and keeps its marker where
+// the active card's target says. Returns the marker point (also when hidden).
+export function scheduleFollower(schedule) {
+  let i = -1, anchor = null;
+  return (world, side) => {
+    const f = world.fighters[side];
+    let j = Math.max(0, i);
+    while (j < schedule.length - 1 && world.time >= schedule[j].until) j++;
+    const seg = schedule[j];
+    if (j !== i) { i = j; anchor = { x: f.x, y: f.y }; }
+    f.cmd = seg.cmd;
+    const point = seg.target ? markPoint(world, side, seg.target, seg.mark, anchor) : null;
+    f.mark = seg.ghost ? null : point;
+    return { seg, point };
+  };
 }
 
 /**
@@ -124,7 +149,7 @@ export function makeSchedule(rng, rotation, duration, hold, places = [], ghost =
  *   partner: 'straw' | ... | 'mirror' | 'echo', mirrorParams, echo: {params, loadout, look, name},
  *   profiles: [freePraise, card1Praise, ...], rotation: [card indexes practiced],
  *   seed, duration, ring: bool, trace: bool,
- *   places: [bool per card: needs a marker], schedule (optional precomputed),
+ *   places: [target id per card, or null], rules: [strict rules per head], schedule (optional precomputed),
  *   hold (optional single card), ghost (card index whose markers are measured but hidden)
  * }
  */
@@ -135,16 +160,18 @@ export function runEpisode(cfg) {
   const theirs = { ...partnerSpec(cfg.partner, cfg.spec, cfg.echo), ...spawn[1] };
   const duration = cfg.duration || 14;
   const ring = cfg.ring ? { from: ARENA_R, to: 190, start: duration * 0.25, end: duration * 0.9 } : null;
-  const world = createWorld({ fighters: [mine, theirs], seed: rng.seed(), ring, hitstop: false });
+  const world = createWorld({ fighters: [{ ...mine, hp: TRAIN_HP }, { ...theirs, hp: TRAIN_HP }], seed: rng.seed(), ring, hitstop: false });
   // Dummies stay easy to knock out so a beginner mind can find the win at all.
   if (PARTNERS[cfg.partner]?.straw || cfg.partner === 'wander') world.fighters[1].hp = world.fighters[1].maxHp = 100;
 
-  const me = mindController(cfg.params);
-  const partner = makePartner(cfg.partner, makeRng(rng.seed()), cfg.mirrorParams || cfg.params, cfg.echo);
+  const me = mindController(cfg.params, cfg.rules || null);
+  const partner = makePartner(cfg.partner, makeRng(rng.seed()), cfg.mirrorParams || cfg.params, cfg.echo, cfg.rules || null);
   const places = cfg.places || [];
   const schedule = cfg.schedule || makeSchedule(rng, cfg.rotation || [], duration, cfg.hold, places, cfg.ghost ?? -1);
   const partnerSchedule = cfg.partner === 'mirror' ? makeSchedule(rng, cfg.rotation || [], duration, undefined, places) : null;
-  let segI = 0, pSegI = 0;
+  const follow = scheduleFollower(schedule);
+  const followP = partnerSchedule ? scheduleFollower(partnerSchedule) : null;
+  let seg = schedule[0], point = null;
 
   const stats = emptyStats();
   stats.episodes = 1;
@@ -157,15 +184,9 @@ export function runEpisode(cfg) {
   const decideDt = DT * DECIDE_EVERY;
 
   for (let t = 0; t < steps && !world.over; t++) {
-    const time = world.time;
-    while (segI < schedule.length - 1 && time >= schedule[segI].until) segI++;
-    const seg = schedule[segI];
-    f.cmd = seg.cmd;
-    f.mark = seg.mark && !seg.ghost ? seg.mark : null;
-    if (partnerSchedule) {
-      while (pSegI < partnerSchedule.length - 1 && time >= partnerSchedule[pSegI].until) pSegI++;
-      o.cmd = partnerSchedule[pSegI].cmd;
-      o.mark = partnerSchedule[pSegI].mark || null;
+    if (t % DECIDE_EVERY === 0) {
+      ({ seg, point } = follow(world, 0));
+      if (followP) followP(world, 1);
     }
     const pr = profiles[f.cmd + 1] || profiles[0];
     const cs = stats.cmd[f.cmd + 1];
@@ -181,9 +202,9 @@ export function runEpisode(cfg) {
       const cd = Math.hypot(f.x, f.y);
       const outside = cd > world.borderR;
       let markTerm = 0;
-      if (seg.mark) {
-        const md = Math.hypot(f.x - seg.mark.x, f.y - seg.mark.y);
-        const hd = Math.hypot(o.x - seg.mark.x, o.y - seg.mark.y);
+      if (point) {
+        const md = Math.hypot(f.x - point.x, f.y - point.y);
+        const hd = Math.hypot(o.x - point.x, o.y - point.y);
         if (!seg.ghost) markTerm = pr.mark * UNIT.mark * Math.max(0, 1 - md / MARK_FALLOFF) + pr.herd * UNIT.herd * Math.max(0, 1 - hd / MARK_FALLOFF);
         stats.markTicks += DECIDE_EVERY;
         stats.markDist += md * DECIDE_EVERY;
@@ -192,7 +213,8 @@ export function runEpisode(cfg) {
       fitness += decideDt * (
         pr.face * UNIT.face * Math.max(0, facing) +
         pr.close * UNIT.close * closeness +
-        pr.far * UNIT.far * Math.max(0, Math.min(1, (d - reach) / 240)) +
+        pr.far * UNIT.far * Math.max(0, 1 - Math.abs(d - reach - 220) / 220) +
+        pr.run * UNIT.run * Math.min(1, d / 640) +
         (outside ? pr.inside * UNIT.inside : 0) +
         pr.center * UNIT.center * Math.max(0, 1 - cd / ARENA_R) +
         markTerm
@@ -214,7 +236,10 @@ export function runEpisode(cfg) {
     for (const e of events) {
       switch (e.type) {
         case 'hit':
-          if (e.by === 0 && e.to === 1) { fitness += pr.hit * UNIT.hit * e.dmg; stats.dealt += e.dmg; stats.hits += e.kind === 'melee' ? 1 : 0; cs.dealt += e.dmg; }
+          if (e.by === 0 && e.to === 1) {
+            if (e.kind === 'melee' || e.kind === 'thorn') fitness += pr.hit * UNIT.hit * e.dmg;
+            stats.dealt += e.dmg; stats.hits += e.kind === 'melee' ? 1 : 0; cs.dealt += e.dmg;
+          }
           else if (e.to === 0) { fitness += pr.hurt * UNIT.hurt * e.dmg; stats.taken += e.dmg; cs.taken += e.dmg; }
           break;
         case 'spellHit':

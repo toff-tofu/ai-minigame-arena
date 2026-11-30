@@ -1,6 +1,6 @@
 // Saves the vessel, its mind, the training setup and echoes in this browser.
 
-import { DEFAULT_LOOK, DEFAULT_LOADOUT, DEFAULT_PRAISE, CARD_TEMPLATES, MAX_CARDS } from './sim/constants.js';
+import { DEFAULT_LOOK, DEFAULT_LOADOUT, DEFAULT_PRAISE, CARD_TEMPLATES, MAX_CARDS, LOOK, WEAPONS, SPELLS, CLOAKS, cardTarget, cleanRules } from './sim/constants.js';
 import { createMind, encodeParams, decodeParams, PARAM_COUNT, copyHead } from './sim/brain.js';
 import { DEFAULT_SETTINGS, makeOptimizer } from './sim/es.js';
 import { makeRng } from './sim/rng.js';
@@ -8,8 +8,12 @@ import { makeRng } from './sim/rng.js';
 const KEY = 'relay.save.v1';
 const NAMES = ['Mossy', 'Bramble', 'Wick', 'Thimble', 'Sorrel', 'Pip', 'Juniper', 'Nettle', 'Clove', 'Ember', 'Fennel', 'Tansy'];
 
+export function cardFrom(c) {
+  return { name: c.name, sigil: c.sigil, target: cardTarget(c), praise: { ...DEFAULT_PRAISE, ...c.praise }, rules: cleanRules(c.rules), practice: c.practice !== false };
+}
+
 function freshCards() {
-  return CARD_TEMPLATES.slice(0, 3).map((c) => ({ name: c.name, sigil: c.sigil, place: c.place, praise: { ...DEFAULT_PRAISE, ...c.praise }, practice: true }));
+  return CARD_TEMPLATES.slice(0, 3).map(cardFrom);
 }
 
 export function freshMind(seed = (Math.random() * 2 ** 31) | 0) {
@@ -22,12 +26,14 @@ function freshState() {
     vessel: { name: NAMES[Math.floor(Math.random() * NAMES.length)], look: { ...DEFAULT_LOOK }, loadout: { ...DEFAULT_LOADOUT } },
     mind: freshMind(),
     praise: { ...DEFAULT_PRAISE },
+    rules: cleanRules(null),
     cards: freshCards(),
-    training: { partners: ['straw'], settings: { ...DEFAULT_SETTINGS }, pace: 'steady' },
+    training: { partners: ['straw'], settings: { ...DEFAULT_SETTINGS }, pace: 'steady', coach: true, autoEcho: true },
     history: [],
     echoes: [],
     record: { wins: 0, losses: 0, draws: 0 },
-    settings: { sound: true, shake: 1 },
+    progress: { xp: 0, day: '', dayXp: 0 },
+    settings: { sound: true, shake: 1, autoQueue: true, queueMode: 'duel', arena: 'grove' },
     seenIntro: false,
   };
 }
@@ -48,19 +54,27 @@ export function loadState() {
   if (!raw) return s;
   try {
     Object.assign(s.vessel, raw.vessel || {});
-    s.vessel.look = { ...DEFAULT_LOOK, ...(raw.vessel?.look || {}) };
-    s.vessel.loadout = { ...DEFAULT_LOADOUT, ...(raw.vessel?.loadout || {}) };
+    s.vessel.look = { ...DEFAULT_LOOK };
+    for (const k of Object.keys(LOOK)) if (LOOK[k].includes(raw.vessel?.look?.[k])) s.vessel.look[k] = raw.vessel.look[k];
+    const lo = raw.vessel?.loadout || {};
+    s.vessel.loadout = {
+      weapon: WEAPONS[lo.weapon] ? lo.weapon : DEFAULT_LOADOUT.weapon,
+      spell: SPELLS[lo.spell] ? lo.spell : DEFAULT_LOADOUT.spell,
+      cloak: CLOAKS[lo.cloak] && !CLOAKS[lo.cloak].hidden ? lo.cloak : DEFAULT_LOADOUT.cloak,
+    };
     const params = raw.mind?.params && decodeParams(raw.mind.params);
     if (params) {
       s.mind = { params, opt: decodeOpt(raw.mind.opt), rounds: raw.mind.rounds || 0, born: raw.mind.born || Date.now(), trainedWith: raw.mind.trainedWith || {} };
     }
     s.praise = { ...DEFAULT_PRAISE, ...(raw.praise || {}) };
-    if (Array.isArray(raw.cards)) s.cards = raw.cards.slice(0, MAX_CARDS).map((c) => ({ name: c.name, sigil: c.sigil, place: !!c.place, praise: { ...DEFAULT_PRAISE, ...c.praise }, practice: c.practice !== false }));
+    s.rules = cleanRules(raw.rules);
+    if (Array.isArray(raw.cards)) s.cards = raw.cards.slice(0, MAX_CARDS).map(cardFrom);
     s.training = { ...s.training, ...(raw.training || {}), settings: { ...DEFAULT_SETTINGS, ...(raw.training?.settings || {}) } };
     // History only makes sense for the mind it was recorded with.
     s.history = params && Array.isArray(raw.history) ? raw.history : [];
     s.echoes = (raw.echoes || []).map((e) => ({ ...e, params: decodeParams(e.params) })).filter((e) => e.params);
     s.record = { ...s.record, ...(raw.record || {}) };
+    s.progress = { ...s.progress, ...(raw.progress || {}) };
     s.settings = { ...s.settings, ...(raw.settings || {}) };
     s.seenIntro = !!raw.seenIntro;
   } catch (err) {
@@ -78,11 +92,13 @@ export function saveState(s, soon = false) {
       vessel: s.vessel,
       mind: { params: encodeParams(s.mind.params), opt: encodeOpt(s.mind.opt), rounds: s.mind.rounds, born: s.mind.born, trainedWith: s.mind.trainedWith },
       praise: s.praise,
+      rules: s.rules,
       cards: s.cards,
       training: s.training,
       history: s.history.slice(-600),
       echoes: s.echoes.map((e) => ({ ...e, params: encodeParams(e.params) })),
       record: s.record,
+      progress: s.progress,
       settings: s.settings,
       seenIntro: s.seenIntro,
     };
@@ -122,7 +138,8 @@ export function vesselForFight(s) {
     name: s.vessel.name,
     look: s.vessel.look,
     loadout: s.vessel.loadout,
-    cards: s.cards.map((c) => ({ name: c.name, sigil: c.sigil, place: !!c.place })),
+    rules: s.rules,
+    cards: s.cards.map((c) => ({ name: c.name, sigil: c.sigil, target: c.target, rules: c.rules })),
     params: encodeParams(s.mind.params),
     rounds: s.mind.rounds,
   };

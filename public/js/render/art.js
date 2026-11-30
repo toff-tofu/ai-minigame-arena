@@ -70,7 +70,7 @@ function ellipsePath(cx, cy, rx, ry, rot = 0) {
   return p;
 }
 
-function bez(p0, p1, p2, p3, n = 14) {
+export function bez(p0, p1, p2, p3, n = 14) {
   const out = [];
   for (let i = 0; i < n; i++) {
     const t = i / (n - 1), u = 1 - t;
@@ -83,7 +83,7 @@ function bez(p0, p1, p2, p3, n = 14) {
 }
 
 // A filled shape around a center line that tapers from w0 to w1.
-function taper(pts, w0, w1) {
+export function taper(pts, w0, w1) {
   const n = pts.length, L = [], R = [];
   for (let i = 0; i < n; i++) {
     const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
@@ -103,7 +103,7 @@ function taper(pts, w0, w1) {
 }
 
 // Scalloped wool cloud.
-function cloud(cx, cy, r, n, squash = 0.96, seed = 1) {
+export function cloud(cx, cy, r, n, squash = 0.96, seed = 1) {
   const h = (i) => (Math.sin((i + seed) * 12.9898) * 43758.5453) % 1;
   const pts = [];
   for (let i = 0; i < n; i++) {
@@ -124,7 +124,7 @@ function cloud(cx, cy, r, n, squash = 0.96, seed = 1) {
 }
 
 // Fill with a hard cel shadow on the lower right and a rim of light upper left.
-function shade3(ctx, path, base, dark, lit, sd = 3, ld = 1.6) {
+export function shade3(ctx, path, base, dark, lit, sd = 3, ld = 1.6) {
   ctx.save();
   ctx.clip(path);
   ctx.fillStyle = dark;
@@ -184,6 +184,28 @@ function robePath(cloak) {
     p.quadraticCurveTo(-20, -1, 0, -1.5);
     p.quadraticCurveTo(20, -1, 22, -6);
     p.quadraticCurveTo(23, -10, 18, -19);
+  } else if (cloak === 'raven') {
+    // A hem of long pointed feathers.
+    p.quadraticCurveTo(-21, -12, -23, -4);
+    for (const [x, y] of [[-18, -6], [-16, 0], [-12, -5], [-8, 1], [-4, -5], [0, 1.5], [4, -5], [8, 1], [12, -5], [16, 0], [18, -6], [23, -4]]) p.lineTo(x, y);
+    p.quadraticCurveTo(21, -12, 18, -19);
+  } else if (cloak === 'bone') {
+    p.lineTo(-19, -4);
+    p.quadraticCurveTo(0, -1, 19, -4);
+    p.lineTo(18, -19);
+  } else if (cloak === 'tide') {
+    p.quadraticCurveTo(-21, -11, -21, -5);
+    for (const [cx, cy, x, y] of [[-18, 1, -13, -3], [-9, -7, -6, -1], [-2, 3, 2, -2], [6, -7, 8, -1], [13, 3, 17, -3], [21, -2, 21, -5]]) p.quadraticCurveTo(cx, cy, x, y);
+    p.quadraticCurveTo(21, -11, 18, -19);
+  } else if (cloak === 'star') {
+    p.quadraticCurveTo(-21, -11, -20, -4);
+    p.lineTo(-7, -2); p.lineTo(0, 1.5); p.lineTo(7, -2); p.lineTo(20, -4);
+    p.quadraticCurveTo(21, -11, 18, -19);
+  } else if (cloak === 'ash') {
+    // Ragged, singed edges.
+    p.lineTo(-20, -6);
+    for (const [x, y] of [[-17, -2], [-15, -6], [-11, 0], [-8, -4], [-5, -1], [-1, -5], [2, 0], [6, -3], [9, 1], [12, -4], [15, -1], [18, -5], [20, -3]]) p.lineTo(x, y);
+    p.lineTo(18, -19);
   } else {
     p.lineTo(-18, -5);
     p.lineTo(-10, -3);
@@ -209,6 +231,37 @@ function mantlePath() {
   return p;
 }
 
+// Head outlines for animals other than the lamb, in head space (centered on
+// the lamb's wool cloud). `cheek` pulls out a pointed tuft at each cheek.
+function smoothHead(rx, ry, cy, cheek = 0, cheekY = 0.55) {
+  const p = new Path2D();
+  const top = cy - ry, bot = cy + ry;
+  p.moveTo(0, top);
+  p.bezierCurveTo(rx * 0.62, top, rx, cy - ry * 0.55, rx, cy);
+  if (cheek) {
+    p.quadraticCurveTo(rx + cheek * 0.2, cy + ry * cheekY * 0.6, rx + cheek, cy + ry * cheekY);
+    p.quadraticCurveTo(rx * 0.7, cy + ry * 0.75, rx * 0.4, bot - 1);
+  } else p.bezierCurveTo(rx, cy + ry * 0.6, rx * 0.6, bot, 0, bot);
+  if (cheek) {
+    p.quadraticCurveTo(0, bot + 0.5, -rx * 0.4, bot - 1);
+    p.quadraticCurveTo(-rx * 0.7, cy + ry * 0.75, -rx - cheek, cy + ry * cheekY);
+    p.quadraticCurveTo(-rx - cheek * 0.2, cy + ry * cheekY * 0.6, -rx, cy);
+  } else p.bezierCurveTo(-rx * 0.6, bot, -rx, cy + ry * 0.6, -rx, cy);
+  p.bezierCurveTo(-rx, cy - ry * 0.55, -rx * 0.62, top, 0, top);
+  p.closePath();
+  return p;
+}
+const HEADS = {
+  fox: () => smoothHead(16, 15, -44.5, 5, 0.62),
+  cat: () => smoothHead(16.5, 14.5, -44, 3, 0.5),
+  hare: () => smoothHead(15.5, 15.5, -45),
+  owl: () => smoothHead(17.5, 16, -45),
+  frog: () => smoothHead(20, 13.5, -42.5),
+  bat: () => smoothHead(16, 15.5, -45),
+};
+// Eye placement per animal: height, spacing and size.
+const EYES = { lamb: [-40, 5.5, 1], fox: [-42, 6, 0.95], cat: [-42, 6.2, 1.05], hare: [-42, 6, 1], owl: [-44, 7.5, 1.35], frog: [-52, 9, 1.05], bat: [-43, 6, 0.95] };
+
 function facePath(lx) {
   const p = new Path2D();
   p.moveTo(-10 + lx, -46.5);
@@ -219,8 +272,35 @@ function facePath(lx) {
   return p;
 }
 
-function earPaths(kind, droop) {
+function earPaths(kind, droop, animal = 'lamb') {
   const out = [];
+  const tri = (a, b, c, bend = 0) => {
+    const p = new Path2D();
+    p.moveTo(a[0], a[1]); p.quadraticCurveTo((a[0] + b[0]) / 2 - bend, (a[1] + b[1]) / 2, b[0], b[1]); p.quadraticCurveTo((b[0] + c[0]) / 2 + bend, (b[1] + c[1]) / 2, c[0], c[1]); p.closePath();
+    return p;
+  };
+  if (animal !== 'lamb') {
+    for (const s of [-1, 1]) {
+      if (animal === 'fox' || animal === 'cat') {
+        const tall = animal === 'fox' ? 1 : 0.75;
+        const tip = kind === 'floppy' ? [s * (24 + droop * 0.4), -62 + droop] : [s * 17, -56 - 18 * tall];
+        out.push({ s, path: tri([s * 5, -57], tip, [s * 16, -50], s * 1.5), inner: true });
+        if (kind === 'tuft') out.push({ s, path: taper(bez(tip, [tip[0] + s * 1, tip[1] - 3], [tip[0] + s * 2, tip[1] - 5], [tip[0] + s * 3, tip[1] - 8], 6), 2.4, 0.6) });
+      } else if (animal === 'hare') {
+        if (kind === 'floppy') out.push({ s, path: taper(bez([s * 11, -54], [s * 22, -56], [s * 26, -44 + droop], [s * 23, -28 + droop], 12), 9, 5), inner: true });
+        else out.push({ s, path: taper(bez([s * 6, -57], [s * 8, -70], [s * (kind === 'tuft' ? 12 : 10), -80], [s * (kind === 'tuft' ? 17 : 13), -88 + droop * 0.5], 12), 9, 4.5), inner: true });
+      } else if (animal === 'owl') {
+        const up = kind === 'floppy' ? -64 : kind === 'tuft' ? -66 : -72;
+        out.push({ s, path: taper(bez([s * 6, -58], [s * 10, -62], [s * 13, up + 3], [s * 17, up], 8), 7, 1) });
+      } else if (animal === 'frog') {
+        out.push({ s, path: ellipsePath(s * 9, -52.5, 7.2, 6.4), bump: true });
+      } else if (animal === 'bat') {
+        const tipY = kind === 'floppy' ? -60 + droop : -74;
+        out.push({ s, path: tri([s * 6, -57], [s * (kind === 'floppy' ? 28 : 22), tipY], [s * 16, -45], s * -2), inner: true });
+      }
+    }
+    return out;
+  }
   for (const s of [-1, 1]) {
     if (kind === 'floppy') {
       out.push({ s, path: taper(bez([s * 12, -46], [s * 20, -46], [s * 26, -40 + droop], [s * 26, -34 + droop], 10), 8, 4.5) });
@@ -271,13 +351,16 @@ function drawWoolCurls(ctx, pal, lookX, back) {
   }
 }
 
-function drawEyes(ctx, kind, pose, pal) {
+function drawEyes(ctx, kind, pose, pal, geo = EYES.lamb) {
   const lx = pose.lookX * 1.7, ly = pose.lookY * 1.1;
   ctx.fillStyle = INK;
   ctx.strokeStyle = INK;
   ctx.lineCap = 'round';
-  const ex = [-5.5, 5.5];
-  const EY = -40;
+  const [EY, EX, K] = geo;
+  const ex = [-EX, EX];
+  ctx.save();
+  // Scale eyes about their own centre for animals with bigger or smaller eyes.
+  if (K !== 1) { ctx.translate(lx, EY); ctx.scale(K, K); ctx.translate(-lx, -EY); }
   if (pose.dead || pose.hurt) {
     ctx.lineWidth = 2.2;
     for (const s of [-1, 1]) {
@@ -287,6 +370,7 @@ function drawEyes(ctx, kind, pose, pal) {
       else { ctx.moveTo(x - s * 3, y - 3.2); ctx.lineTo(x + s * 2.2, y); ctx.lineTo(x - s * 3, y + 3.2); }
       ctx.stroke();
     }
+    ctx.restore();
     return;
   }
   for (let i = 0; i < 2; i++) {
@@ -321,6 +405,47 @@ function drawEyes(ctx, kind, pose, pal) {
       ctx.strokeStyle = INK; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.moveTo(x - 4, y - 1.2); ctx.quadraticCurveTo(x, y - 0.4, x + 4, y - 1.2); ctx.stroke();
     }
+  }
+  ctx.restore();
+}
+
+// The lighter muzzle, nose and other face details for each animal.
+function drawMuzzle(ctx, animal, lx, pal, flash) {
+  const pale = mix(pal.wool, '#fff4e4', 0.72);
+  ctx.lineCap = 'round';
+  if (animal === 'fox') {
+    const m = new Path2D();
+    m.moveTo(lx - 15, -40); m.quadraticCurveTo(lx - 8, -38, lx, -36.5); m.quadraticCurveTo(lx + 8, -38, lx + 15, -40);
+    m.quadraticCurveTo(lx + 10, -30, lx, -29.5); m.quadraticCurveTo(lx - 10, -30, lx - 15, -40); m.closePath();
+    ctx.fillStyle = flash ? '#fff7ea' : pale; ctx.fill(m);
+    ctx.fillStyle = INK; ctx.beginPath(); ctx.ellipse(lx, -35.8, 2.2, 1.5, 0, 0, TAU); ctx.fill();
+  } else if (animal === 'cat' || animal === 'hare' || animal === 'bat') {
+    ctx.fillStyle = flash ? '#fff7ea' : pale;
+    ctx.beginPath(); ctx.ellipse(lx - 3, -34.5, 4.2, 3.2, 0, 0, TAU); ctx.ellipse(lx + 3, -34.5, 4.2, 3.2, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = animal === 'bat' ? INK : mix(pal.earIn, INK, 0.25);
+    ctx.beginPath(); ctx.moveTo(lx - 1.8, -37.2); ctx.lineTo(lx + 1.8, -37.2); ctx.lineTo(lx, -35.4); ctx.closePath(); ctx.fill();
+    if (animal === 'cat') {
+      ctx.strokeStyle = alpha(INK, 0.7); ctx.lineWidth = 0.7;
+      for (const sd of [-1, 1]) for (const dy of [-1, 1]) { ctx.beginPath(); ctx.moveTo(lx + sd * 7, -35 + dy); ctx.lineTo(lx + sd * 14, -35.5 + dy * 2.2); ctx.stroke(); }
+    }
+    if (animal === 'bat') {
+      ctx.fillStyle = BONE;
+      for (const sd of [-1, 1]) { ctx.beginPath(); ctx.moveTo(lx + sd * 1.8, -32.6); ctx.lineTo(lx + sd * 3.2, -32.6); ctx.lineTo(lx + sd * 2.5, -30.4); ctx.closePath(); ctx.fill(); }
+    }
+  } else if (animal === 'owl') {
+    // A pale heart-shaped facial disc and a small hooked beak.
+    const d = new Path2D();
+    d.moveTo(lx, -48); d.bezierCurveTo(lx - 6, -54, lx - 16, -50, lx - 14, -42); d.bezierCurveTo(lx - 12, -35, lx - 5, -33, lx, -31);
+    d.bezierCurveTo(lx + 5, -33, lx + 12, -35, lx + 14, -42); d.bezierCurveTo(lx + 16, -50, lx + 6, -54, lx, -48); d.closePath();
+    ctx.fillStyle = flash ? '#fff7ea' : pale; ctx.fill(d);
+    ctx.strokeStyle = alpha(pal.woolShade, 0.8); ctx.lineWidth = 0.8; ctx.stroke(d);
+    const b = new Path2D(); b.moveTo(lx - 2, -40); b.lineTo(lx + 2, -40); b.quadraticCurveTo(lx + 1.2, -36, lx, -35); b.quadraticCurveTo(lx - 1.2, -36, lx - 2, -40); b.closePath();
+    ctx.lineWidth = 1.2; ctx.strokeStyle = INK; ctx.stroke(b); ctx.fillStyle = flash ? '#fff7ea' : '#d9a441'; ctx.fill(b);
+  } else if (animal === 'frog') {
+    ctx.fillStyle = flash ? '#fff7ea' : alpha(pale, 0.85);
+    ctx.beginPath(); ctx.ellipse(lx, -34, 13, 4.6, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = INK;
+    ctx.beginPath(); ctx.arc(lx - 2.4, -40.5, 0.9, 0, TAU); ctx.arc(lx + 2.4, -40.5, 0.9, 0, TAU); ctx.fill();
   }
 }
 
@@ -392,6 +517,45 @@ function drawCloakSigil(ctx, cloak, pal, t) {
     ctx.lineWidth = 0.9;
     ctx.beginPath(); ctx.arc(0, -12, 5, Math.PI * 0.2, Math.PI * 0.8); ctx.stroke();
     ctx.beginPath(); ctx.arc(0, -12, 2.2, 0, TAU); ctx.stroke();
+  } else if (cloak === 'raven') {
+    // A single black feather with a pale quill.
+    const f = new Path2D();
+    f.moveTo(0, -19); f.quadraticCurveTo(5, -14, 1.5, -7); f.lineTo(0, -6); f.lineTo(-1.5, -7); f.quadraticCurveTo(-5, -14, 0, -19); f.closePath();
+    ctx.fillStyle = mix(INK, pal.cloak, 0.25); ctx.fill(f);
+    ctx.strokeStyle = alpha(BONE, 0.85); ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.moveTo(0, -18); ctx.lineTo(0, -5); ctx.stroke();
+    ctx.strokeStyle = alpha(WISP, 0.7); ctx.lineWidth = 0.6;
+    for (const y of [-15, -12, -9]) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(-2.5, y - 1.5); ctx.moveTo(0, y); ctx.lineTo(2.5, y - 1.5); ctx.stroke(); }
+  } else if (cloak === 'bone') {
+    // A little ribcage sewn on the front.
+    ctx.strokeStyle = alpha(BONE, 0.9); ctx.lineWidth = 1.1;
+    ctx.beginPath(); ctx.moveTo(0, -19); ctx.lineTo(0, -6); ctx.stroke();
+    for (const [y, w] of [[-16, 6], [-13, 7], [-10, 6.5], [-7.5, 5]]) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.quadraticCurveTo(-w, y - 1, -w + 1, y + 2.5); ctx.moveTo(0, y); ctx.quadraticCurveTo(w, y - 1, w - 1, y + 2.5); ctx.stroke();
+    }
+  } else if (cloak === 'tide') {
+    ctx.strokeStyle = alpha(WISP, 0.85); ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    for (let i = 0; i <= 24; i++) { const a = i / 24 * TAU * 1.6, r = 1 + i * 0.25; const x = Math.cos(a + t) * r, y = -12 + Math.sin(a + t) * r; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+    ctx.stroke();
+    glow(ctx, 0, -12, 8, WISP, 0.2);
+  } else if (cloak === 'star') {
+    const k = 1 + Math.sin(t * 3) * 0.08;
+    ctx.fillStyle = CANDLE;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) { const a = -Math.PI / 2 + i * Math.PI / 4, r = (i % 2 ? 2 : 6.5) * k; const x = Math.cos(a) * r, y = -12 + Math.sin(a) * r; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+    ctx.closePath(); ctx.fill();
+    glow(ctx, 0, -12, 10, CANDLE, 0.35);
+    ctx.fillStyle = alpha(BONE, 0.8);
+    for (const [x, y] of [[-9, -16], [8, -8], [-7, -6]]) { ctx.beginPath(); ctx.arc(x, y, 0.9, 0, TAU); ctx.fill(); }
+  } else if (cloak === 'ash') {
+    ctx.fillStyle = alpha(INK, 0.35);
+    ctx.beginPath(); ctx.ellipse(-2, -11, 7, 5, 0.4, 0, TAU); ctx.fill();
+    for (const [x, y, ph] of [[-5, -14, 0], [3, -9, 1.7], [0, -16, 3.1], [5, -15, 4.4]]) {
+      const a = 0.5 + 0.5 * Math.sin(t * 4 + ph);
+      ctx.fillStyle = alpha('#ff8a3a', 0.4 + 0.6 * a);
+      ctx.beginPath(); ctx.arc(x, y, 1 + a * 0.4, 0, TAU); ctx.fill();
+    }
   } else {
     ctx.strokeStyle = alpha('#3a2a1c', 0.8);
     ctx.lineWidth = 1;
@@ -488,6 +652,35 @@ export function drawWeapon(ctx, weapon, ol, flash) {
       ctx.strokeStyle = '#4a3222'; ctx.lineWidth = 0.9;
       for (const x of [-3, 1, 5, 9]) { ctx.beginPath(); ctx.moveTo(x, -2.5); ctx.lineTo(x + 2, 2.5); ctx.stroke(); }
     }
+  } else if (weapon === 'scythe') {
+    const handle = new Path2D(); handle.roundRect(-8, -2, 46, 4, 2);
+    const blade = new Path2D();
+    blade.moveTo(36, -2); blade.bezierCurveTo(32, -16, 20, -24, 6, -24); blade.bezierCurveTo(18, -19, 27, -12, 31, -1); blade.closePath();
+    const collar = new Path2D(); collar.roundRect(33, -4.5, 6, 9, 1.5);
+    parts.push([handle, '#4a3426'], [blade, '#d8d2c8'], [collar, CANDLE]);
+    for (const [p] of parts) inkStroke(ctx, p, ol * 2);
+    for (const [p, c] of parts) { ctx.fillStyle = F(c); ctx.fill(p); }
+    if (!flash) {
+      ctx.save(); ctx.clip(blade); ctx.fillStyle = '#9d95a6'; ctx.beginPath(); ctx.ellipse(22, -9, 14, 5, -0.5, 0, TAU); ctx.fill(); ctx.restore();
+      ctx.strokeStyle = alpha(WISP, 0.9); ctx.lineWidth = 0.9;
+      ctx.beginPath(); ctx.moveTo(14, -20); ctx.quadraticCurveTo(24, -17, 29, -8); ctx.stroke();
+      ctx.strokeStyle = '#2e2018'; ctx.lineWidth = 0.8;
+      for (const x of [-5, -1, 3]) { ctx.beginPath(); ctx.moveTo(x, -2); ctx.lineTo(x + 1.5, 2); ctx.stroke(); }
+    }
+  } else if (weapon === 'spear') {
+    const shaft = new Path2D(); shaft.roundRect(-12, -1.8, 52, 3.6, 1.8);
+    const head = new Path2D();
+    head.moveTo(38, 0); head.quadraticCurveTo(44, -6, 58, 0); head.quadraticCurveTo(44, 6, 38, 0); head.closePath();
+    const tassel = taper(bez([36, 1], [34, 5], [32, 8], [31, 12], 6), 4, 1.5);
+    const band = new Path2D(); band.roundRect(34, -3, 4, 6, 1);
+    parts.push([shaft, '#5a3f2c'], [tassel, BLOOD], [head, '#e6e0d4'], [band, CANDLE]);
+    for (const [p] of parts) inkStroke(ctx, p, ol * 2);
+    for (const [p, c] of parts) { ctx.fillStyle = F(c); ctx.fill(p); }
+    if (!flash) {
+      ctx.save(); ctx.clip(head); ctx.fillStyle = '#b8afc0'; ctx.fillRect(38, 0, 22, 6); ctx.restore();
+      ctx.strokeStyle = alpha(WISP, 0.9); ctx.lineWidth = 0.8;
+      ctx.beginPath(); ctx.moveTo(41, 0); ctx.lineTo(54, 0); ctx.stroke();
+    }
   } else {
     const blade = new Path2D();
     blade.moveTo(4, -2.4); blade.bezierCurveTo(12, -6, 19, -5, 24, 1); blade.bezierCurveTo(17, -1, 11, 1, 4, 2.6); blade.closePath();
@@ -571,9 +764,10 @@ export function drawVessel(ctx, pose, ol = 1.6) {
   const hand = ellipsePath(handX + 0.4, handY + 1, 3.7, 3.5);
   const backSleeve = pose.cast ? xf(taper(bez([-8, -27], [-11, -25], [-12, armY - 2], [-12, armY], 6), 7, 6), BODY_M) : null;
   const backHand = pose.cast ? ellipsePath(-handX - 0.4, handY + 1, 3.7, 3.5) : null;
-  const headSrc = cloud(0, HEAD_SRC_Y, 17, 12, 0.95, look.wool.length);
+  const animal = HEADS[look.kind] ? look.kind : 'lamb';
+  const headSrc = animal === 'lamb' ? cloud(0, HEAD_SRC_Y, 17, 12, 0.95, look.wool.length) : HEADS[animal]();
   const head = xf(headSrc, HEAD_M);
-  const ears = earPaths(look.ears, droop);
+  const ears = earPaths(look.ears, droop, animal);
   const horns = look.horns !== 'none' && look.horns !== 'halo' ? hornPaths(look.horns) : [];
 
   // Silhouette pass: one heavy ink outline around everything.
@@ -596,7 +790,13 @@ export function drawVessel(ctx, pose, ol = 1.6) {
       inkStroke(ctx, e.path, 1.8);
       if (flash) { ctx.fillStyle = W(''); ctx.fill(e.path); continue; }
       shade3(ctx, e.path, pal.wool, pal.woolShade, pal.woolLight, 2.4, 1.2);
-      if (look.ears !== 'tuft' && !pose.back) {
+      if (e.inner && !pose.back) {
+        ctx.save(); ctx.clip(e.path);
+        ctx.fillStyle = pal.earIn;
+        ctx.translate(e.s * 1.5, 2.5);
+        ctx.fill(e.path);
+        ctx.restore();
+      } else if (animal === 'lamb' && look.ears !== 'tuft' && !pose.back) {
         ctx.save(); ctx.clip(e.path);
         ctx.fillStyle = pal.earIn;
         ctx.translate(0, 1.6);
@@ -636,8 +836,9 @@ export function drawVessel(ctx, pose, ol = 1.6) {
       }
     }
   });
+  const frogBumps = animal === 'frog';
   if (pose.back) drawHorns();
-  if (!pose.back) drawEars();
+  if (!pose.back && !frogBumps) drawEars();
 
   // Back arm, raised when casting.
   if (backSleeve) {
@@ -694,12 +895,18 @@ export function drawVessel(ctx, pose, ol = 1.6) {
 
   if (pose.back) drawEars();
 
-  // Head: a big wool cloud with curls, then the face.
+  // Head: a big wool cloud with curls (or a smooth animal head), then the face.
   inkStroke(ctx, head, 1.6);
   if (flash) { ctx.fillStyle = W(''); ctx.fill(head); } else shade3(ctx, head, pal.wool, pal.woolShade, pal.woolLight, 5, 2);
+  if (frogBumps && !pose.back) drawEars();
   inHead(() => {
     if (!flash) {
-      drawWoolCurls(ctx, pal, lx, pose.back);
+      if (animal === 'lamb') drawWoolCurls(ctx, pal, lx, pose.back);
+      else if (!pose.back) {
+        // A few fur strokes so the smooth heads aren't flat.
+        ctx.strokeStyle = alpha(pal.woolShade, 0.8); ctx.lineWidth = 1; ctx.lineCap = 'round';
+        for (const [x, y] of [[-9, -55], [-5, -57.5], [8, -54]]) { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 1.5, y + 3); ctx.stroke(); }
+      }
       if (look.mark === 'spots') {
         ctx.fillStyle = pal.woolCurl;
         for (const [x, y, r] of [[-9, -56, 2.6], [-3, -59, 1.8], [10, -54, 2.2]]) { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); }
@@ -707,11 +914,13 @@ export function drawVessel(ctx, pose, ol = 1.6) {
     }
     if (!pose.back) {
       const face = facePath(lx);
-      inkStroke(ctx, face, 1.4);
-      if (flash) { ctx.fillStyle = W(''); ctx.fill(face); } else {
-        shade3(ctx, face, pal.face, pal.faceShade, pal.faceLight, 2.4, 1.2);
-        drawMark(ctx, look.mark, lx, pal, pose.t);
-        drawEyes(ctx, look.eyes, pose, pal);
+      if (animal === 'lamb') inkStroke(ctx, face, 1.4);
+      if (flash) { ctx.fillStyle = W(''); if (animal === 'lamb') ctx.fill(face); else drawMuzzle(ctx, animal, lx, pal, true); } else {
+        if (animal === 'lamb') shade3(ctx, face, pal.face, pal.faceShade, pal.faceLight, 2.4, 1.2);
+        else drawMuzzle(ctx, animal, lx, pal, false);
+        if (animal === 'lamb' || animal === 'owl') drawMark(ctx, look.mark, lx, animal === 'owl' ? { ...pal, face: mix(pal.wool, '#fff4e4', 0.72) } : pal, pose.t);
+        else { ctx.save(); ctx.translate(0, -8); drawMark(ctx, look.mark, lx, { ...pal, face: pal.wool }, pose.t); ctx.restore(); }
+        drawEyes(ctx, look.eyes, pose, pal, EYES[animal]);
         ctx.strokeStyle = INK;
         ctx.fillStyle = INK;
         ctx.lineCap = 'round';
@@ -819,9 +1028,9 @@ export function drawWeaponIcon(ctx, weapon, s, color = CANDLE) {
   ctx.strokeStyle = alpha(color, 0.6); ctx.lineWidth = 1;
   ctx.beginPath(); ctx.arc(0, 0, 17, 0, TAU); ctx.stroke();
   ctx.rotate(-Math.PI / 4 - (weapon === 'hammer' ? 0.1 : 0));
-  const k = weapon === 'dagger' ? 1.55 : weapon === 'hammer' ? 1.05 : 1.08;
-  ctx.scale(k, k);
-  ctx.translate(weapon === 'dagger' ? -9 : weapon === 'hammer' ? -18 : -16, 0);
+  const fit = { dagger: [1.55, -9, 0], hammer: [1.05, -18, 0], scythe: [0.92, -16, 8], spear: [0.74, -23, 0] }[weapon] || [1.08, -16, 0];
+  ctx.scale(fit[0], fit[0]);
+  ctx.translate(fit[1], fit[2]);
   drawWeapon(ctx, weapon, 1.6, false);
   ctx.restore();
 }
@@ -888,6 +1097,50 @@ export function drawSpellIcon(ctx, spell, s, color = WISP) {
     }
     ctx.strokeStyle = alpha(BONE, 0.6); ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(-30, 22.5); ctx.lineTo(30, 22.5); ctx.stroke();
+  } else if (spell === 'seeker') {
+    // Three wisps curling in on a target.
+    ctx.strokeStyle = alpha(color, 0.6); ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(14, 0, 7, 0, TAU); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(14, -11); ctx.lineTo(14, -9); ctx.moveTo(14, 9); ctx.lineTo(14, 11); ctx.moveTo(3, 0); ctx.lineTo(5, 0); ctx.moveTo(23, 0); ctx.lineTo(25, 0); ctx.stroke();
+    for (const [p0, p1, p2] of [[[-26, -18], [-10, -26], [4, -8]], [[-28, 2], [-12, 10], [3, 1]], [[-24, 22], [-8, 26], [4, 9]]]) {
+      const pts = bez(p0, p1, [p1[0] + 6, p1[1] / 2], p2, 14);
+      ctx.fillStyle = alpha(color, 0.45);
+      ctx.fill(taper(pts, 0.5, 6));
+      const [x, y] = pts[pts.length - 1];
+      const orb = ellipsePath(x, y, 4.6, 4.6);
+      inkStroke(ctx, orb, 3);
+      shade3(ctx, orb, color, mix(color, INK, 0.35), '#ffffff', 1.4, 0.8);
+      glow(ctx, x, y, 10, color, 0.45);
+    }
+  } else if (spell === 'grasp') {
+    // A tendril lashing out from a rune and curling into a hook.
+    ctx.strokeStyle = alpha(color, 0.75); ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.ellipse(-16, 20, 12, 4.5, 0, 0, TAU); ctx.stroke();
+    const pts = [...bez([-16, 20], [-24, -4], [8, 6], [14, -14], 16), ...bez([14, -14], [18, -26], [4, -30], [2, -20], 8).slice(1)];
+    const t = taper(pts, 9, 1.5);
+    inkStroke(ctx, t, 3.2);
+    shade3(ctx, t, '#4a2640', '#2b1428', '#7a3a5e', 2, 1);
+    ctx.fillStyle = color;
+    for (let i = 3; i < 18; i += 4) { const [x, y] = pts[i]; ctx.beginPath(); ctx.arc(x + 1.5, y - 1, 1.3, 0, TAU); ctx.fill(); }
+    glow(ctx, -16, 20, 12, color, 0.35);
+  } else if (spell === 'mend') {
+    // A sprouting seed cupped in a glowing bowl.
+    const bowl = new Path2D();
+    bowl.moveTo(-20, 6); bowl.quadraticCurveTo(0, 30, 20, 6); bowl.quadraticCurveTo(0, 12, -20, 6); bowl.closePath();
+    inkStroke(ctx, bowl, 3.2);
+    shade3(ctx, bowl, '#6d657a', '#443d52', '#9a92a8', 2.4, 1.2);
+    glow(ctx, 0, 0, 22, color, 0.5);
+    ctx.strokeStyle = INK; ctx.lineWidth = 3.4;
+    ctx.beginPath(); ctx.moveTo(0, 8); ctx.quadraticCurveTo(-2, -6, 2, -16); ctx.stroke();
+    ctx.strokeStyle = '#7fbf6a'; ctx.lineWidth = 1.8; ctx.stroke();
+    for (const sd of [-1, 1]) {
+      const leaf = new Path2D();
+      leaf.moveTo(1, -8); leaf.quadraticCurveTo(sd * 10, -18, sd * 16, -12); leaf.quadraticCurveTo(sd * 8, -4, 1, -8); leaf.closePath();
+      inkStroke(ctx, leaf, 2.6);
+      shade3(ctx, leaf, '#8fd17a', '#4f8a44', '#d6f5c4', 1.4, 0.8);
+    }
+    ctx.fillStyle = BONE;
+    for (const [x, y] of [[-14, -18], [15, -24], [-4, -28]]) { ctx.beginPath(); ctx.arc(x, y, 1.3, 0, TAU); ctx.fill(); }
   } else {
     // A comet with a feathered tail.
     for (let i = 0; i < 5; i++) {

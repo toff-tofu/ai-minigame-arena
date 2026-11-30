@@ -2,15 +2,34 @@
 // a match the minds fight on their own; the player steers only by calling
 // strategy cards, which the mind obeys as well as it was trained to.
 
-import { WEAPONS, SPELLS, CLOAKS, MAX_HP, FIGHT, MAX_CARDS, ARENA_R } from '../sim/constants.js';
+import { WEAPONS, SPELLS, CLOAKS, MAX_HP, HEARTS, FIGHT, MAX_CARDS, ARENA_R, CARD_TARGETS, ARENAS, XP, cardTarget, unlockLevel } from '../sim/constants.js';
 import { Match, viewFromSnapshot } from '../sim/match.js';
 import { createWorld, step } from '../sim/sim.js';
 import { decodeParams, encodeParams } from '../sim/brain.js';
+import { headRules } from '../sim/rules.js';
 import { Arena } from '../render/arena.js';
 import { portrait, drawSigil, tarotCanvas, iconCanvas, idlePose, drawVessel, WISP, BLOOD, CANDLE, BONE } from '../render/art.js';
 import { $, el, heartsHTML, tarotButton, toast, fmt } from './widgets.js';
 import { vesselForFight } from '../store.js';
 import { play } from '../audio.js';
+
+const needsSpot = (c) => cardTarget(c) === 'spot';
+const TARGET_BADGE = { spot: 'Choose a place', here: 'Marks where it stands', center: 'Marks the center', flank: 'Marks behind the foe', edge: 'Marks the dark' };
+
+// Ladder tiers by rating. Each is a step on the way to the brightest flame.
+export const TIERS = [
+  { min: -Infinity, name: 'Ash' },
+  { min: 900, name: 'Wick' },
+  { min: 1050, name: 'Candle' },
+  { min: 1200, name: 'Lantern' },
+  { min: 1350, name: 'Pyre' },
+  { min: 1500, name: 'Eclipse' },
+];
+export const tierOf = (r) => [...TIERS].reverse().find((t) => r >= t.min);
+const ID_KEY = 'relay.id.v1';
+const loadId = () => { try { return JSON.parse(localStorage.getItem(ID_KEY) || 'null') || {}; } catch { return {}; } };
+const saveId = (v) => { try { localStorage.setItem(ID_KEY, JSON.stringify(v)); } catch { /* private mode */ } };
+const clock = (ms) => { const t = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 
 const lerpAngle = (a, b, k) => {
   let d = (b - a) % (Math.PI * 2);
@@ -26,17 +45,47 @@ export class FightScreen {
     this.ws = null;
     this.mode = null; // 'local' | 'online'
     this.rivals = [];
+    this.net = { state: 'idle', since: 0, waiting: { duel: 0, team: 0 }, online: 0, fights: 0, party: null, profile: null, ladder: [] };
     this.loadRivals();
-    $('#find-match').addEventListener('click', () => this.queue());
+    $('#seal-core').addEventListener('click', () => (this.net.state === 'searching' ? this.cancel() : this.queue()));
     $('#host-room').addEventListener('click', () => this.host());
     $('#join-form').addEventListener('submit', (e) => { e.preventDefault(); this.join($('#join-code').value); });
     $('#leave-match').addEventListener('click', () => this.leave());
+    for (const b of document.querySelectorAll('#mode-seg [data-mode]')) {
+      b.addEventListener('click', () => {
+        if (this.net.party?.members.length > 1 && b.dataset.mode === 'duel') { toast('A party of two always fights as a pair. Leave the party to duel alone.'); return; }
+        this.s.settings.queueMode = b.dataset.mode;
+        this.app.save(true);
+        if (this.net.state === 'searching') this.queue();
+        this.paintGate();
+      });
+    }
+    const auto = $('#opt-autoqueue');
+    auto.checked = this.s.settings.autoQueue !== false;
+    auto.addEventListener('change', () => {
+      this.s.settings.autoQueue = auto.checked;
+      this.app.save(true);
+      if (auto.checked) this.autoQueue(); else if (this.net.state === 'searching' && this.net.auto) this.cancel();
+      this.paintGate();
+    });
+    const ticks = $('#seal-ticks');
+    for (let i = 0; i < 48; i++) {
+      const a = (i / 48) * Math.PI * 2, r0 = i % 4 ? 86 : 80, r1 = 94;
+      const l = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      l.setAttribute('x1', 100 + Math.cos(a) * r0); l.setAttribute('y1', 100 + Math.sin(a) * r0);
+      l.setAttribute('x2', 100 + Math.cos(a) * r1); l.setAttribute('y2', 100 + Math.sin(a) * r1);
+      ticks.append(l);
+    }
     window.addEventListener('keydown', (e) => this.onKey(e));
     const ring = $('#ring');
     ring.addEventListener('pointermove', (e) => this.onPointer(e));
     ring.addEventListener('pointerleave', () => { this.pointer = null; this.arena.opts.ghostMark = null; });
     ring.addEventListener('click', (e) => this.onGroundClick(e));
+    // Connect right away so automatic queueing works from any screen.
+    setTimeout(() => this.connect(), 400);
+    setInterval(() => this.tickGate(), 1000);
   }
+
 
   // ---------------------------------------------------------------- choosing a place
 
@@ -65,7 +114,7 @@ export class FightScreen {
     }
     // Clicking the ground while a place card is active moves its marker.
     const cur = this.activeCard();
-    if (cur >= 0 && this.vessels[this.side].cards[cur]?.place) this.command(cur, at);
+    if (cur >= 0 && needsSpot(this.vessels[this.side].cards[cur])) this.command(cur, at);
   }
 
   startTargeting(card) {
@@ -89,10 +138,25 @@ export class FightScreen {
   enter() {
     this.renderLobby();
     this.connect();
+    this.send({ t: 'ladder' });
     this.arena.resize();
+    $('#fight-banner').hidden = true;
+    if (this.mode === 'online' && this.match && !this.match.result) { $('#lobby').hidden = true; $('#match').hidden = false; this.arena.resize(); return; }
+    if (this.pendingResult && this.vessels) {
+      const r = this.pendingResult;
+      this.pendingResult = null;
+      $('#lobby').hidden = true; $('#match').hidden = false; $('#result').hidden = true;
+      this.resultShown = false;
+      this.pendingRecorded = true;
+      this.showResult(r.result, r);
+      this.pendingRecorded = false;
+      return;
+    }
     if (!this.match) this.preview(this.previewRival || this.rivals[0]);
   }
 
+
+  // Behind the lobby, your vessel waits in the ring facing a rival.
   // Behind the lobby, your vessel waits in the ring facing a rival.
   preview(rival) {
     const s = this.s;
@@ -102,42 +166,160 @@ export class FightScreen {
       : { name: '?', look: { ...s.vessel.look, wool: '#433746', cloak: '#2f2934' }, loadout: s.vessel.loadout };
     this.previewWorld = createWorld({
       fighters: [
-        { name: s.vessel.name, look: s.vessel.look, loadout: s.vessel.loadout, x: 70, y: 40, aim: -0.2 },
-        { ...foe, x: 260, y: -30, aim: Math.PI + 0.2 },
+        { name: s.vessel.name, look: s.vessel.look, loadout: s.vessel.loadout, x: -90, y: 30, aim: -0.2 },
+        { ...foe, x: 90, y: -20, aim: Math.PI + 0.2 },
       ],
       seed: 1, hitstop: false,
     });
     this.arena.opts.mine = 0;
-    this.arena.opts.viewShift = innerWidth > 1100 ? 0.33 : 0;
+    this.arena.opts.viewShift = 0;
+    this.arena.setArena(this.myArena());
     this.arena.setWorld(this.previewWorld);
     this.arena.reset(true);
   }
+
 
   leave() {
     if (this.mode === 'online' && this.ws?.readyState === 1) this.send({ t: 'leave' });
     this.endMatchView();
   }
 
+
   renderLobby() {
-    const s = this.s;
-    const lo = s.vessel.loadout;
-    const host = $('#lobby-vessel');
-    host.innerHTML = '';
-    host.append(
-      portrait(s.vessel.look, lo, 150, 170, { scale: 1.75, feet: 8 }),
-      el('h2', { text: s.vessel.name }),
-      el('dl', {},
-        el('dt', { text: 'Weapon' }), el('dd', { text: WEAPONS[lo.weapon].name }),
-        el('dt', { text: 'Spell' }), el('dd', { text: SPELLS[lo.spell].name }),
-        el('dt', { text: 'Cloak' }), el('dd', { text: CLOAKS[lo.cloak].name }),
-        el('dt', { text: 'Mind' }), el('dd', { text: s.mind.rounds ? `${fmt(s.mind.rounds)} rounds of training` : 'Untrained' }),
-        el('dt', { text: 'Record' }), el('dd', { text: `${s.record.wins} won, ${s.record.losses} lost, ${s.record.draws} drawn` }),
-      ),
-      el('p', { class: 'fine', text: s.cards.length ? `Cards you can call: ${s.cards.map((c, i) => `${i + 1} ${c.name}`).join(', ')}. Press 0 to let it fight as usual.` : 'Your playbook is empty, so you can only watch. Add cards in Train.' }),
-    );
-    if (!s.mind.rounds) host.append(el('p', { class: 'status err', text: 'Its mind is untrained. It will wander the ring. Train it first.' }));
+    this.paintGate();
+    this.renderParty();
+    this.renderStanding();
+    this.renderLadder();
     this.renderRivals();
   }
+
+  // The seal in the middle of the gate shows what matchmaking is doing.
+  paintGate() {
+    const n = this.net, s = this.s;
+    const mode = n.party?.members.length > 1 ? 'team' : (s.settings.queueMode || 'duel');
+    for (const b of document.querySelectorAll('#mode-seg [data-mode]')) {
+      const on = b.dataset.mode === mode;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(on));
+    }
+    const seal = $('#seal');
+    seal.dataset.state = n.state;
+    const big = $('#seal-big'), small = $('#seal-small'), line = $('#gate-line');
+    const leaderBlocked = n.party && !n.party.leader;
+    const live = this.mode === 'online' && this.match && !this.match.result;
+    if (live) {
+      big.textContent = 'Fighting';
+      small.textContent = 'Your vessel is in the ring';
+      line.textContent = '';
+    } else if (n.state === 'offline') {
+      big.textContent = 'Offline';
+      small.textContent = 'Try again';
+      line.textContent = 'Not connected to the server. Practice fights still work.';
+    } else if (n.state === 'searching') {
+      big.textContent = clock(Date.now() - n.since);
+      small.textContent = 'Stop looking';
+      const others = Math.max(0, (n.waiting[mode] || 0) - (n.party?.members.length || 1));
+      line.textContent = `Looking for a ${mode === 'team' ? 'pair fight' : 'duel'}. ${others ? `${others} other${others === 1 ? '' : 's'} looking too.` : 'Nobody else is looking yet.'}${n.auto ? ' Started on its own; you can keep training.' : ''}`;
+    } else {
+      big.textContent = leaderBlocked ? 'Ready' : 'Find a fight';
+      small.textContent = leaderBlocked ? 'Your leader starts' : mode === 'team' ? 'Two against two' : 'One against one';
+      const looking = (n.waiting.duel || 0) + (n.waiting.team || 0);
+      line.textContent = !s.mind.rounds
+        ? 'Its mind is untrained. It will only wander, so train it first.'
+        : `${n.online || 1} online, ${looking} looking, ${n.fights || 0} fight${n.fights === 1 ? '' : 's'} in the ring.`;
+    }
+    $('#seal-core').disabled = !!leaderBlocked || !!live;
+  }
+
+  tickGate() {
+    if (this.net.state === 'searching' && this.app.active === 'fight') this.paintGate();
+  }
+
+  renderParty() {
+    const n = this.net, s = this.s;
+    const slots = $('#party-slots'), actions = $('#party-actions');
+    slots.innerHTML = '';
+    actions.innerHTML = '';
+    const members = n.party?.members?.length ? n.party.members : [{ name: s.vessel.name, look: s.vessel.look, loadout: s.vessel.loadout, rating: n.profile?.rating ?? 1000, you: true }];
+    for (let i = 0; i < 2; i++) {
+      const m = members[i];
+      if (m) {
+        slots.append(el('div', { class: `party-slot${m.you ? ' you' : ''}` },
+          portrait(m.look, m.loadout, 64, 64, { scale: 0.95, feet: -6 }),
+          el('b', { text: m.name }), el('small', { text: `${m.you ? 'You' : 'Partner'}, ${m.rating}` })));
+      } else {
+        slots.append(el('div', { class: 'party-slot empty' }, el('span', { class: 'plus', 'aria-hidden': 'true' }), el('b', { text: 'Open seat' }),
+          el('small', { text: n.party ? `Share code ${n.party.code}` : 'Invite a friend to fight as a pair' })));
+      }
+    }
+    $('#party-code').textContent = n.party?.code ? `Code ${n.party.code}` : '';
+    if (n.party?.code) {
+      const leave = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Leave the party' });
+      leave.addEventListener('click', () => this.send({ t: 'partyLeave' }));
+      actions.append(leave);
+    } else {
+      const make = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Start a party' });
+      make.addEventListener('click', () => this.withServer(() => this.send({ t: 'partyCreate' })));
+      const form = el('form', { class: 'row join' });
+      const code = el('input', { placeholder: 'Code', maxlength: 4, autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Party code' });
+      form.append(code, el('button', { class: 'btn btn-quiet', type: 'submit', text: 'Join a party' }));
+      form.addEventListener('submit', (e) => { e.preventDefault(); if (code.value.trim()) this.withServer(() => this.send({ t: 'partyJoin', code: code.value })); });
+      actions.append(make, form);
+    }
+  }
+
+  renderStanding() {
+    const host = $('#standing');
+    const p = this.net.profile, s = this.s;
+    host.innerHTML = '';
+    const rating = p?.rating ?? 1000;
+    const tier = tierOf(rating);
+    const fights = p?.fights || 0;
+    const rate = fights ? Math.round((p.wins / fights) * 100) : 0;
+    host.append(
+      el('div', { class: 'standing-top' },
+        portrait(s.vessel.look, s.vessel.loadout, 96, 104, { scale: 1.2, feet: 6 }),
+        el('div', { class: 'standing-name' },
+          el('h2', { text: s.vessel.name }),
+          el('p', { class: 'tier', html: `<b>${tier.name}</b> ${p?.rank ? `ranked ${p.rank} of ${p.players}` : 'unranked until its first rated fight'}` }),
+          el('p', { class: 'rating', text: String(rating) }),
+        )),
+      el('dl', { class: 'standing-stats' },
+        el('dt', { text: 'Record' }), el('dd', { text: fights ? `${p.wins} won, ${p.losses} lost, ${p.draws} drawn` : 'No rated fights yet' }),
+        el('dt', { text: 'Win rate' }), el('dd', {}, el('span', { class: 'meter' }, el('i', { style: `width:${rate}%` })), ` ${rate}%`),
+        el('dt', { text: 'Knockouts' }), el('dd', { text: String(p?.kos || 0) }),
+        el('dt', { text: 'Damage a fight' }), el('dd', { text: fights ? `${fmt(p.dealt / fights)} dealt, ${fmt(p.taken / fights)} taken` : '–' }),
+        el('dt', { text: 'Best rating' }), el('dd', { text: String(p?.best ?? 1000) }),
+        el('dt', { text: 'Streak' }), el('dd', { text: !p?.streak ? 'None' : p.streak > 0 ? `${p.streak} won in a row` : `${-p.streak} lost in a row` }),
+      ),
+    );
+    const hist = p?.history || [];
+    if (hist.length) {
+      host.append(el('ol', { class: 'recent', 'aria-label': 'Recent fights' }, ...hist.slice(0, 8).map((h) => el('li', { class: h.score === 1 ? 'w' : h.score === 0 ? 'l' : 'd', title: `${h.score === 1 ? 'Won' : h.score === 0 ? 'Lost' : 'Drew'} against ${h.vs.join(' and ')} (${h.mode === 'team' ? 'pair fight' : 'duel'}, ${h.reason === 'ko' ? 'knockout' : 'time'})` },
+        el('b', { text: h.score === 1 ? 'W' : h.score === 0 ? 'L' : 'D' }),
+        el('span', { text: h.vs.join(' & ') }),
+        el('small', { text: `${h.delta >= 0 ? '+' : '−'}${Math.abs(h.delta)}` })))));
+    }
+  }
+
+  renderLadder() {
+    const host = $('#ladder-list');
+    host.innerHTML = '';
+    const me = this.net.profile?.id;
+    const rows = this.net.ladder || [];
+    $('#ladder-note').textContent = rows.length ? `Top ${rows.length}` : '';
+    if (!rows.length) { host.append(el('li', { class: 'empty', text: 'Nobody is ranked yet. Win a rated fight to be first.' })); return; }
+    for (const r of rows) {
+      host.append(el('li', { class: r.id === me ? 'me' : '' },
+        el('span', { class: 'rk', text: String(r.rank) }),
+        r.look ? portrait(r.look, { weapon: 'sword', spell: 'blast', cloak: 'moth' }, 30, 30, { scale: 0.42, feet: -4, weapon: false }) : el('span'),
+        el('span', { class: 'nm', text: r.name }),
+        el('span', { class: 'tr', text: tierOf(r.rating).name }),
+        el('b', { text: String(r.rating) }),
+        el('small', { text: `${r.wins}–${r.losses}` })));
+    }
+  }
+
 
   async loadRivals() {
     try {
@@ -154,38 +336,74 @@ export class FightScreen {
     const host = $('#rivals');
     if (!host) return;
     host.innerHTML = '';
+    const pick = $('#arena-pick');
+    if (pick) {
+      pick.innerHTML = '';
+      for (const a of ARENAS) {
+        const open = this.app.unlocked('arena', a.id);
+        const b = el('button', { type: 'button', class: `${this.myArena() === a.id ? 'on' : ''}${open ? '' : ' locked'}`, title: open ? a.line : `${a.line} Unlocks at level ${unlockLevel('arena', a.id)}.`, text: open ? a.name : `${a.name} (Lv ${unlockLevel('arena', a.id)})` });
+        b.addEventListener('click', () => {
+          if (!open) { toast(`${a.name} unlocks at level ${unlockLevel('arena', a.id)}.`); return; }
+          this.s.settings.arena = a.id; this.app.save(true); this.renderRivals();
+          if (!this.match) this.preview(this.previewRival || this.rivals[0]);
+        });
+        pick.append(b);
+      }
+    }
     if (!this.rivals.length) { host.append(el('p', { class: 'fine', text: 'No house rivals are installed. Run npm run pretrain to make them.' })); return; }
     for (const r of this.rivals) {
       const b = tarotButton({
-        w: 92, h: 128, label: r.name, accent: BLOOD, role: 'button', title: `${r.blurb} Trained ${fmt(r.rounds)} rounds.`,
+        w: 72, h: 100, label: r.name, accent: BLOOD, role: 'button', title: `${r.blurb} Trained ${fmt(r.rounds)} rounds. Click to fight.`,
         art: (ctx, size) => { const p = idlePose(r.look, r.loadout, 0.7, -1); p.blink = false; const k = size / 80; ctx.translate(0, size * 0.52); ctx.scale(k, k); drawVessel(ctx, p, 1.7); },
         onClick: () => this.startLocal(r),
       });
       b.addEventListener('pointerenter', () => { if (!this.match && this.previewRival !== r) this.preview(r); });
       b.addEventListener('focus', () => { if (!this.match && this.previewRival !== r) this.preview(r); });
-      host.append(el('div', { class: 'rival' }, b, el('p', { text: r.blurb })));
+      host.append(b);
     }
     if (!this.match && !this.previewRival && this.app.active === 'fight') this.preview(this.rivals[0]);
   }
+
 
   // ---------------------------------------------------------------- network
 
   connect() {
     if (this.ws && this.ws.readyState <= 1) return;
     const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
-    try { this.ws = new WebSocket(url); } catch { this.status('Online play is unavailable from this page.', true); return; }
-    this.ws.onopen = () => this.hello();
+    try { this.ws = new WebSocket(url); } catch { this.net.state = 'offline'; this.paintGate(); return; }
+    this.ws.onopen = () => { if (this.net.state === 'offline') this.net.state = 'idle'; this.hello(); this.send({ t: 'ladder' }); };
     this.ws.onmessage = (e) => this.onNet(JSON.parse(e.data));
     this.ws.onclose = () => {
       if (this.mode === 'online' && this.match) { toast('Lost the connection to the server.'); this.endMatchView(); }
-      this.status('Not connected. Practice fights still work.', true);
+      this.net.state = 'offline';
+      this.net.party = null;
       this.ws = null;
+      if (this.app.active === 'fight') this.renderLobby();
+      // Try again later; the server may simply have restarted.
+      clearTimeout(this.retry);
+      this.retry = setTimeout(() => this.connect(), 8000);
     };
   }
 
+  withServer(fn) {
+    if (this.ws?.readyState === 1) { fn(); return; }
+    this.connect();
+    setTimeout(() => { if (this.ws?.readyState === 1) fn(); else toast('Cannot reach the server right now.'); }, 700);
+  }
+
+
   send(msg) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(msg)); }
 
-  hello() { this.send({ t: 'hello', vessel: vesselForFight(this.s) }); }
+  hello() { this.send({ t: 'hello', vessel: vesselForFight(this.s), ...loadId() }); }
+
+  // Queue on its own when the app is open, the mind has trained and nothing else is going on.
+  autoQueue() {
+    const s = this.s, n = this.net;
+    if (s.settings.autoQueue === false || !s.mind.rounds || this.match || n.state !== 'idle' || n.party?.code && !n.party.leader) return;
+    if (this.ws?.readyState !== 1) return;
+    this.queue(true);
+  }
+
 
   status(text, err = false) {
     const st = $('#net-status');
@@ -193,44 +411,74 @@ export class FightScreen {
     st.classList.toggle('err', err);
   }
 
-  queue() {
-    if (!this.ws || this.ws.readyState !== 1) { this.connect(); this.status('Connecting…'); setTimeout(() => this.queue(), 600); return; }
-    this.hello();
-    this.send({ t: 'queue' });
-    this.status('Looking for an opponent…');
+
+  queue(auto = false) {
+    if (this.mode === 'local' && this.match && !this.match.result) return;
+    const mode = this.net.party?.members.length > 1 ? 'team' : (this.s.settings.queueMode || 'duel');
+    this.withServer(() => {
+      this.hello();
+      this.send({ t: 'queue', mode });
+      this.net.auto = auto;
+      if (!auto) play('pick');
+    });
   }
 
-  host() {
-    if (!this.ws || this.ws.readyState !== 1) { this.connect(); setTimeout(() => this.host(), 600); return; }
-    this.hello();
-    this.send({ t: 'host' });
+  cancel() {
+    this.net.auto = false;
+    this.send({ t: 'cancel' });
   }
+
+
+  host() {
+    this.withServer(() => { this.hello(); this.send({ t: 'host' }); });
+  }
+
 
   join(code) {
     if (!code.trim()) { this.status('Type the four-letter code your friend sees.', true); return; }
-    if (!this.ws || this.ws.readyState !== 1) { this.connect(); setTimeout(() => this.join(code), 600); return; }
-    this.hello();
-    this.send({ t: 'join', code });
+    this.withServer(() => { this.hello(); this.send({ t: 'join', code }); });
   }
 
+
   onNet(m) {
+    const n = this.net;
+    const lobby = () => { if (this.app.active === 'fight') this.renderLobby(); };
     switch (m.t) {
-      case 'online':
-        if (!this.match && !$('#net-status').textContent.startsWith('Looking') && !this.roomCode) this.status(`${m.count} ${m.count === 1 ? 'player' : 'players'} online${m.waiting ? `, ${m.waiting} waiting for a fight` : ''}.`);
+      case 'welcome':
+        saveId({ id: m.id, key: m.key });
+        n.profile = m.profile;
+        lobby();
+        this.autoQueue();
         break;
-      case 'queued': this.status('Looking for an opponent… If nobody shows up, practice against a rival while you wait.'); break;
+      case 'online':
+        n.online = m.count; n.waiting = m.waiting || n.waiting; n.fights = m.fights || 0;
+        if (this.app.active === 'fight') this.paintGate();
+        break;
+      case 'queued': n.state = 'searching'; n.since = m.since || Date.now(); lobby(); break;
+      case 'cancelled':
+        n.state = 'idle';
+        if (m.why) toast(m.why);
+        lobby();
+        break;
       case 'room': this.roomCode = m.code; this.status(`Your code is ${m.code}. Your friend types it under Join.`); break;
-      case 'cancelled': this.status('Stopped looking.'); break;
-      case 'error': this.status(m.text, true); break;
-      case 'start': this.roomCode = null; this.startOnline(m); break;
+      case 'party':
+        n.party = m.code ? { code: m.code, leader: m.leader, members: m.members } : null;
+        if (n.party?.members.length > 1) this.s.settings.queueMode = 'team';
+        lobby();
+        break;
+      case 'note': toast(m.text); break;
+      case 'ladder': n.ladder = m.top; if (m.me) n.profile = m.me; lobby(); break;
+      case 'error': this.status(m.text, true); toast(m.text); break;
+      case 'start': this.roomCode = null; n.state = 'fighting'; this.startOnline(m); break;
       case 'snap': this.onSnap(m); break;
-      case 'over': this.onOver(m.result); break;
-      case 'opponentLeft': toast('Your opponent left. Their vessel keeps fighting on its usual habits.'); break;
+      case 'over': this.onOver(m); break;
+      case 'opponentLeft': toast(m.ally ? `${m.name || 'Your partner'} left. Their vessel keeps fighting on its usual habits.` : `${m.name || 'Your opponent'} left. Their vessel keeps fighting on its usual habits.`); break;
       case 'rematchAsked': toast('Your opponent wants a rematch.'); break;
       case 'rematchWaiting': toast('Waiting for your opponent to accept.'); break;
       case 'opponentGone': this.rematchGone = true; break;
     }
   }
+
 
   // ---------------------------------------------------------------- matches
 
@@ -245,7 +493,6 @@ export class FightScreen {
     this.arena.resize();
     this.buildHud();
     this.buildCommands();
-    this.lastHp = [MAX_HP, MAX_HP];
     this.callout('');
     this.introBeats = [3, 2, 1];
   }
@@ -254,16 +501,23 @@ export class FightScreen {
     this.match = null;
     this.view = null;
     this.mode = null;
+    if (this.net.state === 'fighting') this.net.state = 'idle';
     $('#match').hidden = true;
     $('#lobby').hidden = false;
+    $('#fight-banner').hidden = true;
     this.renderLobby();
     this.preview(this.previewRival || this.rivals[0]);
+    this.send({ t: 'ladder' });
+    clearTimeout(this.requeue);
+    this.requeue = setTimeout(() => this.autoQueue(), 4000);
   }
+
 
   startLocal(rival) {
     const s = this.s;
+    if (this.net.state === 'searching') this.cancel();
     const me = { ...vesselForFight(s), params: s.mind.params.slice() };
-    const foe = { name: rival.name, look: rival.look, loadout: rival.loadout, cards: rival.cards, params: decodeParams(rival.params), rounds: rival.rounds };
+    const foe = { name: rival.name, look: rival.look, loadout: rival.loadout, cards: rival.cards, rules: rival.rules, params: decodeParams(rival.params), rounds: rival.rounds };
     if (!foe.params) { toast(`${rival.name} could not be loaded.`); return; }
     this.mode = 'local';
     this.side = 0;
@@ -273,27 +527,38 @@ export class FightScreen {
     this.view = this.match.world;
     this.coach = { t: 2 + Math.random() * 2 };
     this.arena.opts.mine = 0;
+    this.arena.setArena(this.myArena());
     this.setCardArt();
     this.arena.setWorld(this.view);
     this.arena.reset(true);
     this.showMatch();
   }
 
+
   startOnline(m) {
+    if (this.mode === 'local' && this.match) this.endMatchView();
     this.mode = 'online';
     this.side = m.side;
+    this.matchMode = m.mode;
     this.vessels = m.vessels;
     this.view = viewFromSnapshot(m.snap, m.vessels);
     this.view.fighters.forEach((f) => { f.tx = f.x; f.ty = f.y; f.taim = f.aim; });
     this.match = { online: true, phase: m.snap.ph, result: null };
     this.arena.opts.mine = m.side;
+    this.arena.setArena(m.arena || 'grove');
     this.setCardArt();
     this.arena.setWorld(this.view);
     this.arena.reset(true);
     this.status('');
     this.showMatch();
     play('pick');
+    if (this.app.active !== 'fight') {
+      const foes = m.vessels.filter((v) => v.team !== m.team).map((v) => v.name).join(' and ');
+      $('#fight-banner-text').innerHTML = `Your vessel is fighting <b>${foes}</b>.`;
+      $('#fight-banner').hidden = false;
+    }
   }
+
 
   onSnap(m) {
     if (!this.view) return;
@@ -317,10 +582,25 @@ export class FightScreen {
     }
   }
 
-  onOver(result) {
+  onOver(m) {
     if (!this.match) return;
-    this.showResult(result);
+    this.net.state = 'idle';
+    if (m.profile) this.net.profile = m.profile;
+    if (this.app.active !== 'fight') {
+      // It fought while you were elsewhere: tell you, and keep the result for later.
+      const won = m.result.winner === m.team, draw = m.result.winner < 0;
+      toast(`${draw ? 'A draw' : won ? 'Victory' : 'Defeat'} in the ring${m.delta ? ` (${m.delta > 0 ? '+' : '−'}${Math.abs(m.delta)} rating)` : ''}.`, 5000);
+      this.pendingResult = { result: m.result, delta: m.delta, team: m.team };
+      this.recordResult(m.result, m.team, true);
+      this.match = null; this.view = null; this.mode = null;
+      $('#fight-banner').hidden = true;
+      clearTimeout(this.requeue);
+      this.requeue = setTimeout(() => this.autoQueue(), 6000);
+      return;
+    }
+    this.showResult(m.result, { delta: m.delta, team: m.team });
   }
+
 
   setCardArt() {
     this.arena.opts.cardNames = this.vessels.map((v) => (v.cards || []).map((c) => c.name));
@@ -330,38 +610,43 @@ export class FightScreen {
   // ---------------------------------------------------------------- HUD
 
   buildHud() {
-    const [a, b] = this.side === 0 ? [0, 1] : [1, 0];
     const v = this.vessels;
-    const side = (i, cls) => {
+    const myTeam = v[this.side].team ?? this.side;
+    const team = (i) => v[i].team ?? i;
+    this.hudFor = [];
+    for (const [cls, mine] of [['#hud-me', true], ['#hud-foe', false]]) {
       const host = $(cls);
       host.innerHTML = '';
-      host.append(
-        el('div', { class: 'hud-portrait' }, portrait(v[i].look, v[i].loadout, 64, 64, { scale: 0.95, feet: -8, weapon: false })),
-        el('div', { class: 'hud-name', text: v[i].name }),
-        el('div', { class: 'hearts', html: heartsHTML(MAX_HP, MAX_HP, i === this.side ? '#e0a22e' : '#c4263d') }),
-        el('div', { class: 'spirit' }, el('i')),
-        el('div', { class: 'hud-card' }),
-      );
-    };
-    side(a, '#hud-me');
-    side(b, '#hud-foe');
-    this.hudFor = [];
-    this.hudFor[a] = $('#hud-me');
-    this.hudFor[b] = $('#hud-foe');
+      const ids = v.map((_, i) => i).filter((i) => (team(i) === myTeam) === mine).sort((a, b) => (a === this.side ? -1 : b === this.side ? 1 : a - b));
+      host.classList.toggle('pair', ids.length > 1);
+      for (const i of ids) {
+        const unit = el('div', { class: `hud-unit${i === this.side ? ' self' : ''}` },
+          el('div', { class: 'hud-portrait' }, portrait(v[i].look, v[i].loadout, 64, 64, { scale: 0.95, feet: -8, weapon: false })),
+          el('div', { class: 'hud-name', text: v[i].name }),
+          el('div', { class: 'hearts', html: heartsHTML(MAX_HP, MAX_HP, mine ? '#e0a22e' : '#c4263d') }),
+          el('div', { class: 'spirit' }, el('i')),
+          el('div', { class: 'hud-card' }),
+        );
+        host.append(unit);
+        this.hudFor[i] = unit;
+      }
+    }
+    this.lastHp = v.map(() => MAX_HP);
   }
+
 
   buildCommands() {
     const host = $('#commands');
     host.innerHTML = '';
     const cards = this.vessels[this.side].cards || [];
     const mineCards = this.s.cards;
-    const all = [{ i: -1, name: 'Usual', sigil: null, key: '0' }, ...cards.slice(0, MAX_CARDS).map((c, i) => ({ i, name: c.name, sigil: c.sigil, place: c.place, key: String(i + 1) }))];
+    const all = [{ i: -1, name: 'Usual', sigil: null, key: '0', target: 'none' }, ...cards.slice(0, MAX_CARDS).map((c, i) => ({ i, name: c.name, sigil: c.sigil, target: cardTarget(c), key: String(i + 1) }))];
     const mid = (all.length - 1) / 2;
     all.forEach((c, n) => {
       const practiced = c.i < 0 || mineCards[c.i]?.practice !== false;
       const b = el('button', {
-        type: 'button', class: `cmd${practiced ? '' : ' untrained'}${c.place ? ' needs-place' : ''}`, 'aria-pressed': 'false',
-        title: c.i < 0 ? 'Let it fight its usual way' : c.place ? `Call ${c.name}, then choose a spot on the ground` : `Call ${c.name}`,
+        type: 'button', class: `cmd${practiced ? '' : ' untrained'}${c.target === 'spot' ? ' needs-place' : ''}`, 'aria-pressed': 'false',
+        title: c.i < 0 ? 'Let it fight its usual way' : c.target === 'spot' ? `Call ${c.name}, then choose a spot on the ground` : c.target !== 'none' ? `Call ${c.name}. Its marker goes to ${CARD_TARGETS.find((t) => t.id === c.target).name.toLowerCase()}.` : `Call ${c.name}`,
         style: `--tilt:${(n - mid) * 5}deg; --drop:${Math.abs(n - mid) * 7}px`,
       },
       tarotCanvas(66, 92, WISP, false, (ctx, size) => {
@@ -369,7 +654,7 @@ export class FightScreen {
         else { ctx.strokeStyle = BONE; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, 0, size * 0.28, 0, Math.PI * 2); ctx.stroke(); ctx.fillStyle = BONE; ctx.beginPath(); ctx.arc(0, 0, 3, 0, Math.PI * 2); ctx.fill(); }
       }),
       el('span', { text: c.name }), el('kbd', { text: c.key }));
-      if (c.place) b.append(el('i', { class: 'place-badge', text: 'Choose a place' }));
+      if (TARGET_BADGE[c.target]) b.append(el('i', { class: 'place-badge', text: TARGET_BADGE[c.target] }));
       b.addEventListener('click', () => this.pick(c.i, false));
       b.dataset.card = c.i;
       host.append(b);
@@ -382,7 +667,7 @@ export class FightScreen {
   pick(i, fromKey) {
     if (!this.match || this.match.result) return;
     const card = this.vessels[this.side].cards?.[i];
-    if (i >= 0 && card?.place) {
+    if (i >= 0 && needsSpot(card)) {
       if (fromKey && this.pointer) { this.stopTargeting(); this.command(i, this.pointer); return; }
       if (this.targeting?.card === i) { this.stopTargeting(); return; }
       this.startTargeting(i);
@@ -404,8 +689,9 @@ export class FightScreen {
       this.send({ t: 'cmd', card: i, x: at?.x, y: at?.y });
       const f = this.view.fighters[this.side];
       f.cmd = i;
-      if (at && this.vessels[this.side].cards?.[i]?.place) f.mark = { x: at.x, y: at.y };
-      else if (i < 0 || !this.vessels[this.side].cards?.[i]?.place) f.mark = null;
+      const t = cardTarget(this.vessels[this.side].cards?.[i]);
+      if (at && t === 'spot') f.mark = { x: at.x, y: at.y };
+      else if (i < 0 || t === 'none') f.mark = null;
     }
     play(at ? 'mark' : 'card');
     this.paintCommands();
@@ -456,10 +742,12 @@ export class FightScreen {
       if (!host) return;
       const hp = Math.max(0, f.hp);
       if (Math.abs(hp - this.lastHp[i]) > 0.01) {
-        host.querySelector('.hearts').innerHTML = heartsHTML(hp, MAX_HP, i === this.side ? '#e0a22e' : '#c4263d');
+        const ally = (this.vessels[i].team ?? i) === (this.vessels[this.side].team ?? this.side);
+        host.querySelector('.hearts').innerHTML = heartsHTML(hp, MAX_HP, ally ? '#e0a22e' : '#c4263d');
+        host.classList.toggle('down', hp <= 0);
         if (hp < this.lastHp[i]) {
           const svgs = host.querySelectorAll('.hearts svg');
-          const idx = Math.min(svgs.length - 1, Math.floor(hp / (MAX_HP / 5)));
+          const idx = Math.min(svgs.length - 1, Math.floor(hp / (MAX_HP / HEARTS)));
           svgs[idx]?.classList.add('lost');
         }
         this.lastHp[i] = hp;
@@ -515,50 +803,65 @@ export class FightScreen {
     else if (me.hp > foe.hp + 25 && find('Press') >= 0) pick = find('Press');
     else if (Math.random() < 0.4 && cards.length) pick = Math.floor(Math.random() * cards.length);
     let x, y;
-    if (pick >= 0 && cards[pick].place) {
-      if (cards[pick].name === 'Drive there') {
-        // Pick a spot past the foe, at the edge of the ring, to drive them into the dark.
-        const d = Math.hypot(foe.x, foe.y) || 1;
-        const a = d > 40 ? Math.atan2(foe.y, foe.x) : Math.random() * Math.PI * 2;
-        const r = Math.min(w.borderR + 40, 500);
-        x = Math.cos(a) * r; y = Math.sin(a) * r;
-      } else {
-        // Hold a spot near the middle, on its own side.
-        x = me.x * 0.35 + (Math.random() - 0.5) * 80; y = me.y * 0.35 + (Math.random() - 0.5) * 80;
-      }
+    if (pick >= 0 && needsSpot(cards[pick])) {
+      // Hold a spot near the middle, on its own side.
+      x = me.x * 0.35 + (Math.random() - 0.5) * 80; y = me.y * 0.35 + (Math.random() - 0.5) * 80;
     }
     this.match.setCommand(1, pick, x, y);
   }
 
   // ---------------------------------------------------------------- results
 
-  showResult(result) {
-    if (!this.match || this.resultShown) return;
-    this.match.result = result;
-    this.resultShown = true;
+  recordResult(result, team, online = this.mode === 'online') {
     const s = this.s;
-    const me = this.side, foe = 1 - this.side;
-    const won = result.winner === me, draw = result.winner < 0;
+    const won = result.winner === team, draw = result.winner < 0;
     if (draw) s.record.draws++; else if (won) s.record.wins++; else s.record.losses++;
     this.app.save();
-    play(draw ? 'tick' : won ? 'win' : 'lose');
+    const xp = online ? XP.online + (won ? XP.onlineWin : 0) : XP.practice + (won ? XP.practiceWin : 0);
+    this.lastXp = xp;
+    this.app.gainXp(xp, 'fight');
+  }
+
+  myArena() {
+    const a = this.s.settings.arena;
+    return this.app.unlocked('arena', a) ? a : 'grove';
+  }
+
+  showResult(result, extra = {}) {
+    if (!this.match && !extra.team && extra.team !== 0) return;
+    if (this.resultShown) return;
+    if (this.match) this.match.result = result;
+    this.resultShown = true;
     const v = this.vessels;
+    const myTeam = extra.team ?? v[this.side].team ?? this.side;
+    const won = result.winner === myTeam, draw = result.winner < 0;
+    if (!this.pendingRecorded) this.recordResult(result, myTeam);
+    play(draw ? 'tick' : won ? 'win' : 'lose');
+    const team = (i) => v[i].team ?? i;
+    const order = v.map((_, i) => i).sort((a, b) => (team(a) === myTeam ? 0 : 1) - (team(b) === myTeam ? 0 : 1) || a - b);
+    const foes = order.filter((i) => team(i) !== myTeam);
     const why = result.reason === 'ko'
-      ? `${won ? v[foe].name : v[me].name} was knocked out at ${result.time} seconds.`
-      : `Time ran out with ${result.hp[me]} health to ${result.hp[foe]}.`;
+      ? `${won ? foes.map((i) => v[i].name).join(' and ') : 'Your side'} went down at ${result.time} seconds.`
+      : `Time ran out. ${won ? 'Your side' : 'Their side'} had more health left.`;
     const st = result.stats;
-    const row = (label, a, b) => [el('span', { text: label }), el('b', { text: String(a) }), el('b', { text: String(b) })];
+    const cols = order.length;
+    const row = (label, f) => [el('span', { text: label }), ...order.map((i) => el('b', { text: String(f(st[i])) }))];
     const box = el('div', { class: 'result-box frame' },
       el('h2', { class: draw ? '' : won ? 'win' : 'lose', text: draw ? 'Draw' : won ? 'Victory' : 'Defeat' }),
       el('p', { class: 'why', text: why }),
-      el('div', { class: 'result-table' },
-        el('span', { class: 'h' }), el('b', { class: 'h', text: v[me].name }), el('b', { class: 'h', text: v[foe].name }),
-        ...row('Damage dealt', Math.round(st[me].dealt), Math.round(st[foe].dealt)),
-        ...row('Melee hits', st[me].hits, st[foe].hits),
-        ...row('Spells landed', st[me].spellHits, st[foe].spellHits),
-        ...row('Dodges', st[me].dodges, st[foe].dodges),
-        ...row('Burned by the ring', Math.round(st[me].burned), Math.round(st[foe].burned)),
-        ...row('Cards called', st[me].cards, st[foe].cards),
+      extra.delta !== undefined && this.mode === 'online' && this.matchMode !== 'friendly'
+        ? el('p', { class: `delta ${extra.delta >= 0 ? 'up' : 'down'}`, html: `Rating <b>${extra.delta >= 0 ? '+' : '−'}${Math.abs(extra.delta)}</b> to ${this.net.profile?.rating ?? ''}, ${tierOf(this.net.profile?.rating ?? 1000).name}` })
+        : null,
+      el('p', { class: 'xp-gain', html: `<b>+${this.lastXp || 0} XP</b> toward level ${this.app.level + 1}` }),
+      el('div', { class: 'result-table', style: `grid-template-columns: 1fr repeat(${cols}, auto)` },
+        el('span', { class: 'h' }), ...order.map((i) => el('b', { class: `h${team(i) === myTeam ? ' ally' : ' foe'}`, text: v[i].name })),
+        ...row('Damage dealt', (x) => Math.round(x.dealt)),
+        ...row('Knockouts', (x) => x.kos || 0),
+        ...row('Melee hits', (x) => x.hits),
+        ...row('Spells landed', (x) => x.spellHits),
+        ...row('Dodges', (x) => x.dodges),
+        ...row('Burned by the ring', (x) => Math.round(x.burned)),
+        ...row('Cards called', (x) => x.cards),
       ),
     );
     const buttons = el('div', { class: 'row' });
@@ -566,16 +869,25 @@ export class FightScreen {
       const again = el('button', { type: 'button', class: 'btn btn-primary', text: 'Fight again' });
       again.addEventListener('click', () => this.startLocal(this.rival));
       buttons.append(again);
-    } else if (!this.rematchGone) {
-      const again = el('button', { type: 'button', class: 'btn btn-primary', text: 'Ask for a rematch' });
-      again.addEventListener('click', () => { this.send({ t: 'rematch' }); again.disabled = true; });
-      buttons.append(again);
+    } else {
+      const find = el('button', { type: 'button', class: 'btn btn-primary', text: 'Find another fight' });
+      find.addEventListener('click', () => { this.endMatchView(); this.queue(); });
+      buttons.append(find);
+      if (v.length === 2 && !this.rematchGone) {
+        const again = el('button', { type: 'button', class: 'btn', text: 'Ask for a rematch' });
+        again.addEventListener('click', () => { this.send({ t: 'rematch' }); again.disabled = true; });
+        buttons.append(again);
+      }
     }
-    const spar = el('button', { type: 'button', class: 'btn', text: `Spar with ${v[foe].name} in training` });
-    spar.addEventListener('click', () => { this.addEcho(v[foe]); spar.disabled = true; });
-    const back = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Back to the lobby' });
+    if (foes.length) {
+      const f = v[foes[0]];
+      const spar = el('button', { type: 'button', class: 'btn', text: `Spar with ${f.name} in training` });
+      spar.addEventListener('click', () => { this.addEcho(f); spar.disabled = true; });
+      buttons.append(spar);
+    }
+    const back = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Back to the gate' });
     back.addEventListener('click', () => this.endMatchView());
-    buttons.append(spar, back);
+    buttons.append(back);
     box.append(buttons);
     const r = $('#result');
     r.innerHTML = '';
@@ -583,13 +895,14 @@ export class FightScreen {
     r.hidden = false;
   }
 
+
   addEcho(v) {
     const s = this.s;
     const params = v.params instanceof Float32Array ? v.params : decodeParams(v.params);
     if (!params) return;
     const id = Math.random().toString(36).slice(2, 8);
     if (s.echoes.length >= 8) s.echoes.shift();
-    s.echoes.push({ id, name: v.name, rounds: v.rounds || 0, params: params.slice(), loadout: { ...v.loadout }, look: { ...v.look }, source: 'rival', at: Date.now() });
+    s.echoes.push({ id, name: v.name, rounds: v.rounds || 0, params: params.slice(), loadout: { ...v.loadout }, look: { ...v.look }, rules: headRules(v.rules, v.cards || []), source: 'rival', at: Date.now() });
     if (!s.training.partners.includes(`echo:${id}`)) s.training.partners.push(`echo:${id}`);
     this.app.save();
     toast(`${v.name} joined your sparring partners in Train.`);

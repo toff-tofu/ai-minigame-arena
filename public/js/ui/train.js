@@ -1,16 +1,22 @@
 // Train: the live sandbox, the controls that shape learning, and the views
 // that show what the mind is doing and how it is changing.
 
-import { DT, DECIDE_EVERY, ARENA_R, PRAISE, PRAISE_MAX, CARD_TEMPLATES, CARD_SIGILS, MAX_CARDS, DEFAULT_PRAISE } from '../sim/constants.js';
+import {
+  DT, DECIDE_EVERY, ARENA_R, PRAISE, PRAISE_GROUPS, PRAISE_MAX, GOALS, RULES, CARD_TARGETS, CARD_TEMPLATES, CARD_SIGILS,
+  MAX_CARDS, DEFAULT_PRAISE, TRAIN_HP, WEAPONS, SPELLS, hasRules,
+} from '../sim/constants.js';
 import { createWorld, step } from '../sim/sim.js';
 import { mindController, SENSES, ACTIONS, LAYOUT, LAYERS, N_IN, N_OUT, reflexIndex, HEADS } from '../sim/brain.js';
-import { spawnPair, partnerSpec, makePartner, makeSchedule, readSkills } from '../sim/episode.js';
+import { spawnPair, partnerSpec, makePartner, makeSchedule, readSkills, scheduleFollower } from '../sim/episode.js';
+import { headRules } from '../sim/rules.js';
+import { DEFAULT_SETTINGS } from '../sim/es.js';
+import { COACH } from '../train/trainer.js';
 import { PARTNERS, PARTNER_ORDER } from '../sim/partners.js';
 import { makeRng } from '../sim/rng.js';
 import { Arena } from '../render/arena.js';
-import { drawVessel, idlePose, drawSigil, iconCanvas, INK, BONE, BLOOD, CANDLE, WISP, alpha, mix } from '../render/art.js';
+import { drawVessel, idlePose, drawSigil, iconCanvas, portrait, INK, BONE, BLOOD, CANDLE, WISP, alpha, mix } from '../render/art.js';
 import { $, $$, el, slider, tarotButton, toast, fmt } from './widgets.js';
-import { resetMind, seedCardHead, removeCard } from '../store.js';
+import { resetMind, seedCardHead, removeCard, cardFrom } from '../store.js';
 import { play } from '../audio.js';
 
 const SKILLS = [
@@ -40,6 +46,11 @@ const OBEY_METRIC = {
   herd: { key: 'herdDist', dir: -1, text: "Foe's distance to the marker" },
 };
 const PLACE_KEYS = new Set(['mark', 'herd']);
+const GROUP_COLOR = { fight: CANDLE, safe: WISP, where: '#b99be0', marker: '#e98a5a' };
+const trim = (v) => v.toFixed(2).replace(/\.?0+$/, '') || '0';
+const hasTarget = (c) => !!c && c.target && c.target !== 'none';
+const SENSE_GROUPS = [['all', 'All'], ['foe', 'The foe'], ['self', 'Itself'], ['world', 'The world'], ['ally', 'Allies'], ['mark', 'The marker'], ['card', 'Cards']];
+const ruleText = (r) => RULES.flatMap((x) => (r?.[x.key] && r[x.key] !== 'free' ? [x.options.find(([v]) => v === r[x.key])?.[1]] : [])).filter(Boolean);
 
 function partnerArt(kind, state) {
   return (ctx, size) => {
@@ -74,6 +85,9 @@ export class TrainScreen {
     this.mindHover = null;
     this.mindT = 0;
     this.reflexT = 0;
+    this.echoTests = {};
+    this.adviceSkip = new Set();
+    this.reflexFilter = 'all';
     this.build();
     this.trainer.on((type, data) => this.onTrainer(type, data));
   }
@@ -106,6 +120,7 @@ export class TrainScreen {
       this.tab = b.dataset.tab;
       if (this.tab === 'reflex') this.buildReflex();
       if (this.tab === 'cards') this.renderObey();
+      if (this.tab === 'echoes') this.buildEchoes();
       this.resizeCanvases();
     }));
     this.tab = 'progress';
@@ -117,7 +132,6 @@ export class TrainScreen {
     this.buildEchoes();
     this.buildSkills();
     $('#card-add').addEventListener('click', () => this.addCard());
-    $('#echo-save').addEventListener('click', () => this.saveEcho());
     $('#mind-reset').addEventListener('click', () => {
       if (!confirm('Start a new mind? Your vessel forgets everything it learned. Save an echo first if you might want it back.')) return;
       this.trainer.stop();
@@ -141,6 +155,9 @@ export class TrainScreen {
       this.app.save(true);
       toast('Calmed. Every weight shrank by 15%.');
     });
+    const cv = $('#curve');
+    cv.addEventListener('pointermove', (e) => { const r = cv.getBoundingClientRect(); this.curveHover = e.clientX - r.left; this.drawCurve(); });
+    cv.addEventListener('pointerleave', () => { this.curveHover = null; this.drawCurve(); });
     const mv = $('#mindview');
     mv.addEventListener('pointermove', (e) => { const r = mv.getBoundingClientRect(); this.mindHover = { x: e.clientX - r.left, y: e.clientY - r.top }; });
     mv.addEventListener('pointerleave', () => { this.mindHover = null; });
@@ -150,6 +167,11 @@ export class TrainScreen {
     const s = this.s;
     const host = $('#partners');
     host.innerHTML = '';
+    const coached = s.training.coach;
+    const now = this.trainer.partners();
+    $('#partners-note').textContent = coached
+      ? `The coach is choosing: right now ${COACH[Math.min(COACH.length - 1, s.training.coachStage || 0)].name}. Echoes you tick still join in. Turn the coach off under How it learns to choose yourself.`
+      : 'Bouts are drawn from every partner you pick. Start with the straw dummy until it can walk, aim and swing.';
     const items = PARTNER_ORDER.map((k) => ({ id: k, name: PARTNERS[k].name, title: PARTNERS[k].blurb, art: partnerArt(k, s) }));
     for (const e of s.echoes) {
       items.push({
@@ -158,21 +180,35 @@ export class TrainScreen {
       });
     }
     for (const it of items) {
+      const isEcho = it.id.startsWith('echo:');
+      const locked = coached && !isEcho;
       const b = tarotButton({
-        w: 62, h: 88, label: it.name, title: it.title, role: 'checkbox', accent: it.id.startsWith('echo:') ? WISP : BLOOD,
-        selected: s.training.partners.includes(it.id), art: it.art,
+        w: 62, h: 88, label: it.name, title: locked ? `${it.title} The coach picks this one for now.` : it.title, role: 'checkbox', accent: isEcho ? WISP : BLOOD,
+        selected: locked ? now.includes(it.id) : s.training.partners.includes(it.id), art: it.art,
         onClick: () => {
+          if (locked) { toast('The coach is choosing sparring partners. Turn it off under How it learns to pick them yourself.'); return; }
           const list = s.training.partners;
           const i = list.indexOf(it.id);
-          if (i >= 0) { if (list.length > 1) list.splice(i, 1); else { toast('Keep at least one partner.'); return; } }
+          if (i >= 0) { if (list.length > 1 || coached) list.splice(i, 1); else { toast('Keep at least one partner.'); return; } }
           else list.push(it.id);
           b.setSelected(list.includes(it.id));
           this.app.save(true);
         },
       });
+      if (locked) b.classList.add('coached');
       host.append(b);
     }
+    this.paintCoach();
   }
+
+  paintCoach() {
+    const t = this.s.training;
+    const i = Math.min(COACH.length - 1, t.coachStage || 0);
+    $('#coach-line').innerHTML = t.coach
+      ? `Coach: sparring with <b>${COACH[i].name}</b>, step ${i + 1} of ${COACH.length}`
+      : 'You are choosing the sparring partners.';
+  }
+
 
   buildPraise() {
     const s = this.s;
@@ -190,22 +226,90 @@ export class TrainScreen {
     });
     const card = this.praiseTab === 0 ? null : s.cards[this.praiseTab - 1];
     const profile = card ? card.praise : s.praise;
+    const marked = hasTarget(card);
     $('#praise-note').textContent = !card
-      ? 'Usual praise applies when no card is active. Raise what you want more of. Rewards are relative: only the balance between sliders matters.'
-      : card.place
-        ? `While ${card.name} is active, the mind is judged by these instead. In training a marker is planted at random spots so it learns to use whatever place you choose in a fight.`
-        : `While ${card.name} is active, the mind is judged by these instead.`;
+      ? 'How it is judged when no card is active. Pick a goal to start from, then fine-tune. Only the balance between sliders matters; set one to off to stop rewarding it.'
+      : marked
+        ? `While ${card.name} is active it is judged by these instead. In training its marker goes to ${CARD_TARGETS.find((t) => t.id === card.target).name.toLowerCase()}, so it learns to use it in a fight.`
+        : `While ${card.name} is active it is judged by these instead.`;
+
+    const goals = $('#goals');
+    goals.innerHTML = '';
+    this.goalEls = GOALS.map((g) => {
+      const b = el('button', { type: 'button', class: 'goal', title: g.line },
+        iconCanvas(24, 24, (ctx) => { ctx.translate(12, 12); drawSigil(ctx, g.sigil, 24, BONE); }), el('span', { text: g.name }));
+      b.addEventListener('click', () => {
+        for (const p of PRAISE) if (p.group !== 'marker') profile[p.key] = g.praise[p.key] ?? 0;
+        this.trainer.praiseChanged = true;
+        this.app.save(true);
+        this.buildPraise();
+        play('card');
+        toast(`${g.name}: ${g.line}`);
+      });
+      goals.append(b);
+      return { b, g };
+    });
+
     const host = $('#praise-sliders');
     host.innerHTML = '';
-    for (const p of PRAISE) {
-      if (PLACE_KEYS.has(p.key) && !card?.place) continue;
-      host.append(slider({
-        label: p.label, hint: p.hint, min: 0, max: PRAISE_MAX, step: 0.25, value: profile[p.key] ?? 0,
-        format: (v) => v.toFixed(2).replace(/\.?0+$/, '') || '0',
-        onInput: (v) => { profile[p.key] = v; this.app.save(true); },
-      }));
+    for (const grp of PRAISE_GROUPS) {
+      if (grp.key === 'marker' && !marked) continue;
+      host.append(el('h4', { class: 'praise-group', style: `--c:${GROUP_COLOR[grp.key]}`, text: grp.label }));
+      for (const p of PRAISE.filter((x) => x.group === grp.key)) {
+        let row = null;
+        row = slider({
+          label: p.label, hint: p.hint, min: 0, max: PRAISE_MAX, step: 0.25, value: profile[p.key] ?? 0,
+          format: (v) => (v ? trim(v) : 'off'),
+          onInput: (v) => { profile[p.key] = v; this.trainer.praiseChanged = true; row.classList.toggle('off', !v); this.paintBalance(profile, marked); this.app.save(true); },
+        });
+        row.style.setProperty('--c', GROUP_COLOR[grp.key]);
+        row.classList.toggle('off', !profile[p.key]);
+        host.append(row);
+      }
+    }
+    this.paintBalance(profile, marked);
+    this.buildRules(card ? card.rules : s.rules, card);
+  }
+
+  // A ribbon showing what share of all praise each slider holds.
+  paintBalance(profile, marked) {
+    const keys = PRAISE.filter((p) => (p.group !== 'marker' || marked) && (profile[p.key] || 0) > 0);
+    const total = keys.reduce((a, p) => a + profile[p.key], 0) || 1;
+    const bar = el('div', { class: 'balance-bar', role: 'img', 'aria-label': 'Share of praise per slider' });
+    for (const p of keys) {
+      const share = profile[p.key] / total;
+      bar.append(el('i', { style: `flex:${share}; --c:${GROUP_COLOR[p.group]}`, title: `${p.label}: ${Math.round(share * 100)}%` }));
+    }
+    const top = [...keys].sort((a, b) => profile[b.key] - profile[a.key]).slice(0, 3);
+    const host = $('#balance');
+    host.innerHTML = '';
+    host.append(bar, el('p', { class: 'fine', html: top.length ? `Chases most: ${top.map((p) => `<b>${p.label}</b>`).join(', ')}` : 'Nothing is praised, so nothing will be learned.' }));
+    for (const { b, g } of this.goalEls || []) {
+      const on = PRAISE.every((p) => p.group === 'marker' || Math.abs((profile[p.key] ?? 0) - (g.praise[p.key] ?? 0)) < 0.01);
+      b.setAttribute('aria-pressed', String(on));
     }
   }
+
+  buildRules(rules, card) {
+    const host = $('#rules');
+    host.innerHTML = '';
+    host.append(
+      el('h4', { class: 'praise-group', style: '--c:#ef8a99', text: 'Strict rules' }),
+      el('p', { class: 'fine', text: card ? `Hard limits while ${card.name} is active. The mind cannot break them, in training or in a fight.` : 'Hard limits when no card is active. The mind cannot break them, in training or in a fight.' }),
+    );
+    for (const r of RULES) {
+      const opts = r.options.filter(([v]) => v !== 'mark' || hasTarget(card));
+      const seg = el('div', { class: 'seg rule-seg', role: 'radiogroup', 'aria-label': r.label });
+      for (const [v, label] of opts) {
+        const on = (rules[r.key] || 'free') === v;
+        const b = el('button', { type: 'button', role: 'radio', class: on ? `on${v === 'free' ? '' : ' strict'}` : '', 'aria-checked': String(on), text: label });
+        b.addEventListener('click', () => { rules[r.key] = v; this.app.save(true); this.buildRules(rules, card); this.buildPlaybook(); });
+        seg.append(b);
+      }
+      host.append(el('div', { class: 'rule' }, el('span', { text: r.label }), seg));
+    }
+  }
+
 
   buildPlaybook() {
     const s = this.s;
@@ -222,33 +326,43 @@ export class TrainScreen {
       name.addEventListener('change', () => { c.name = name.value.trim().slice(0, 14) || `Card ${i + 1}`; this.buildPraise(); this.app.save(true); });
       const practice = el('input', { type: 'checkbox', checked: c.practice ? true : undefined });
       practice.addEventListener('change', () => { c.practice = practice.checked; this.app.save(true); });
-      const place = el('input', { type: 'checkbox', checked: c.place ? true : undefined });
-      place.addEventListener('change', () => {
-        c.place = place.checked;
-        if (c.place && !c.praise.mark && !c.praise.herd) c.praise.mark = 2;
-        this.buildPraise(); this.app.save(true);
+      const target = el('select', { 'aria-label': `Marker for ${c.name}` });
+      for (const t of CARD_TARGETS) target.append(el('option', { value: t.id, text: t.name, selected: c.target === t.id ? true : undefined }));
+      target.addEventListener('change', () => {
+        c.target = target.value;
+        if (hasTarget(c) && !c.praise.mark && !c.praise.herd) c.praise.mark = 2;
+        if (!hasTarget(c) && c.rules.step === 'mark') c.rules.step = 'free';
+        this.praiseTab = i + 1;
+        this.buildPlaybook(); this.buildPraise(); this.app.save(true);
+        toast(CARD_TARGETS.find((t) => t.id === c.target).line);
       });
-      const remove = el('button', { type: 'button', class: 'remove', text: 'Remove' });
+      const edit = el('button', { type: 'button', class: 'link', text: 'Goals and rules' });
+      edit.addEventListener('click', () => { this.praiseTab = i + 1; this.buildPraise(); $('#praise-tabs').closest('details').open = true; $('#praise-tabs').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+      const remove = el('button', { type: 'button', class: 'link', text: 'Remove' });
       remove.addEventListener('click', () => {
         if (!confirm(`Remove ${c.name}? Whatever the mind learned for it is lost.`)) return;
         removeCard(s, i);
         this.praiseTab = 0;
         this.buildPlaybook(); this.buildPraise(); this.app.save();
       });
+      const rules = ruleText(c.rules);
       host.append(el('div', { class: 'pcard' },
-        sig, name, el('span', { class: 'key', text: `Key ${i + 1}` }),
-        el('div', { class: 'pcard-meta' }, el('label', {}, practice, 'Practice'), el('label', { title: 'You choose a spot on the ground when you call it' }, place, 'Needs a place'), remove),
+        sig, name, el('span', { class: 'key', text: `${i + 1}` }),
+        el('label', { class: 'pcard-target' }, el('span', { text: 'Marker' }), target),
+        el('p', { class: 'pcard-rules', text: rules.length ? `Rules: ${rules.join(', ')}` : 'No strict rules' }),
+        el('div', { class: 'pcard-meta' }, el('label', {}, practice, 'Practice'), edit, remove),
       ));
     });
     $('#card-add').disabled = s.cards.length >= MAX_CARDS;
   }
+
 
   addCard() {
     const s = this.s;
     if (s.cards.length >= MAX_CARDS) return;
     const used = new Set(s.cards.map((c) => c.name));
     const t = CARD_TEMPLATES.find((x) => !used.has(x.name)) || { name: `Card ${s.cards.length + 1}`, sigil: CARD_SIGILS[s.cards.length], praise: { ...DEFAULT_PRAISE } };
-    s.cards.push({ name: t.name, sigil: t.sigil, place: !!t.place, praise: { ...DEFAULT_PRAISE, ...t.praise }, practice: true });
+    s.cards.push(cardFrom(t));
     seedCardHead(s, s.cards.length - 1);
     this.praiseTab = s.cards.length;
     this.buildPlaybook();
@@ -257,8 +371,9 @@ export class TrainScreen {
     toast(`${t.name} starts out acting like your vessel usually does. Train with it to make it different.`);
   }
 
+
   buildLearn() {
-    const st = this.s.training.settings;
+    const s = this.s, t = s.training, st = t.settings;
     const host = $('#learn-sliders');
     host.innerHTML = '';
     const save = () => this.app.save(true);
@@ -269,52 +384,113 @@ export class TrainScreen {
       slider({ label: 'Bouts each', hint: 'Bouts every experiment fights before it is judged', min: 1, max: 4, step: 1, value: st.bouts, onInput: (v) => { st.bouts = v; save(); } }),
       slider({ label: 'Bout length', hint: 'Seconds per training bout', min: 8, max: 24, step: 1, value: st.duration, format: (v) => `${v}s`, onInput: (v) => { st.duration = v; save(); } }),
     );
-    const ring = $('#opt-ring');
-    ring.checked = st.ring;
-    ring.onchange = () => { st.ring = ring.checked; save(); };
+    const bind = (id, get, set) => { const box = $(id); box.checked = get(); box.onchange = () => { set(box.checked); save(); }; };
+    bind('#opt-ring', () => st.ring, (v) => { st.ring = v; });
+    bind('#opt-autoecho', () => t.autoEcho, (v) => { t.autoEcho = v; });
+    bind('#opt-coach', () => t.coach, (v) => {
+      t.coach = v;
+      if (!v) t.partners = this.trainer.partners().filter((p) => !p.startsWith('echo:')).concat(t.partners.filter((p) => p.startsWith('echo:')));
+      this.buildPartners();
+    });
+    $('#learn-defaults').onclick = () => { Object.assign(st, DEFAULT_SETTINGS); this.buildLearn(); save(); toast('Learning settings are back to their defaults.'); };
   }
+
 
   buildEchoes() {
     const s = this.s;
     const host = $('#echoes');
     host.innerHTML = '';
-    if (!s.echoes.length) host.append(el('p', { class: 'fine', text: 'No echoes yet.' }));
-    for (const e of s.echoes) {
-      const restore = el('button', { type: 'button', text: 'Bring back' });
-      restore.addEventListener('click', () => {
-        if (!confirm(`Replace your vessel's current mind with ${e.name}? Save an echo of the current one first if you want to keep it.`)) return;
-        s.mind.params.set(e.params);
-        s.mind.rounds = e.rounds;
-        this.app.save();
-        this.app.refreshChip();
-        toast(`${e.name} is back in charge.`);
-      });
-      const del = el('button', { type: 'button', text: 'Delete' });
-      del.addEventListener('click', () => {
-        if (!confirm(`Delete ${e.name}? This cannot be undone.`)) return;
-        s.echoes.splice(s.echoes.indexOf(e), 1);
-        s.training.partners = s.training.partners.filter((p) => p !== `echo:${e.id}`);
-        if (!s.training.partners.length) s.training.partners = ['straw'];
-        this.buildEchoes(); this.buildPartners(); this.app.save();
-      });
-      const canRestore = e.source !== 'rival';
-      host.append(el('div', { class: 'echo' },
-        el('div', {}, e.name, el('small', { text: `${e.source === 'rival' ? 'Rival' : 'Echo'}, ${fmt(e.rounds)} rounds, ${e.loadout.weapon}` })),
-        canRestore ? restore : el('span'), del));
-    }
+    const slot = el('button', { type: 'button', class: 'echo-slot' },
+      iconCanvas(54, 54, (ctx) => {
+        ctx.translate(27, 27);
+        ctx.strokeStyle = alpha(WISP, 0.7); ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]);
+        ctx.beginPath(); ctx.arc(0, 0, 24, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+        ctx.strokeStyle = WISP; ctx.lineWidth = 2.4; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(-9, 0); ctx.lineTo(9, 0); ctx.moveTo(0, -9); ctx.lineTo(0, 9); ctx.stroke();
+      }),
+      el('b', { text: 'Keep this mind' }),
+      el('small', { text: `${s.echoes.length} of 8 echoes kept. An echo is a frozen copy you can spar with or bring back.` }));
+    slot.addEventListener('click', () => this.saveEcho());
+    host.append(slot);
+    for (const e of [...s.echoes].reverse()) host.append(this.echoCard(e));
   }
+
+  echoCard(e) {
+    const s = this.s;
+    const pid = `echo:${e.id}`;
+    const kind = e.source === 'rival' ? 'Rival' : e.source === 'auto' ? 'Kept by itself' : 'Echo';
+    const name = el('input', { type: 'text', value: e.name, maxlength: 22, 'aria-label': 'Echo name' });
+    name.addEventListener('change', () => { e.name = name.value.trim().slice(0, 22) || e.name; this.app.save(true); this.buildPartners(); });
+    const spark = iconCanvas(120, 30, (ctx, w, h) => {
+      const v = e.curve || [];
+      if (v.length < 2) { ctx.fillStyle = '#7d7088'; ctx.font = '11px "Alegreya Sans", sans-serif'; ctx.fillText('No curve saved', 2, 18); return; }
+      const lo = Math.min(...v), hi = Math.max(...v) || 1;
+      ctx.strokeStyle = WISP; ctx.lineWidth = 1.6; ctx.lineJoin = 'round';
+      ctx.beginPath();
+      v.forEach((y, i) => { const x = (i / (v.length - 1)) * (w - 2) + 1, yy = h - 3 - ((y - lo) / (hi - lo || 1)) * (h - 6); if (i) ctx.lineTo(x, yy); else ctx.moveTo(x, yy); });
+      ctx.stroke();
+    });
+    const sk = e.skills;
+    const test = this.echoTests[e.id];
+    const facts = el('dl', { class: 'echo-facts' },
+      el('dt', { text: 'Trained' }), el('dd', { text: `${fmt(e.rounds)} rounds` }),
+      el('dt', { text: 'Arms' }), el('dd', { text: `${WEAPONS[e.loadout.weapon]?.name || e.loadout.weapon}, ${SPELLS[e.loadout.spell]?.name || e.loadout.spell}` }),
+      ...(sk ? [el('dt', { text: 'Then' }), el('dd', { text: `${Math.round(sk.koRate * 100)}% knockouts, ${Math.round(sk.ratio * 100)}% of the damage` })] : []),
+    );
+    const verdict = el('p', { class: 'echo-verdict' });
+    if (test === 'running') verdict.textContent = 'Fighting twelve test bouts…';
+    else if (test) {
+      verdict.innerHTML = `Your mind now: <b>${test.wins} won</b>, ${test.losses} lost, ${test.draws} even`;
+      verdict.classList.add(test.wins >= test.losses ? 'good' : 'bad');
+    }
+    const on = s.training.partners.includes(pid);
+    const spar = el('button', { type: 'button', class: on ? 'on' : '', 'aria-pressed': String(on), text: on ? 'Sparring' : 'Spar' });
+    spar.addEventListener('click', () => {
+      const list = s.training.partners;
+      if (list.includes(pid)) { if (list.length > 1 || s.training.coach) list.splice(list.indexOf(pid), 1); else { toast('Keep at least one partner.'); return; } } else list.push(pid);
+      this.app.save(true); this.buildPartners(); this.buildEchoes();
+    });
+    const testB = el('button', { type: 'button', text: 'Test', title: 'Your current mind fights it twelve times', disabled: test === 'running' ? true : undefined });
+    testB.addEventListener('click', async () => {
+      this.echoTests[e.id] = 'running';
+      this.buildEchoes();
+      try { this.echoTests[e.id] = await this.trainer.testEcho(e); } catch (err) { this.echoTests[e.id] = null; toast(`The test could not run: ${err.message}`); }
+      if (this.tab === 'echoes') this.buildEchoes();
+    });
+    const restore = el('button', { type: 'button', text: 'Bring back' });
+    restore.addEventListener('click', () => {
+      if (!confirm(`Replace your vessel's current mind with ${e.name}? Keep an echo of the current one first if you want it.`)) return;
+      s.mind.params.set(e.params);
+      s.mind.rounds = e.rounds;
+      this.app.save();
+      this.app.refreshChip();
+      toast(`${e.name} is back in charge.`);
+    });
+    const del = el('button', { type: 'button', class: 'danger', text: 'Delete' });
+    del.addEventListener('click', () => {
+      if (!confirm(`Delete ${e.name}? This cannot be undone.`)) return;
+      s.echoes.splice(s.echoes.indexOf(e), 1);
+      s.training.partners = s.training.partners.filter((p) => p !== pid);
+      if (!s.training.partners.length) s.training.partners = ['straw'];
+      this.buildEchoes(); this.buildPartners(); this.app.save();
+    });
+    return el('article', { class: `echo-card${e.source === 'rival' ? ' rival' : ''}` },
+      el('div', { class: 'echo-portrait' }, portrait(e.look, e.loadout, 70, 70, { scale: 1, feet: -2 })),
+      el('div', { class: 'echo-body' }, el('small', { class: 'echo-kind', text: kind }), name, facts, spark, verdict),
+      el('div', { class: 'seg echo-actions' }, spar, testB, e.source !== 'rival' ? restore : null, del),
+    );
+  }
+
 
   saveEcho() {
     const s = this.s;
     if (s.echoes.length >= 8) { toast('You can keep eight echoes. Delete one first.'); return; }
-    const id = Math.random().toString(36).slice(2, 8);
-    const name = `${s.vessel.name} at ${fmt(s.mind.rounds)}`;
-    s.echoes.push({ id, name, rounds: s.mind.rounds, params: s.mind.params.slice(), loadout: { ...s.vessel.loadout }, look: { ...s.vessel.look }, source: 'echo', at: Date.now() });
+    const e = this.app.saveEcho('echo');
     this.buildEchoes();
     this.buildPartners();
-    this.app.save();
-    toast(`Saved ${name}. Pick it under sparring partners to fight your past self.`);
+    toast(`Kept ${e.name}. Press Spar on it to fight your past self.`);
   }
+
 
   buildSkills() {
     const host = $('#skills');
@@ -339,13 +515,50 @@ export class TrainScreen {
       if (data) $('#sandbox-hint').hidden = true;
     } else if (type === 'error') {
       toast(`Training stopped: ${data}`);
+    } else if (type === 'coach') {
+      toast(`The coach thinks it is ready for ${data.name}.`, 4200);
+      this.buildPartners();
+    } else if (type === 'echo') {
+      if (this.tab === 'echoes') this.buildEchoes();
+      this.buildPartners();
     } else if (type === 'round') {
       this.lastRound = data;
       this.app.refreshChip();
       if (this.world) this.updateTag();
-      if (this.active) this.renderProgress();
+      if (this.active) { this.renderProgress(); this.renderAdvice(); this.paintCoach(); }
     }
   }
+
+  // Plain suggestions from the latest skills, each with a one-click fix.
+  renderAdvice() {
+    const host = $('#advice');
+    const s = this.s, r = this.lastRound;
+    host.innerHTML = '';
+    if (!r || s.mind.rounds < 25) return;
+    const k = r.skills, P = s.praise, t = s.training;
+    const bump = (key, by = 1) => () => { P[key] = Math.min(PRAISE_MAX, (P[key] || 0) + by); };
+    const notes = [];
+    const partners = this.trainer.partners();
+    if (k.aim < 0.3) notes.push({ id: 'aim', text: 'It rarely points at the foe, so its swings and spells miss.', fix: 'Raise Face the foe', apply: bump('face') });
+    if (k.whiffRate > 0.6 && k.hitsPerMin > 0) notes.push({ id: 'whiff', text: `Most of its swings (${Math.round(k.whiffRate * 100)}%) hit air.`, fix: 'Raise Careful swings', apply: bump('care') });
+    if (k.outside > 0.06) notes.push({ id: 'ring', text: 'It spends time in the closing dark and burns.', fix: 'Raise Stay inside the ring', apply: bump('inside') });
+    if (k.koRate > 0.85 && partners.every((p) => p === 'straw' || p === 'wander') && !t.coach) notes.push({ id: 'easy', text: 'It beats its partners almost every time. It needs tougher ones.', fix: 'Let the coach choose', apply: () => { t.coach = true; t.coachStage = Math.max(t.coachStage || 0, 2); } });
+    if (k.ratio < 0.4 && partners.some((p) => p !== 'straw' && p !== 'wander')) notes.push({ id: 'trades', text: `It takes more damage than it deals (${Math.round(k.ratio * 100)}% of the damage is its own).`, fix: 'Raise Avoid hits and Dodge', apply: () => { bump('hurt', 0.75)(); bump('dodge', 0.75)(); } });
+    if (P.spell > 0 && k.spellPerMin < 1 && s.mind.rounds > 120) notes.push({ id: 'spell', text: 'It almost never lands its spell.', fix: 'Raise Spell hits', apply: bump('spell') });
+    const h = s.history;
+    if (h.length > 120) {
+      const a = h.slice(-120, -60).reduce((x, p) => x + p.fit, 0) / 60, b = h.slice(-60).reduce((x, p) => x + p.fit, 0) / 60;
+      if (b - a < Math.abs(a) * 0.02 + 0.05 && t.settings.curiosity > 0.035) notes.push({ id: 'stall', text: 'Its score has stopped climbing.', fix: 'Fine-tune: lower curiosity', apply: () => { t.settings.curiosity = Math.max(0.03, +(t.settings.curiosity * 0.75).toFixed(3)); } });
+    }
+    for (const n of notes.filter((x) => !this.adviceSkip.has(x.id)).slice(0, 2)) {
+      const fix = el('button', { type: 'button', class: 'btn btn-quiet', text: n.fix });
+      fix.addEventListener('click', () => { n.apply(); this.adviceSkip.add(n.id); this.app.save(); this.buildPraise(); this.buildLearn(); this.buildPartners(); this.renderAdvice(); toast('Done. Give it a few dozen rounds to show.'); });
+      const skip = el('button', { type: 'button', class: 'link', text: 'Not now' });
+      skip.addEventListener('click', () => { this.adviceSkip.add(n.id); this.renderAdvice(); });
+      host.append(el('div', { class: 'note' }, el('p', { text: n.text }), el('div', { class: 'row' }, fix, skip)));
+    }
+  }
+
 
   renderProgress() {
     const s = this.s;
@@ -376,14 +589,14 @@ export class TrainScreen {
     const practiced = s.cards.filter((c) => c.practice);
     if (!practiced.length) { host.append(el('p', { class: 'obey-empty', text: 'No cards are being practiced. Tick "Practice in training" on a card in the playbook.' })); return; }
     if (!ob) { host.append(el('p', { class: 'obey-empty', text: 'Start training. Every dozen rounds the mind fights a few bouts holding each card, and this tab compares how it behaves against its usual self.' })); return; }
-    const usual = ob.results.find((r) => r.hold === -1 && !r.ghost);
-    const ghost = ob.results.find((r) => r.ghost);
+    const usual = ob.results.find((r) => r.hold === -1 && (r.ghost === undefined || r.ghost < 0));
     for (const r of ob.results) {
       if (r.hold < 0) continue;
       const card = s.cards[r.hold];
       if (!card) continue;
       // Place cards are compared with where the usual mind wanders relative to the same hidden markers.
-      const base = readSkills((card.place && ghost ? ghost : usual).stats);
+      const ghost = ob.results.find((x) => x.ghost === r.hold);
+      const base = readSkills((hasTarget(card) && ghost ? ghost : usual).stats);
       const sk = readSkills(r.stats);
       const lines = [];
       let ok = 0, total = 0;
@@ -392,7 +605,7 @@ export class TrainScreen {
         // Judge only what the card asks for more of than usual.
         const diff = (card.praise[p.key] ?? 0) - (s.praise[p.key] ?? 0);
         const m = OBEY_METRIC[p.key];
-        if (PLACE_KEYS.has(p.key) && !card.place) continue;
+        if (PLACE_KEYS.has(p.key) && !hasTarget(card)) continue;
         if (!m || diff < 0.75 || seen.has(m.key)) continue;
         seen.add(m.key);
         const want = m.dir;
@@ -405,6 +618,8 @@ export class TrainScreen {
       }
       const head = el('h4', {}, iconCanvas(20, 20, (ctx) => { ctx.translate(10, 10); drawSigil(ctx, card.sigil, 20, WISP); }), card.name,
         el('small', { text: total ? `obeys ${ok} of ${total}` : 'asks for nothing different' }));
+      const rules = ruleText(card.rules);
+      if (rules.length) lines.push(el('div', { class: 'obey-line ok' }, el('span', { text: `Strict: ${rules.join(', ')}` }), el('b', { text: 'always' })));
       host.append(el('div', { class: 'obey-card' }, head, ...lines));
     }
     host.append(el('p', { class: 'obey-empty', text: `Measured at round ${fmt(ob.round)}. Each card is compared with the vessel's usual behavior against the same partners.` }));
@@ -422,6 +637,8 @@ export class TrainScreen {
     return { ctx, W: r.width, H: r.height };
   }
 
+  // Two stacked charts that share the round axis: the score it earns in fixed
+  // test bouts (top), and damage it deals and takes a minute (bottom).
   drawCurve() {
     if (this.tab !== 'progress') return;
     const { ctx, W, H } = this.sizeCanvas($('#curve'));
@@ -430,42 +647,76 @@ export class TrainScreen {
     ctx.font = '12px "Alegreya Sans", sans-serif';
     ctx.fillStyle = '#9d8fa6';
     if (h.length < 2) { ctx.fillText('The curve appears after a couple of rounds.', 6, 18); return; }
-    const pad = { l: 6, r: 8, t: 8, b: 18 };
-    const xs = (i) => pad.l + (i / (h.length - 1)) * (W - pad.l - pad.r);
-    const line = (vals, color, width, smooth) => {
-      let lo = Math.min(...vals), hi = Math.max(...vals);
-      if (hi - lo < 1e-6) { hi += 1; lo -= 1; }
-      const ys = (v) => pad.t + (1 - (v - lo) / (hi - lo)) * (H - pad.t - pad.b);
-      const k = smooth ? Math.max(1, Math.round(vals.length / 30)) : 0;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
-      ctx.lineJoin = 'round';
+    const L = 38, R = 8, gap = 14, xb = 16;
+    const top = { y: 4, h: (H - xb - gap - 4) * 0.56 };
+    const bot = { y: top.y + top.h + gap, h: (H - xb - gap - 4) * 0.44 };
+    const xs = (i) => L + (i / (h.length - 1)) * (W - L - R);
+    const smooth = (vals) => {
+      const k = Math.max(1, Math.round(vals.length / 40));
+      return vals.map((_, i) => { let sum = 0, n = 0; for (let j = Math.max(0, i - k); j <= Math.min(vals.length - 1, i + k); j++) { sum += vals[j]; n++; } return sum / n; });
+    };
+    const nice = (lo, hi) => { if (hi - lo < 1e-6) { hi += 1; lo -= 1; } const pad = (hi - lo) * 0.08; return [lo - pad, hi + pad]; };
+    const axis = (panel, lo, hi, label, fmtV) => {
+      const ys = (v) => panel.y + (1 - (v - lo) / (hi - lo)) * panel.h;
+      ctx.strokeStyle = 'rgba(234,215,178,0.09)'; ctx.lineWidth = 1;
+      ctx.fillStyle = '#8f829a'; ctx.textAlign = 'right';
+      for (const v of [lo + (hi - lo) * 0.08, (lo + hi) / 2, hi - (hi - lo) * 0.08]) {
+        const y = ys(v);
+        ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(W - R, y); ctx.stroke();
+        ctx.fillText(fmtV(v), L - 5, y + 4);
+      }
+      if (lo < 0 && hi > 0) { ctx.strokeStyle = 'rgba(234,215,178,0.28)'; ctx.beginPath(); ctx.moveTo(L, ys(0)); ctx.lineTo(W - R, ys(0)); ctx.stroke(); }
+      ctx.textAlign = 'left'; ctx.fillStyle = '#b9aac3';
+      ctx.fillText(label, L + 6, panel.y + 13);
+      return ys;
+    };
+    const line = (vals, ys, color, width) => {
+      ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineJoin = 'round';
       ctx.beginPath();
-      vals.forEach((_, i) => {
-        let v = vals[i];
-        if (k) { let sum = 0, n = 0; for (let j = Math.max(0, i - k); j <= Math.min(vals.length - 1, i + k); j++) { sum += vals[j]; n++; } v = sum / n; }
-        if (i) ctx.lineTo(xs(i), ys(v)); else ctx.moveTo(xs(i), ys(v));
-      });
+      vals.forEach((v, i) => { if (i) ctx.lineTo(xs(i), ys(v)); else ctx.moveTo(xs(i), ys(v)); });
       ctx.stroke();
     };
-    const all = (h.map((p) => p.dealt)).concat(h.map((p) => p.taken));
-    const lo = Math.min(...all), hi = Math.max(...all, 1);
-    const ys2 = (v) => pad.t + (1 - (v - lo) / (hi - lo || 1)) * (H - pad.t - pad.b);
-    for (const [key, color] of [['dealt', CANDLE], ['taken', BLOOD]]) {
-      ctx.strokeStyle = alpha(color, 0.75);
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      h.forEach((p, i) => { if (i) ctx.lineTo(xs(i), ys2(p[key])); else ctx.moveTo(xs(i), ys2(p[key])); });
-      ctx.stroke();
-    }
-    line(h.map((p) => p.fit), alpha(WISP, 0.25), 1, false);
-    line(h.map((p) => p.fit), WISP, 2.4, true);
-    ctx.fillStyle = '#9d8fa6';
+    // Score.
+    const fit = h.map((p) => p.fit), fitS = smooth(fit);
+    const [flo, fhi] = nice(Math.min(...fit), Math.max(...fit));
+    const ys1 = axis(top, flo, fhi, 'Score: praise earned in test bouts', (v) => v.toFixed(Math.abs(fhi - flo) < 10 ? 1 : 0));
+    line(fit, ys1, alpha(WISP, 0.22), 1);
+    line(fitS, ys1, WISP, 2.4);
+    // Damage a minute.
+    const dealt = smooth(h.map((p) => p.dealt)), taken = smooth(h.map((p) => p.taken));
+    const [dlo, dhi] = nice(0, Math.max(10, ...dealt, ...taken));
+    const ys2 = axis(bot, Math.max(0, dlo), dhi, '', (v) => fmt(v));
+    line(dealt, ys2, CANDLE, 2);
+    line(taken, ys2, BLOOD, 2);
     ctx.textAlign = 'left';
-    ctx.fillText(`round ${fmt(h[0].r)}`, pad.l, H - 4);
-    ctx.textAlign = 'right';
-    ctx.fillText(`round ${fmt(h[h.length - 1].r)}`, W - pad.r, H - 4);
+    ctx.fillStyle = CANDLE; ctx.fillText('Damage dealt a minute', L + 6, bot.y + 13);
+    ctx.fillStyle = '#ef8a99'; ctx.fillText('taken', L + 6 + ctx.measureText('Damage dealt a minute ').width, bot.y + 13);
+    // Where the coach moved on or praise changed: the score jumps there because the test changed.
+    ctx.font = '11px "Alegreya Sans", sans-serif';
+    h.forEach((p, i) => {
+      if (!p.note) return;
+      const x = xs(i);
+      ctx.strokeStyle = alpha(p.note === 'coach' ? CANDLE : BONE, 0.45); ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(x, top.y); ctx.lineTo(x, bot.y + bot.h); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = alpha(p.note === 'coach' ? CANDLE : BONE, 0.8);
+      ctx.save(); ctx.translate(x + 3, bot.y + bot.h - 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'left';
+      ctx.fillText(p.note === 'coach' ? 'new partners' : 'praise changed', 0, 0); ctx.restore();
+    });
+    // Round axis.
+    ctx.fillStyle = '#9d8fa6'; ctx.font = '12px "Alegreya Sans", sans-serif';
+    ctx.textAlign = 'left'; ctx.fillText(`round ${fmt(h[0].r)}`, L, H - 3);
+    ctx.textAlign = 'right'; ctx.fillText(`round ${fmt(h[h.length - 1].r)}`, W - R, H - 3);
+    // Hover readout.
+    const read = $('#curve-read');
+    if (this.curveHover != null && this.curveHover >= L) {
+      const i = Math.max(0, Math.min(h.length - 1, Math.round((this.curveHover - L) / (W - L - R) * (h.length - 1))));
+      const x = xs(i);
+      ctx.strokeStyle = alpha(BONE, 0.5); ctx.beginPath(); ctx.moveTo(x, top.y); ctx.lineTo(x, bot.y + bot.h); ctx.stroke();
+      for (const [v, ys, c] of [[fitS[i], ys1, WISP], [dealt[i], ys2, CANDLE], [taken[i], ys2, BLOOD]]) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, ys(v), 3.5, 0, Math.PI * 2); ctx.fill(); }
+      read.textContent = `Round ${fmt(h[i].r)}: score ${h[i].fit}, deals ${fmt(h[i].dealt)} and takes ${fmt(h[i].taken)} a minute`;
+    } else read.textContent = 'Same test bouts every round. Point at it to read a round.';
   }
+
 
   drawExperiments() {
     if (this.tab !== 'progress') return;
@@ -499,7 +750,7 @@ export class TrainScreen {
     const cols = LAYERS.map((n, li) => ({ n, x: 80 + (li / (LAYERS.length - 1)) * (W - 190) }));
     const pos = cols.map((col) => Array.from({ length: col.n }, (_, i) => [col.x, 10 + ((i + 0.5) / col.n) * (H - 20)]));
     // Show senses grouped (foe, self, world, cards) without changing the wiring.
-    const groupOrder = ['foe', 'self', 'world', 'mark', 'card'];
+    const groupOrder = ['foe', 'self', 'world', 'ally', 'mark', 'card'];
     const order = SENSES.map((sn, i) => i).sort((a, b) => groupOrder.indexOf(SENSES[a].group) - groupOrder.indexOf(SENSES[b].group) || a - b);
     const slot = (i) => order.indexOf(i);
     pos[0] = SENSES.map((_, i) => [cols[0].x, 10 + ((slot(i) + 0.5) / cols[0].n) * (H - 20)]);
@@ -534,7 +785,7 @@ export class TrainScreen {
       const g = groups[groups.length - 1];
       if (g && g.group === sn.group) g.end = i; else groups.push({ group: sn.group, start: i, end: i });
     });
-    const gName = { self: 'itself', foe: 'the foe', world: 'the world', mark: 'the marker', card: 'cards' };
+    const gName = { self: 'itself', foe: 'the foe', world: 'the world', ally: 'allies', mark: 'the marker', card: 'cards' };
     for (const g of groups) {
       const y0 = pos[0][g.start][1], y1 = pos[0][g.end][1];
       ctx.strokeStyle = alpha(BONE, 0.25);
@@ -563,28 +814,43 @@ export class TrainScreen {
   // ---------------------------------------------------------------- reflex grid
 
   buildReflex() {
+    const filt = $('#reflex-filter');
+    if (!filt.childElementCount) {
+      for (const [id, label] of SENSE_GROUPS) {
+        const b = el('button', { type: 'button', class: id === this.reflexFilter ? 'on' : '', text: label });
+        b.addEventListener('click', () => { this.reflexFilter = id; for (const x of filt.children) x.classList.toggle('on', x === b); this.buildReflex(); });
+        filt.append(b);
+      }
+    }
     const host = $('#reflex-grid');
     host.innerHTML = '';
-    host.style.gridTemplateColumns = `minmax(150px, max-content) repeat(${N_OUT}, minmax(56px, 1fr))`;
-    host.append(el('span'));
-    for (const a of ACTIONS) host.append(el('span', { class: 'ch', text: a.label }));
+    host.style.gridTemplateColumns = `minmax(150px, max-content) repeat(${N_OUT}, minmax(60px, 1fr))`;
+    host.append(el('span', { class: 'corner' }));
+    const heads = ACTIONS.map((a) => el('span', { class: 'ch', text: a.label }));
+    host.append(...heads);
     this.reflexCells = [];
     const p = this.s.mind.params;
     SENSES.forEach((sn, i) => {
-      host.append(el('span', { class: 'rh', text: sn.label }));
+      if (this.reflexFilter !== 'all' && sn.group !== this.reflexFilter) return;
+      const rh = el('span', { class: 'rh', text: sn.label });
+      host.append(rh);
       for (let j = 0; j < N_OUT; j++) {
         const idx = reflexIndex(i, j);
-        const cell = el('div', { class: 'cell', title: `${sn.label} → ${ACTIONS[j].label}`, tabindex: '-1' });
+        const cell = el('div', { class: 'cell', title: `${sn.label} → ${ACTIONS[j].label}`, tabindex: '0', role: 'slider', 'aria-label': `${sn.label} to ${ACTIONS[j].label}` });
+        const set = (v) => { v = Math.max(-4, Math.min(4, v)); this.s.mind.params[idx] = v; this.paintCell(cell, v); };
         let startY = 0, startV = 0, dragging = false;
         cell.addEventListener('pointerdown', (e) => { dragging = true; startY = e.clientY; startV = this.s.mind.params[idx]; cell.setPointerCapture(e.pointerId); });
-        cell.addEventListener('pointermove', (e) => {
-          if (!dragging) return;
-          const v = Math.max(-4, Math.min(4, startV + (startY - e.clientY) * 0.03));
-          this.s.mind.params[idx] = v;
-          this.paintCell(cell, v);
-        });
+        cell.addEventListener('pointermove', (e) => { if (dragging) set(startV + (startY - e.clientY) * 0.03); });
         cell.addEventListener('pointerup', () => { dragging = false; this.app.save(true); });
-        cell.addEventListener('dblclick', () => { this.s.mind.params[idx] = 0; this.paintCell(cell, 0); this.app.save(true); });
+        cell.addEventListener('wheel', (e) => { e.preventDefault(); set(this.s.mind.params[idx] - Math.sign(e.deltaY) * 0.1); this.app.save(true); }, { passive: false });
+        cell.addEventListener('keydown', (e) => {
+          const d = e.key === 'ArrowUp' ? 0.1 : e.key === 'ArrowDown' ? -0.1 : 0;
+          if (d) { e.preventDefault(); set(this.s.mind.params[idx] + d); this.app.save(true); }
+          if (e.key === 'Delete' || e.key === 'Backspace' || e.key === '0') { set(0); this.app.save(true); }
+        });
+        cell.addEventListener('dblclick', () => { set(0); this.app.save(true); });
+        cell.addEventListener('pointerenter', () => { rh.classList.add('hot'); heads[j].classList.add('hot'); });
+        cell.addEventListener('pointerleave', () => { rh.classList.remove('hot'); heads[j].classList.remove('hot'); });
         this.paintCell(cell, p[idx]);
         this.reflexCells.push({ cell, idx });
         host.append(cell);
@@ -592,12 +858,15 @@ export class TrainScreen {
     });
   }
 
+
   paintCell(cell, v) {
     const m = Math.min(1, Math.abs(v) / 2);
     cell.style.background = mix('#2a2033', v >= 0 ? WISP : BLOOD, m);
-    cell.dataset.v = v.toFixed(2);
-    cell.title = `${cell.title.split(':')[0]}: ${v >= 0 ? '+' : ''}${v.toFixed(2)}`;
+    cell.style.color = m > 0.55 ? INK : BONE;
+    cell.textContent = Math.abs(v) >= 0.05 ? `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}` : '';
+    cell.setAttribute('aria-valuenow', v.toFixed(2));
   }
+
 
   // ---------------------------------------------------------------- live bout
 
@@ -614,18 +883,19 @@ export class TrainScreen {
     const ring = s.training.settings.ring ? { from: ARENA_R, to: 190, start: dur * 0.25, end: dur * 0.9 } : null;
     this.world = createWorld({
       fighters: [
-        { name: s.vessel.name, look: s.vessel.look, loadout: s.vessel.loadout, ...spawn[0] },
-        { ...partnerSpec(pk, s.vessel, echo), ...spawn[1] },
+        { name: s.vessel.name, look: s.vessel.look, loadout: s.vessel.loadout, ...spawn[0], hp: TRAIN_HP },
+        { ...partnerSpec(pk, s.vessel, echo), ...spawn[1], hp: TRAIN_HP },
       ],
       seed: rng.seed(), ring, hitstop: true,
     });
     if (pk === 'straw' || pk === 'wander') this.world.fighters[1].hp = this.world.fighters[1].maxHp = 100;
-    this.me = mindController(s.mind.params);
-    this.partner = makePartner(pk, makeRng(rng.seed()), s.mind.params, echo);
+    const rules = headRules(s.rules, s.cards);
+    this.me = mindController(s.mind.params, rules);
+    this.partner = makePartner(pk, makeRng(rng.seed()), s.mind.params, echo, rules);
     const rotation = s.cards.map((c, i) => (c.practice ? i : -1)).filter((i) => i >= 0);
-    const places = s.cards.map((c) => !!c.place);
-    this.schedule = makeSchedule(rng, rotation, dur, undefined, places);
-    this.pSchedule = pk === 'mirror' ? makeSchedule(rng, rotation, dur, undefined, places) : null;
+    const places = s.cards.map((c) => (hasTarget(c) ? c.target : null));
+    this.follow = scheduleFollower(makeSchedule(rng, rotation, dur, undefined, places));
+    this.followP = pk === 'mirror' ? scheduleFollower(makeSchedule(rng, rotation, dur, undefined, places)) : null;
     this.duration = dur;
     this.acc = 0;
     this.freeze = 0;
@@ -634,6 +904,7 @@ export class TrainScreen {
     this.partnerName = isEcho ? echo.name : PARTNERS[kind]?.name || 'Partner';
     this.arena.opts.cardNames = [s.cards.map((c) => c.name), pk === 'mirror' ? s.cards.map((c) => c.name) : []];
     this.arena.opts.cardSigils = [s.cards.map((c) => c.sigil), pk === 'mirror' ? s.cards.map((c) => c.sigil) : []];
+    this.arena.setArena(this.app.unlocked('arena', s.settings.arena) ? s.settings.arena : 'grove');
     this.arena.setWorld(this.world);
     this.arena.reset(true);
     this.updateTag();
@@ -664,15 +935,11 @@ export class TrainScreen {
     while (this.acc >= DT) {
       this.acc -= DT;
       const f = w.fighters[0];
-      const seg = this.schedule.find((x) => w.time < x.until) || this.schedule[this.schedule.length - 1];
-      if (f.cmd !== seg.cmd) { f.cmd = seg.cmd; cmdChanged = true; }
-      f.mark = seg.mark || null;
-      if (this.pSchedule) {
-        const ps = this.pSchedule.find((x) => w.time < x.until) || this.pSchedule[this.pSchedule.length - 1];
-        w.fighters[1].cmd = ps.cmd;
-        w.fighters[1].mark = ps.mark || null;
-      }
       if (w.tick % DECIDE_EVERY === 0) {
+        const was = f.cmd;
+        this.follow(w, 0);
+        if (this.followP) this.followP(w, 1);
+        if (f.cmd !== was) cmdChanged = true;
         this.acts[0] = this.me.think(w, 0);
         this.acts[1] = this.partner.think(w, 1);
       }
@@ -693,8 +960,10 @@ export class TrainScreen {
     this.buildPartners();
     this.buildPlaybook();
     this.buildPraise();
-    this.buildEchoes();
+    if (this.tab === 'echoes') this.buildEchoes();
+    this.buildLearn();
     this.renderProgress();
+    this.renderAdvice();
     this.updateTag();
     $('#sandbox-hint').hidden = this.s.mind.rounds > 0 || this.trainer.running;
   }
