@@ -60,14 +60,6 @@ export class FightScreen {
         this.paintGate();
       });
     }
-    const auto = $('#opt-autoqueue');
-    auto.checked = this.s.settings.autoQueue !== false;
-    auto.addEventListener('change', () => {
-      this.s.settings.autoQueue = auto.checked;
-      this.app.save(true);
-      if (auto.checked) this.autoQueue(); else if (this.net.state === 'searching' && this.net.auto) this.cancel();
-      this.paintGate();
-    });
     const ticks = $('#seal-ticks');
     for (let i = 0; i < 48; i++) {
       const a = (i / 48) * Math.PI * 2, r0 = i % 4 ? 86 : 80, r1 = 94;
@@ -220,7 +212,7 @@ export class FightScreen {
       big.textContent = clock(Date.now() - n.since);
       small.textContent = 'Stop looking';
       const others = Math.max(0, (n.waiting[mode] || 0) - (n.party?.members.length || 1));
-      line.textContent = `Looking for a ${mode === 'team' ? 'pair fight' : 'duel'}. ${others ? `${others} other${others === 1 ? '' : 's'} looking too.` : 'Nobody else is looking yet.'}${n.auto ? ' Started on its own; you can keep training.' : ''}${Date.now() - n.since > 6000 ? ' If nobody turns up within 20 seconds, a house rival steps in for an unrated fight.' : ''}`;
+      line.textContent = `Looking for a ${mode === 'team' ? 'pair fight' : 'duel'}. ${others ? `${others} other${others === 1 ? '' : 's'} looking too.` : 'Nobody else is looking yet.'}${Date.now() - n.since > 6000 ? ' If nobody turns up within 20 seconds, a house rival steps in for an unrated fight.' : ''}`;
     } else {
       big.textContent = leaderBlocked ? 'Ready' : 'Find a fight';
       small.textContent = leaderBlocked ? 'Your leader starts' : mode === 'team' ? 'Two against two' : 'One against one';
@@ -397,13 +389,6 @@ export class FightScreen {
 
   hello() { this.send({ t: 'hello', vessel: vesselForFight(this.s), ...loadId() }); }
 
-  // Queue on its own when the app is open, the mind has trained and nothing else is going on.
-  autoQueue() {
-    const s = this.s, n = this.net;
-    if (s.settings.autoQueue === false || !s.mind.rounds || this.match || n.state !== 'idle' || n.party?.code && !n.party.leader) return;
-    if (this.ws?.readyState !== 1) return;
-    this.queue(true);
-  }
 
 
   status(text, err = false) {
@@ -449,7 +434,6 @@ export class FightScreen {
         saveId({ id: m.id, key: m.key });
         n.profile = m.profile;
         lobby();
-        this.autoQueue();
         break;
       case 'online':
         n.online = m.count; n.waiting = m.waiting || n.waiting; n.fights = m.fights || 0;
@@ -509,8 +493,6 @@ export class FightScreen {
     this.renderLobby();
     this.preview(this.previewRival || this.rivals[0]);
     this.send({ t: 'ladder' });
-    clearTimeout(this.requeue);
-    this.requeue = setTimeout(() => this.autoQueue(), 4000);
   }
 
 
@@ -599,8 +581,6 @@ export class FightScreen {
       this.recordResult(m.result, m.team, true);
       this.match = null; this.view = null; this.mode = null;
       $('#fight-banner').hidden = true;
-      clearTimeout(this.requeue);
-      this.requeue = setTimeout(() => this.autoQueue(), 6000);
       return;
     }
     this.showResult(m.result, { delta: m.delta, repeat: m.repeat, team: m.team });
