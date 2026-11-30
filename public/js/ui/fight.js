@@ -669,7 +669,7 @@ export class FightScreen {
       // It fought while you were elsewhere: tell you, and keep the result for later.
       const won = m.result.winner === m.team, draw = m.result.winner < 0;
       toast(`${draw ? 'A draw' : won ? 'Victory' : 'Defeat'} in the ring${m.delta ? ` (${m.delta > 0 ? '+' : '−'}${Math.abs(m.delta)} rating)` : ''}.`, 5000);
-      this.pendingResult = { result: m.result, delta: m.delta, team: m.team };
+      this.pendingResult = { result: m.result, delta: m.delta, repeat: m.repeat, team: m.team };
       this.recordResult(m.result, m.team, true);
       this.match = null; this.view = null; this.mode = null;
       $('#fight-banner').hidden = true;
@@ -677,7 +677,7 @@ export class FightScreen {
       this.requeue = setTimeout(() => this.autoQueue(), 6000);
       return;
     }
-    this.showResult(m.result, { delta: m.delta, team: m.team });
+    this.showResult(m.result, { delta: m.delta, repeat: m.repeat, team: m.team });
   }
 
 
@@ -933,7 +933,7 @@ export class FightScreen {
       this.mode === 'online' && !this.rated
         ? el('p', { class: 'delta', text: this.vsBots ? 'Unrated: fights with house rivals do not change your rating or record.' : 'Friendly: no rating change and nothing added to your record.' })
         : extra.delta !== undefined && this.mode === 'online' && this.matchMode !== 'friendly'
-        ? el('p', { class: `delta ${extra.delta >= 0 ? 'up' : 'down'}`, html: `Rating <b>${extra.delta >= 0 ? '+' : '−'}${Math.abs(extra.delta)}</b> to ${this.net.profile?.rating ?? ''}, ${tierOf(this.net.profile?.rating ?? 1000).name}` })
+        ? el('p', { class: `delta ${extra.delta >= 0 ? 'up' : 'down'}`, html: `Rating <b>${extra.delta >= 0 ? '+' : '−'}${Math.abs(extra.delta)}</b> to ${this.net.profile?.rating ?? ''}, ${tierOf(this.net.profile?.rating ?? 1000).name}${extra.repeat ? `<br><small>Worth ${Math.round(Math.max(0.1, 0.6 ** extra.repeat) * 100)}%: fight ${extra.repeat + 1} against them in a day. Repeat fights count for less.</small>` : ''}` })
         : null,
       el('p', { class: 'xp-gain', html: `<b>+${this.lastXp || 0} XP</b> toward level ${this.app.level + 1}` }),
       el('div', { class: 'result-table', style: `grid-template-columns: 1fr repeat(${cols}, auto)` },

@@ -98,7 +98,7 @@ function rankOf(p) {
 }
 
 function publicProfile(p) {
-  const { key, ...rest } = p;
+  const { key, met, ...rest } = p;
   return { ...rest, rank: rankOf(p), players: Object.values(ladder).filter((o) => o.fights).length };
 }
 
@@ -318,6 +318,24 @@ function startMatch(sides, mode, entries = []) {
 }
 
 // Elo on team averages: beating a stronger team moves you further.
+// Beating the same player again and again is worth less each time: rating
+// changes shrink with every rated fight against them in the last day.
+const REPEAT_WINDOW = 24 * 3600 * 1000;
+const repeatFactor = (n) => Math.max(0.1, 0.6 ** n);
+
+function recentMeetings(p, oppIds, now) {
+  const met = p.met || {};
+  let n = 0;
+  for (const id of oppIds) n = Math.max(n, (met[id] || []).filter((t) => now - t < REPEAT_WINDOW).length);
+  return n;
+}
+
+function noteMeetings(p, oppIds, now) {
+  const met = p.met = p.met || {};
+  for (const id of oppIds) met[id] = [...(met[id] || []).filter((t) => now - t < REPEAT_WINDOW), now];
+  for (const id of Object.keys(met)) if (!met[id].some((t) => now - t < REPEAT_WINDOW)) delete met[id];
+}
+
 function settle(m) {
   if (m.settled) return;
   m.settled = true;
@@ -327,6 +345,10 @@ function settle(m) {
   // duels and fights with house rivals leave the ladder and record untouched.
   if (!m.rated) { for (const c of m.players) c.lastDelta = 0; return; }
   const avg = [0, 1].map((t) => { const ps = m.players.filter((c) => c.team === t); return ps.reduce((a, c) => a + (c.profile?.rating ?? START_RATING), 0) / Math.max(1, ps.length); });
+  const now = Date.now();
+  const foesOf = (c) => m.players.filter((o) => o.team !== c.team && o.profile).map((o) => o.profile.id);
+  // Count past meetings before this fight is noted, so both sides agree.
+  const repeats = m.players.map((c) => (c.profile ? recentMeetings(c.profile, foesOf(c), now) : 0));
   m.players.forEach((c, side) => {
     const p = c.profile;
     if (!p) return;
@@ -334,7 +356,7 @@ function settle(m) {
     const score = r.winner < 0 ? 0.5 : r.winner === c.team ? 1 : 0;
     const expect = 1 / (1 + 10 ** ((avg[1 - c.team] - avg[c.team]) / 400));
     const k = p.fights < 10 ? 40 : 24;
-    const delta = m.rated ? Math.round(k * (score - expect)) : 0;
+    const delta = m.rated ? Math.round(k * (score - expect) * repeatFactor(repeats[side])) : 0;
     p.rating += delta;
     p.best = Math.max(p.best, p.rating);
     p.fights += 1;
@@ -345,10 +367,12 @@ function settle(m) {
     p.name = c.vessel.name;
     p.look = c.vessel.look;
     const vs = m.players.filter((o) => o.team !== c.team).map((o) => o.vessel.name);
-    p.history.unshift({ at: Date.now(), mode: m.mode, score, vs, delta, rating: p.rating, reason: r.reason, time: r.time });
+    p.history.unshift({ at: now, mode: m.mode, score, vs, delta, repeat: repeats[side], rating: p.rating, reason: r.reason, time: r.time });
     p.history = p.history.slice(0, 12);
     c.lastDelta = delta;
+    c.lastRepeat = repeats[side];
   });
+  for (const c of m.players) if (c.profile) noteMeetings(c.profile, foesOf(c), now);
   saveLadder();
 }
 
@@ -357,7 +381,7 @@ function endMatch(m) {
   settle(m);
   for (const c of m.players) {
     if (c.match === m) {
-      send(c, { t: 'over', result: m.match.result, side: c.side, team: c.team, rated: m.rated, delta: c.lastDelta ?? 0, profile: c.profile ? publicProfile(c.profile) : null });
+      send(c, { t: 'over', result: m.match.result, side: c.side, team: c.team, rated: m.rated, delta: c.lastDelta ?? 0, repeat: c.lastRepeat ?? 0, profile: c.profile ? publicProfile(c.profile) : null });
       c.match = null;
       c.lastMatch = m;
     }

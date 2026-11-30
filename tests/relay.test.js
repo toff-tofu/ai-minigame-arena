@@ -256,3 +256,48 @@ test('nobody fights themselves, and house rivals fill in unrated', async () => {
     server.kill();
   }
 });
+
+test('beating the same player again is worth less', async () => {
+  const port = 5800 + Math.floor(Math.random() * 400);
+  const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', RELAY_DATA: mkdtempSync(join(tmpdir(), 'relay-')), RELAY_BOT_AFTER: '600' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    await new Promise((resolve, reject) => {
+      server.stdout.on('data', (d) => { if (String(d).includes('running')) resolve(); });
+      setTimeout(() => reject(new Error('server did not start')), 5000);
+    });
+    const client = (name, seed) => new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+      const seen = [];
+      ws.onmessage = (e) => seen.push(JSON.parse(e.data));
+      ws.onopen = () => { ws.send(JSON.stringify({ t: 'hello', vessel: { name, look: {}, loadout: {}, cards: [], params: encodeParams(createMind(makeRng(seed))), rounds: 10 } })); resolve({ ws, seen }); };
+      ws.onerror = reject;
+    });
+    const waitFor = (c, t, after = 0) => new Promise((resolve, reject) => {
+      const iv = setInterval(() => { const m = c.seen.slice(after).find((x) => x.t === t); if (m) { clearInterval(iv); resolve(m); } }, 20);
+      setTimeout(() => { clearInterval(iv); reject(new Error(`no ${t}`)); }, 8000);
+    });
+    const a = await client('Ash', 1), b = await client('Birch', 2);
+    await Promise.all([waitFor(a, 'welcome'), waitFor(b, 'welcome')]);
+    const swings = [];
+    for (let round = 0; round < 2; round++) {
+      const mark = a.seen.length;
+      a.ws.send(JSON.stringify({ t: 'queue', mode: 'duel' }));
+      b.ws.send(JSON.stringify({ t: 'queue', mode: 'duel' }));
+      await Promise.all([waitFor(a, 'start', mark), waitFor(b, 'start', mark)]);
+      // Both leave, so the server plays the fight out at once and settles it.
+      a.ws.send(JSON.stringify({ t: 'leave' }));
+      b.ws.send(JSON.stringify({ t: 'leave' }));
+      await new Promise((r) => setTimeout(r, 1500));
+      const lm = a.seen.length;
+      a.ws.send(JSON.stringify({ t: 'ladder' }));
+      const ladder = await waitFor(a, 'ladder', lm);
+      swings.push({ delta: Math.abs(ladder.me.history[0].delta), repeat: ladder.me.history[0].repeat });
+    }
+    assert.equal(swings[0].repeat, 0);
+    assert.equal(swings[1].repeat, 1);
+    assert.ok(swings[1].delta < swings[0].delta || swings[0].delta === 0, `second fight moved less (${swings[0].delta} then ${swings[1].delta})`);
+    a.ws.close(); b.ws.close();
+  } finally {
+    server.kill();
+  }
+});
