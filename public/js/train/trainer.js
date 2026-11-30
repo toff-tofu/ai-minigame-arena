@@ -1,0 +1,186 @@
+// Runs training rounds on a pool of workers. Each round: pick experiments
+// (small random changes to the mind and their mirror opposites), let workers
+// play every experiment's bouts, rank them, and nudge the mind toward the
+// better ones. The live mind's weights change in place.
+
+import { planRound, planObedience, sampleNoise, shapeScores, esUpdate, lessonFor } from '../sim/es.js';
+import { readSkills } from '../sim/episode.js';
+import { makeRng } from '../sim/rng.js';
+import { MAX_CARDS } from '../sim/constants.js';
+
+const PROBE_SEEDS = [101, 202, 303, 404, 505, 606];
+const OBEY_SEEDS = [9001, 9002, 9003, 9004, 9005, 9006];
+const PACE_DELAY = { watch: 900, steady: 120, full: 0 };
+
+export class Trainer {
+  constructor(app) {
+    this.app = app;
+    this.running = false;
+    this.rng = makeRng((Math.random() * 2 ** 31) | 0);
+    const n = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+    this.workers = Array.from({ length: n }, () => new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }));
+    this.jobs = new Map();
+    this.nextJob = 1;
+    for (const w of this.workers) {
+      w.onmessage = (e) => {
+        const job = this.jobs.get(e.data.id);
+        if (!job) return;
+        this.jobs.delete(e.data.id);
+        if (e.data.error) job.reject(new Error(e.data.error));
+        else job.resolve(e.data.results);
+      };
+    }
+    this.listeners = new Set();
+    this.rate = 0;
+    this.boutsTried = 0;
+    this.lastObey = null;
+  }
+
+  on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+  emit(type, data) { for (const fn of this.listeners) fn(type, data); }
+
+  run(worker, shared, tasks) {
+    const id = this.nextJob++;
+    return new Promise((resolve, reject) => {
+      this.jobs.set(id, { resolve, reject });
+      worker.postMessage({ id, shared, tasks });
+    });
+  }
+
+  start() {
+    if (this.running) return;
+    this.running = true;
+    this.emit('state', true);
+    this.loop();
+  }
+
+  stop() {
+    this.running = false;
+    this.emit('state', false);
+  }
+
+  async loop() {
+    let lastT = performance.now(), count = 0;
+    while (this.running) {
+      try {
+        await this.round();
+      } catch (err) {
+        console.error(err);
+        this.stop();
+        this.emit('error', String(err.message || err));
+        return;
+      }
+      count++;
+      const now = performance.now();
+      if (now - lastT > 1000) {
+        this.rate = count / ((now - lastT) / 1000);
+        count = 0;
+        lastT = now;
+      }
+      const delay = PACE_DELAY[this.app.state.training.pace] ?? 120;
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
+
+  // Everything workers need that doesn't change between experiments.
+  sharedFor(theta) {
+    const s = this.app.state;
+    const profiles = [s.praise];
+    for (let i = 0; i < MAX_CARDS; i++) profiles.push(s.cards[i]?.praise || s.praise);
+    const echoes = {};
+    for (const e of s.echoes) echoes[e.id] = { params: e.params, loadout: e.loadout, look: e.look, name: e.name };
+    return {
+      theta,
+      spec: { name: s.vessel.name, look: s.vessel.look, loadout: s.vessel.loadout },
+      profiles,
+      rotation: s.cards.map((c, i) => (c.practice ? i : -1)).filter((i) => i >= 0),
+      places: s.cards.map((c) => !!c.place),
+      duration: s.training.settings.duration,
+      ring: s.training.settings.ring,
+      echoes,
+    };
+  }
+
+  partners() {
+    const s = this.app.state;
+    const ids = new Set(s.echoes.map((e) => `echo:${e.id}`));
+    const list = s.training.partners.filter((p) => !p.startsWith('echo:') || ids.has(p));
+    return list.length ? list : ['straw'];
+  }
+
+  async round() {
+    const s = this.app.state;
+    const mind = s.mind;
+    const settings = s.training.settings;
+    const theta = mind.params;
+    const n = theta.length;
+    const base = this.sharedFor(theta.slice());
+    const partners = this.partners();
+    const { pairs, tasks, frozen } = planRound(this.rng, settings, partners, PROBE_SEEDS, base.rotation, base.places);
+    const eps = sampleNoise(this.rng, n, pairs);
+
+    // Split experiment pairs across workers; each gets only its slice of noise.
+    const W = this.workers.length;
+    const per = Math.ceil(pairs / W);
+    const jobs = [];
+    for (let w = 0; w < W; w++) {
+      const a = w * per, b = Math.min(pairs, a + per);
+      if (a >= b) break;
+      const slice = eps.subarray(a * n, b * n).slice();
+      const mine = tasks.filter((t) => t.pair >= a && t.pair < b);
+      jobs.push(this.run(this.workers[w], { ...base, eps: slice, pairBase: a, curiosity: settings.curiosity }, mine));
+    }
+    const probeTask = tasks.find((t) => t.pair === -1);
+    const probeWorker = this.workers[(mind.rounds + 1) % W];
+    jobs.push(this.run(probeWorker, { ...base, eps: new Float32Array(0), curiosity: settings.curiosity }, [probeTask]));
+
+    // Every so often, test how well each practiced card is obeyed.
+    const obeyDue = base.rotation.length && (mind.rounds % 12 === 0 || !this.lastObey);
+    if (obeyDue) {
+      const ot = planObedience(partners, base.rotation, OBEY_SEEDS, base.places);
+      ot.forEach((t, i) => jobs.push(this.run(this.workers[i % W], { ...base, eps: new Float32Array(0), curiosity: settings.curiosity }, [t])));
+    }
+
+    const results = (await Promise.all(jobs)).flat();
+    if (!this.running && !this.forceApply) return;
+    const plus = new Array(pairs), minus = new Array(pairs);
+    let probe = null;
+    const obey = [];
+    for (const r of results) {
+      if (r.sign === 1) plus[r.pair] = r.bouts;
+      else if (r.sign === -1) minus[r.pair] = r.bouts;
+      else if (r.pair === -1) probe = r;
+      else if (r.pair === -2) obey.push(r);
+    }
+    const ranks = shapeScores(plus, minus);
+    const moved = esUpdate(theta, mind.opt, eps, pairs, ranks, { ...settings, frozen });
+    mind.rounds += 1;
+    mind.trainedWith = { weapon: s.vessel.loadout.weapon, spell: s.vessel.loadout.spell };
+    this.boutsTried += pairs * 2 * settings.bouts;
+
+    const experiments = results.filter((r) => r.sign !== 0);
+    const lesson = lessonFor(experiments);
+    const skills = readSkills(probe.stats);
+    const point = {
+      r: mind.rounds,
+      fit: +probe.fitness.toFixed(2),
+      dealt: +skills.dealtPerMin.toFixed(0),
+      taken: +skills.takenPerMin.toFixed(0),
+    };
+    s.history.push(point);
+    if (s.history.length > 1200) {
+      // Keep the curve light: thin out the older half.
+      const keep = s.history.slice(-600);
+      const old = s.history.slice(0, -600).filter((_, i) => i % 2 === 0);
+      s.history = [...old, ...keep];
+    }
+    if (obey.length) this.lastObey = { round: mind.rounds, results: obey };
+
+    this.app.save(true);
+    this.emit('round', {
+      round: mind.rounds, probe, skills, lesson, moved,
+      experiments: experiments.map((r) => ({ pair: r.pair, sign: r.sign, fitness: r.fitness })),
+      obey: obey.length ? this.lastObey : null,
+    });
+  }
+}

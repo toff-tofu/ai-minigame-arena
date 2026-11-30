@@ -1,0 +1,129 @@
+// Saves the vessel, its mind, the training setup and echoes in this browser.
+
+import { DEFAULT_LOOK, DEFAULT_LOADOUT, DEFAULT_PRAISE, CARD_TEMPLATES, MAX_CARDS } from './sim/constants.js';
+import { createMind, encodeParams, decodeParams, PARAM_COUNT, copyHead } from './sim/brain.js';
+import { DEFAULT_SETTINGS, makeOptimizer } from './sim/es.js';
+import { makeRng } from './sim/rng.js';
+
+const KEY = 'relay.save.v1';
+const NAMES = ['Mossy', 'Bramble', 'Wick', 'Thimble', 'Sorrel', 'Pip', 'Juniper', 'Nettle', 'Clove', 'Ember', 'Fennel', 'Tansy'];
+
+function freshCards() {
+  return CARD_TEMPLATES.slice(0, 3).map((c) => ({ name: c.name, sigil: c.sigil, place: c.place, praise: { ...DEFAULT_PRAISE, ...c.praise }, practice: true }));
+}
+
+export function freshMind(seed = (Math.random() * 2 ** 31) | 0) {
+  const params = createMind(makeRng(seed));
+  return { params, opt: makeOptimizer(PARAM_COUNT), rounds: 0, born: Date.now(), trainedWith: {} };
+}
+
+function freshState() {
+  return {
+    vessel: { name: NAMES[Math.floor(Math.random() * NAMES.length)], look: { ...DEFAULT_LOOK }, loadout: { ...DEFAULT_LOADOUT } },
+    mind: freshMind(),
+    praise: { ...DEFAULT_PRAISE },
+    cards: freshCards(),
+    training: { partners: ['straw'], settings: { ...DEFAULT_SETTINGS }, pace: 'steady' },
+    history: [],
+    echoes: [],
+    record: { wins: 0, losses: 0, draws: 0 },
+    settings: { sound: true, shake: 1 },
+    seenIntro: false,
+  };
+}
+
+function encodeOpt(o) {
+  return { m: encodeParams(o.m), v: encodeParams(o.v), t: o.t };
+}
+function decodeOpt(o) {
+  const m = o && decodeParams(o.m), v = o && decodeParams(o.v);
+  if (!m || !v) return makeOptimizer(PARAM_COUNT);
+  return { m, v, t: o.t || 0 };
+}
+
+export function loadState() {
+  let raw = null;
+  try { raw = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { raw = null; }
+  const s = freshState();
+  if (!raw) return s;
+  try {
+    Object.assign(s.vessel, raw.vessel || {});
+    s.vessel.look = { ...DEFAULT_LOOK, ...(raw.vessel?.look || {}) };
+    s.vessel.loadout = { ...DEFAULT_LOADOUT, ...(raw.vessel?.loadout || {}) };
+    const params = raw.mind?.params && decodeParams(raw.mind.params);
+    if (params) {
+      s.mind = { params, opt: decodeOpt(raw.mind.opt), rounds: raw.mind.rounds || 0, born: raw.mind.born || Date.now(), trainedWith: raw.mind.trainedWith || {} };
+    }
+    s.praise = { ...DEFAULT_PRAISE, ...(raw.praise || {}) };
+    if (Array.isArray(raw.cards)) s.cards = raw.cards.slice(0, MAX_CARDS).map((c) => ({ name: c.name, sigil: c.sigil, place: !!c.place, praise: { ...DEFAULT_PRAISE, ...c.praise }, practice: c.practice !== false }));
+    s.training = { ...s.training, ...(raw.training || {}), settings: { ...DEFAULT_SETTINGS, ...(raw.training?.settings || {}) } };
+    // History only makes sense for the mind it was recorded with.
+    s.history = params && Array.isArray(raw.history) ? raw.history : [];
+    s.echoes = (raw.echoes || []).map((e) => ({ ...e, params: decodeParams(e.params) })).filter((e) => e.params);
+    s.record = { ...s.record, ...(raw.record || {}) };
+    s.settings = { ...s.settings, ...(raw.settings || {}) };
+    s.seenIntro = !!raw.seenIntro;
+  } catch (err) {
+    console.warn('Could not read the saved vessel; starting fresh.', err);
+    return freshState();
+  }
+  return s;
+}
+
+let saveTimer = 0;
+export function saveState(s, soon = false) {
+  const write = () => {
+    saveTimer = 0;
+    const out = {
+      vessel: s.vessel,
+      mind: { params: encodeParams(s.mind.params), opt: encodeOpt(s.mind.opt), rounds: s.mind.rounds, born: s.mind.born, trainedWith: s.mind.trainedWith },
+      praise: s.praise,
+      cards: s.cards,
+      training: s.training,
+      history: s.history.slice(-600),
+      echoes: s.echoes.map((e) => ({ ...e, params: encodeParams(e.params) })),
+      record: s.record,
+      settings: s.settings,
+      seenIntro: s.seenIntro,
+    };
+    try { localStorage.setItem(KEY, JSON.stringify(out)); } catch (err) { console.warn('Saving failed', err); }
+  };
+  if (soon) {
+    if (!saveTimer) saveTimer = setTimeout(write, 1500);
+  } else {
+    if (saveTimer) clearTimeout(saveTimer);
+    write();
+  }
+}
+
+export function resetMind(s) {
+  s.mind = freshMind();
+  s.history = [];
+}
+
+// A new card starts out behaving like the vessel usually does.
+export function seedCardHead(s, cardIndex) {
+  copyHead(s.mind.params, 0, cardIndex + 1);
+  copyHead(s.mind.opt.m, 0, cardIndex + 1);
+  copyHead(s.mind.opt.v, 0, cardIndex + 1);
+}
+
+// Removing a card shifts the later cards' learned heads down one slot.
+export function removeCard(s, index) {
+  s.cards.splice(index, 1);
+  for (const arr of [s.mind.params, s.mind.opt.m, s.mind.opt.v]) {
+    for (let j = index; j < MAX_CARDS - 1; j++) copyHead(arr, j + 2, j + 1);
+    copyHead(arr, 0, MAX_CARDS);
+  }
+}
+
+export function vesselForFight(s) {
+  return {
+    name: s.vessel.name,
+    look: s.vessel.look,
+    loadout: s.vessel.loadout,
+    cards: s.cards.map((c) => ({ name: c.name, sigil: c.sigil, place: !!c.place })),
+    params: encodeParams(s.mind.params),
+    rounds: s.mind.rounds,
+  };
+}

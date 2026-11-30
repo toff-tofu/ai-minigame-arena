@@ -1,0 +1,544 @@
+// The fight simulation. Fixed 60 Hz steps, no rendering, no DOM. The same code
+// runs in the page (to show a bout), in workers (to train at many times real
+// time) and on the server (to referee online fights).
+
+import {
+  DT, ARENA_R, EDGE_R, BODY_R, MAX_HP, MOVE_SPEED, ACCEL, KNOCK_DECAY, TURN_RATE,
+  SPIRIT_MAX, SPIRIT_START, SPIRIT_REGEN, SPIRIT_PER_DMG, ROLL, WEAPONS, SPELLS, CLOAKS,
+} from './constants.js';
+import { makeRng } from './rng.js';
+
+const TAU = Math.PI * 2;
+
+export function wrapAngle(a) {
+  a %= TAU;
+  if (a > Math.PI) a -= TAU;
+  else if (a < -Math.PI) a += TAU;
+  return a;
+}
+export const angleDiff = (a, b) => wrapAngle(a - b);
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+// Closest point on segment ab to point p, written into out.
+export function closestOnSegment(px, py, ax, ay, bx, by, out) {
+  const abx = bx - ax, aby = by - ay;
+  const len2 = abx * abx + aby * aby || 1;
+  const t = clamp(((px - ax) * abx + (py - ay) * aby) / len2, 0, 1);
+  out.x = ax + abx * t;
+  out.y = ay + aby * t;
+  out.t = t;
+  return out;
+}
+
+// Parameter t along p->q where it crosses segment ab, or -1.
+function segmentHit(px, py, qx, qy, ax, ay, bx, by) {
+  const rx = qx - px, ry = qy - py, sx = bx - ax, sy = by - ay;
+  const den = rx * sy - ry * sx;
+  if (Math.abs(den) < 1e-9) return -1;
+  const t = ((ax - px) * sy - (ay - py) * sx) / den;
+  const u = ((ax - px) * ry - (ay - py) * rx) / den;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? t : -1;
+}
+
+// Earliest wall crossing along p->q, as a fraction of the path (1 if clear).
+function wallCut(world, px, py, qx, qy) {
+  let best = 1;
+  for (const w of world.walls) {
+    // Treat the wall as its centre line plus two offset lines for thickness.
+    const nx = -(w.y2 - w.y1) / w.len * (w.thick / 2), ny = (w.x2 - w.x1) / w.len * (w.thick / 2);
+    for (const s of [0, 1, -1]) {
+      const t = segmentHit(px, py, qx, qy, w.x1 + nx * s, w.y1 + ny * s, w.x2 + nx * s, w.y2 + ny * s);
+      if (t >= 0 && t < best) best = t;
+    }
+  }
+  return best;
+}
+
+export function makeFighter(side, spec, x, y, aim) {
+  const loadout = { weapon: 'sword', spell: 'blast', cloak: 'none', ...(spec.loadout || {}) };
+  const cloak = CLOAKS[loadout.cloak] || CLOAKS.none;
+  return {
+    side,
+    name: spec.name || (side === 0 ? 'Vessel' : 'Foe'),
+    look: spec.look || null,
+    loadout,
+    cloak,
+    weapon: WEAPONS[loadout.weapon],
+    spell: SPELLS[loadout.spell],
+    hp: spec.hp ?? MAX_HP,
+    maxHp: spec.hp ?? MAX_HP,
+    x, y, px: x, py: y,
+    vx: 0, vy: 0, // controlled velocity
+    kx: 0, ky: 0, // knockback and lunges, decays on its own
+    aim, // facing angle in radians, 0 = +x, y grows downward
+    st: 'free', // free | attack | roll | cast | dash | hurt | dead
+    stT: 0,
+    atk: { i: 0, phase: 0, t: 0, hitDone: false, buffered: false },
+    cast: { phase: 0, t: 0 },
+    rollDir: { x: 1, y: 0 },
+    dashHit: false,
+    rollCd: 0, spellCd: 0, iframes: 0, stun: 0, flash: 0, burnT: 0,
+    spirit: SPIRIT_START,
+    cmd: -1, // active strategy card, -1 = none
+    mark: null, // { x, y } planted for cards that need a place
+    moveX: 0, moveY: 0, // last intended movement, world frame, for animation
+  };
+}
+
+export function createWorld({ fighters, seed = 1, ring = null, hitstop = true }) {
+  const rng = makeRng(seed);
+  const f = fighters.map((spec, i) => makeFighter(i, spec, spec.x ?? (i ? 160 : -160), spec.y ?? 0, spec.aim ?? (i ? Math.PI : 0)));
+  return {
+    rng,
+    tick: 0,
+    time: 0,
+    fighters: f,
+    hazards: [], // pending blooms
+    walls: [],
+    events: [],
+    ring, // { from, to, start, end } in world seconds, or null for a fixed ring
+    borderR: ring ? ring.from : ARENA_R,
+    burnDps: 12,
+    stop: 0, // hitstop requested this step (seconds); the caller may honor or ignore it
+    useHitstop: hitstop,
+    over: false,
+    winner: -1,
+  };
+}
+
+function emit(world, e) {
+  world.events.push(e);
+}
+
+const hitstopFor = (dmg) => (dmg >= 20 ? 0.13 : dmg >= 12 ? 0.09 : 0.055);
+
+export function applyDamage(world, t, src, dmg, dx, dy, kb, stun, kind) {
+  if (t.st === 'dead' || dmg <= 0) return;
+  t.hp -= dmg;
+  t.flash = 0.13;
+  const kbm = t.cloak.kbMul ?? 1;
+  t.kx += dx * kb * kbm;
+  t.ky += dy * kb * kbm;
+  if (stun > 0) {
+    t.stun = stun * (t.cloak.stunMul ?? 1);
+    if (t.st !== 'dead') { t.st = 'hurt'; t.stT = 0; t.atk.buffered = false; }
+  }
+  emit(world, { type: 'hit', by: src ? src.side : -1, to: t.side, dmg, kind, x: t.x, y: t.y, dx, dy, heavy: dmg >= 14 });
+  if (kind !== 'burn' && world.useHitstop) world.stop = Math.max(world.stop, hitstopFor(dmg));
+  if (t.hp <= 0) {
+    t.hp = 0;
+    t.st = 'dead';
+    t.stT = 0;
+    t.vx = t.vy = 0;
+    emit(world, { type: 'ko', who: t.side, by: src ? src.side : -1, x: t.x, y: t.y });
+    if (!world.over) {
+      world.over = true;
+      const other = world.fighters[1 - t.side];
+      world.winner = other.st === 'dead' ? -1 : other.side;
+    }
+  }
+}
+
+// Melee and dash hits respect invulnerability: report a dodge instead.
+function tryHit(world, attacker, target, dmg, dx, dy, kb, stun, kind) {
+  if (target.st === 'dead') return false;
+  if (target.iframes > 0) {
+    emit(world, { type: 'dodge', who: target.side, x: target.x, y: target.y, kind });
+    return false;
+  }
+  applyDamage(world, target, attacker, dmg, dx, dy, kb, stun, kind);
+  if (kind === 'melee' && target.cloak.thorns && attacker.st !== 'dead') {
+    applyDamage(world, attacker, target, target.cloak.thorns, -dx, -dy, 40, 0, 'thorn');
+  }
+  return true;
+}
+
+function canAct(f) {
+  return f.st === 'free' || (f.st === 'attack' && f.atk.phase === 2);
+}
+
+function startAttack(world, f) {
+  f.st = 'attack';
+  f.stT = 0;
+  f.atk.i = 0;
+  f.atk.phase = 0;
+  f.atk.t = 0;
+  f.atk.hitDone = false;
+  f.atk.buffered = false;
+}
+
+function startRoll(world, f, mx, my) {
+  const m = Math.hypot(mx, my);
+  if (m > 0.2) { f.rollDir.x = mx / m; f.rollDir.y = my / m; }
+  else { f.rollDir.x = Math.cos(f.aim); f.rollDir.y = Math.sin(f.aim); }
+  f.st = 'roll';
+  f.stT = 0;
+  f.iframes = ROLL.iframes;
+  f.atk.buffered = false;
+  emit(world, { type: 'roll', who: f.side, x: f.x, y: f.y, dx: f.rollDir.x, dy: f.rollDir.y });
+}
+
+function startCast(world, f) {
+  f.spirit -= f.spell.cost;
+  f.st = 'cast';
+  f.stT = 0;
+  f.cast.phase = 0;
+  f.cast.t = 0;
+  emit(world, { type: 'cast', who: f.side, spell: f.loadout.spell, x: f.x, y: f.y });
+}
+
+function spellReady(f) {
+  return f.spirit >= f.spell.cost && f.spellCd <= 0;
+}
+
+function releaseSpell(world, f) {
+  const sp = f.spell, kind = f.loadout.spell;
+  const ax = Math.cos(f.aim), ay = Math.sin(f.aim);
+  const foe = world.fighters[1 - f.side];
+  if (kind === 'blast') {
+    const x1 = f.x + ax * 22, y1 = f.y + ay * 22;
+    let x2 = x1 + ax * sp.length, y2 = y1 + ay * sp.length;
+    const cut = wallCut(world, x1, y1, x2, y2);
+    x2 = x1 + (x2 - x1) * cut;
+    y2 = y1 + (y2 - y1) * cut;
+    emit(world, { type: 'blast', who: f.side, x1, y1, x2, y2, blocked: cut < 1 });
+    const c = closestOnSegment(foe.x, foe.y, x1, y1, x2, y2, {});
+    if (Math.hypot(foe.x - c.x, foe.y - c.y) <= sp.width / 2 + BODY_R) {
+      if (tryHit(world, f, foe, sp.dmg, ax, ay, sp.kb, 0.3, 'blast')) emit(world, { type: 'spellHit', who: f.side, dmg: sp.dmg });
+    }
+    f.kx -= ax * 140;
+    f.ky -= ay * 140;
+  } else if (kind === 'bloom') {
+    let x = f.x + ax * sp.range, y = f.y + ay * sp.range;
+    const d = Math.hypot(x, y);
+    if (d > EDGE_R) { x *= EDGE_R / d; y *= EDGE_R / d; }
+    world.hazards.push({ type: 'bloom', owner: f.side, x, y, r: sp.radius, t: 0, delay: sp.delay });
+    emit(world, { type: 'bloomMark', who: f.side, x, y, r: sp.radius });
+  } else if (kind === 'wall') {
+    const cx = f.x + ax * sp.range, cy = f.y + ay * sp.range;
+    const px = -ay * sp.length / 2, py = ax * sp.length / 2;
+    const wall = { owner: f.side, x1: cx - px, y1: cy - py, x2: cx + px, y2: cy + py, len: sp.length, thick: sp.thick, t: 0, life: sp.life, id: world.tick * 2 + f.side };
+    const mine = world.walls.filter((w) => w.owner === f.side);
+    if (mine.length >= sp.max) {
+      const old = mine[0];
+      world.walls.splice(world.walls.indexOf(old), 1);
+      emit(world, { type: 'wallFall', x: (old.x1 + old.x2) / 2, y: (old.y1 + old.y2) / 2, id: old.id });
+    }
+    world.walls.push(wall);
+    emit(world, { type: 'wallRise', who: f.side, x: cx, y: cy, id: wall.id });
+    // A wall that rises under the foe throws them out.
+    const c = closestOnSegment(foe.x, foe.y, wall.x1, wall.y1, wall.x2, wall.y2, {});
+    const dd = Math.hypot(foe.x - c.x, foe.y - c.y);
+    if (dd < sp.thick / 2 + BODY_R) {
+      let nx = foe.x - c.x, ny = foe.y - c.y;
+      if (dd < 1e-3) { nx = ax; ny = ay; } else { nx /= dd; ny /= dd; }
+      if (tryHit(world, f, foe, sp.dmg, nx, ny, sp.kb, 0.25, 'wall')) emit(world, { type: 'spellHit', who: f.side, dmg: sp.dmg });
+    }
+  } else if (kind === 'dash') {
+    f.st = 'dash';
+    f.stT = 0;
+    f.dashHit = false;
+    f.iframes = sp.dur + 0.06;
+    f.rollDir.x = ax;
+    f.rollDir.y = ay;
+    emit(world, { type: 'dash', who: f.side, x: f.x, y: f.y, dx: ax, dy: ay });
+  }
+}
+
+// act: { turn | aimAt, mf, mr | mx, my, attack, roll, cast }
+// Minds steer with turn (rotate aim) and mf/mr (forward/right of their aim).
+// Scripted partners and people may pass aimAt (absolute angle) and mx/my (world).
+function control(world, f, act) {
+  const dt = DT;
+  f.stT += dt;
+  if (f.rollCd > 0) f.rollCd -= dt;
+  if (f.spellCd > 0) f.spellCd -= dt;
+  if (f.iframes > 0) f.iframes -= dt;
+  if (f.flash > 0) f.flash -= dt;
+  if (f.st === 'dead') { f.vx = f.vy = 0; return; }
+  f.spirit = Math.min(SPIRIT_MAX, f.spirit + SPIRIT_REGEN * (f.cloak.spiritRegen ?? 1) * dt);
+
+  // Turning speed depends on what the body is busy with.
+  let turnMul = 1;
+  if (f.st === 'attack') turnMul = f.atk.phase < 2 ? 0.25 : 0.6;
+  else if (f.st === 'cast') turnMul = f.cast.phase === 0 ? 0.35 : 0.5;
+  else if (f.st === 'hurt' || f.st === 'dash') turnMul = 0;
+  const maxTurn = TURN_RATE * turnMul * dt;
+  if (act.aimAt !== undefined) f.aim = wrapAngle(f.aim + clamp(angleDiff(act.aimAt, f.aim), -maxTurn, maxTurn));
+  else f.aim = wrapAngle(f.aim + clamp(act.turn || 0, -1, 1) * maxTurn);
+
+  // Intended movement in world space.
+  let mx, my;
+  if (act.mx !== undefined) { mx = act.mx; my = act.my; }
+  else {
+    const c = Math.cos(f.aim), s = Math.sin(f.aim);
+    const a = clamp(act.mf || 0, -1, 1), b = clamp(act.mr || 0, -1, 1);
+    mx = c * a - s * b;
+    my = s * a + c * b;
+  }
+  const mm = Math.hypot(mx, my);
+  if (mm > 1) { mx /= mm; my /= mm; }
+  f.moveX = mx;
+  f.moveY = my;
+
+  const speed = MOVE_SPEED * f.weapon.moveMul * (f.cloak.speedMul ?? 1);
+  let vdx = 0, vdy = 0, steer = true;
+  const rollReady = f.rollCd <= 0;
+
+  switch (f.st) {
+    case 'hurt':
+      f.stun -= dt;
+      if (f.stun <= 0) { f.st = 'free'; f.stT = 0; }
+      break;
+    case 'free':
+      vdx = mx * speed;
+      vdy = my * speed;
+      if (act.roll && rollReady) startRoll(world, f, mx, my);
+      else if (act.cast && spellReady(f)) startCast(world, f);
+      else if (act.attack) startAttack(world, f);
+      break;
+    case 'attack': {
+      const a = f.atk, step = f.weapon.combo[a.i];
+      vdx = mx * speed * f.weapon.slowDuring;
+      vdy = my * speed * f.weapon.slowDuring;
+      a.t += dt;
+      if (a.phase === 0 && a.t >= step.windup) {
+        a.phase = 1;
+        a.t = 0;
+        f.kx += Math.cos(f.aim) * step.lunge;
+        f.ky += Math.sin(f.aim) * step.lunge;
+        emit(world, { type: 'swing', who: f.side, weapon: f.loadout.weapon, combo: a.i, last: a.i === f.weapon.combo.length - 1, x: f.x, y: f.y, aim: f.aim });
+      }
+      if (a.phase === 1) {
+        if (!a.hitDone) meleeCheck(world, f, step);
+        if (a.t >= step.active) {
+          if (!a.hitDone) emit(world, { type: 'whiff', who: f.side });
+          a.phase = 2;
+          a.t = 0;
+        }
+      } else if (a.phase === 2) {
+        if (act.attack && a.i + 1 < f.weapon.combo.length) a.buffered = true;
+        if (act.roll && rollReady) { startRoll(world, f, mx, my); break; }
+        if (a.t >= step.recover) {
+          if (a.buffered) {
+            a.i += 1; a.phase = 0; a.t = 0; a.hitDone = false; a.buffered = false;
+          } else {
+            f.st = 'free';
+            f.stT = 0;
+          }
+        }
+      }
+      break;
+    }
+    case 'roll': {
+      steer = false;
+      const k = 1 - 0.55 * (f.stT / ROLL.dur);
+      const sp = ROLL.speed * (f.cloak.rollDist ?? 1) * k;
+      f.vx = f.rollDir.x * sp;
+      f.vy = f.rollDir.y * sp;
+      if (f.stT >= ROLL.dur) {
+        f.st = 'free';
+        f.stT = 0;
+        f.rollCd = ROLL.cd * (f.cloak.rollCd ?? 1);
+        f.vx *= 0.4;
+        f.vy *= 0.4;
+      }
+      break;
+    }
+    case 'cast': {
+      const c = f.cast, sp = f.spell;
+      vdx = mx * speed * 0.3;
+      vdy = my * speed * 0.3;
+      c.t += dt;
+      if (c.phase === 0 && c.t >= sp.windup) {
+        c.phase = 1;
+        c.t = 0;
+        releaseSpell(world, f);
+        if (f.st === 'dash') { steer = false; break; }
+      } else if (c.phase === 1 && c.t >= sp.recover) {
+        f.st = 'free';
+        f.stT = 0;
+        f.spellCd = sp.cd;
+      }
+      break;
+    }
+    case 'dash': {
+      steer = false;
+      const sp = f.spell;
+      f.vx = f.rollDir.x * sp.speed;
+      f.vy = f.rollDir.y * sp.speed;
+      const foe = world.fighters[1 - f.side];
+      if (!f.dashHit && foe.st !== 'dead' && Math.hypot(foe.x - f.x, foe.y - f.y) < BODY_R * 2.3) {
+        f.dashHit = true;
+        let nx = foe.x - f.x, ny = foe.y - f.y;
+        const d = Math.hypot(nx, ny) || 1;
+        nx = nx / d * 0.6 + f.rollDir.x * 0.4;
+        ny = ny / d * 0.6 + f.rollDir.y * 0.4;
+        if (tryHit(world, f, foe, sp.dmg, nx, ny, sp.kb, 0.25, 'dash')) emit(world, { type: 'spellHit', who: f.side, dmg: sp.dmg });
+      }
+      if (f.stT >= sp.dur) {
+        f.st = 'free';
+        f.stT = 0;
+        f.spellCd = sp.cd;
+        f.vx *= 0.25;
+        f.vy *= 0.25;
+      }
+      break;
+    }
+  }
+
+  if (steer) {
+    const dvx = vdx - f.vx, dvy = vdy - f.vy;
+    const dm = Math.hypot(dvx, dvy), lim = ACCEL * dt;
+    if (dm > lim) { f.vx += dvx / dm * lim; f.vy += dvy / dm * lim; }
+    else { f.vx = vdx; f.vy = vdy; }
+  }
+}
+
+function meleeCheck(world, f, step) {
+  const t = world.fighters[1 - f.side];
+  if (t.st === 'dead') return;
+  const w = f.weapon;
+  const dx = t.x - f.x, dy = t.y - f.y;
+  const d = Math.hypot(dx, dy);
+  let inArc = false;
+  if (d <= w.reach + BODY_R) {
+    const off = Math.abs(angleDiff(Math.atan2(dy, dx), f.aim));
+    inArc = off <= w.arc / 2 || d < BODY_R * 1.6;
+  }
+  let dmg = step.dmg;
+  if (!inArc && step.quake) {
+    // The hammer finisher's shockwave catches anyone near the impact point.
+    const ix = f.x + Math.cos(f.aim) * w.reach * 0.7, iy = f.y + Math.sin(f.aim) * w.reach * 0.7;
+    if (Math.hypot(t.x - ix, t.y - iy) <= step.quake + BODY_R) { inArc = true; dmg = Math.round(step.dmg * 0.55); }
+  }
+  if (step.quake && f.atk.t <= DT * 1.01) {
+    emit(world, { type: 'quake', who: f.side, x: f.x + Math.cos(f.aim) * w.reach * 0.7, y: f.y + Math.sin(f.aim) * w.reach * 0.7, r: step.quake });
+  }
+  if (!inArc) return;
+  if (wallCut(world, f.x, f.y, t.x, t.y) < 1) {
+    f.atk.hitDone = true;
+    emit(world, { type: 'clang', who: f.side, x: (f.x + t.x) / 2, y: (f.y + t.y) / 2 });
+    return;
+  }
+  f.atk.hitDone = true;
+  const nd = d || 1;
+  if (tryHit(world, f, t, dmg, dx / nd, dy / nd, step.kb, step.stun, 'melee')) {
+    f.spirit = Math.min(SPIRIT_MAX, f.spirit + dmg * SPIRIT_PER_DMG);
+  }
+}
+
+function physics(world) {
+  const dt = DT;
+  const fs = world.fighters;
+  const decay = Math.exp(-KNOCK_DECAY * dt);
+  const c = { x: 0, y: 0, t: 0 };
+  for (const f of fs) {
+    f.px = f.x;
+    f.py = f.y;
+    f.x += (f.vx + f.kx) * dt;
+    f.y += (f.vy + f.ky) * dt;
+    f.kx *= decay;
+    f.ky *= decay;
+    // Trees at the edge of the clearing.
+    const d = Math.hypot(f.x, f.y);
+    if (d > EDGE_R) {
+      const nx = f.x / d, ny = f.y / d;
+      f.x = nx * EDGE_R;
+      f.y = ny * EDGE_R;
+      const vr = f.vx * nx + f.vy * ny, kr = f.kx * nx + f.ky * ny;
+      if (vr > 0) { f.vx -= vr * nx; f.vy -= vr * ny; }
+      if (kr > 0) { f.kx -= kr * nx * 1.5; f.ky -= kr * ny * 1.5; }
+    }
+    // Walls are solid.
+    for (const w of world.walls) {
+      closestOnSegment(f.x, f.y, w.x1, w.y1, w.x2, w.y2, c);
+      const ox = f.x - c.x, oy = f.y - c.y;
+      const od = Math.hypot(ox, oy), min = w.thick / 2 + BODY_R;
+      if (od < min) {
+        const nx = od > 1e-4 ? ox / od : -(w.y2 - w.y1) / w.len, ny = od > 1e-4 ? oy / od : (w.x2 - w.x1) / w.len;
+        f.x = c.x + nx * min;
+        f.y = c.y + ny * min;
+        const vn = f.vx * nx + f.vy * ny, kn = f.kx * nx + f.ky * ny;
+        if (vn < 0) { f.vx -= vn * nx; f.vy -= vn * ny; }
+        if (kn < 0) { f.kx -= kn * nx; f.ky -= kn * ny; }
+        if (f.st === 'dash') { f.stT = f.spell.dur; }
+      }
+    }
+  }
+  // Bodies push each other unless one of them is rolling or dashing through.
+  const a = fs[0], b = fs[1];
+  if (a.st !== 'dead' && b.st !== 'dead' && a.st !== 'roll' && b.st !== 'roll' && a.st !== 'dash' && b.st !== 'dash') {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const d = Math.hypot(dx, dy), min = BODY_R * 2;
+    if (d < min && d > 1e-4) {
+      const push = (min - d) / 2, nx = dx / d, ny = dy / d;
+      a.x -= nx * push; a.y -= ny * push;
+      b.x += nx * push; b.y += ny * push;
+    }
+  }
+}
+
+function hazards(world) {
+  for (let i = world.hazards.length - 1; i >= 0; i--) {
+    const h = world.hazards[i];
+    h.t += DT;
+    if (h.t >= h.delay) {
+      world.hazards.splice(i, 1);
+      emit(world, { type: 'bloomErupt', who: h.owner, x: h.x, y: h.y, r: h.r });
+      const t = world.fighters[1 - h.owner];
+      const dx = t.x - h.x, dy = t.y - h.y, d = Math.hypot(dx, dy);
+      if (d <= h.r + BODY_R * 0.5 && t.st !== 'dead') {
+        const sp = SPELLS.bloom, src = world.fighters[h.owner];
+        const nx = d > 1 ? dx / d : 1, ny = d > 1 ? dy / d : 0;
+        if (tryHit(world, src, t, sp.dmg, nx, ny, sp.kb, 0.35, 'bloom')) emit(world, { type: 'spellHit', who: h.owner, dmg: sp.dmg });
+      }
+    }
+  }
+  for (let i = world.walls.length - 1; i >= 0; i--) {
+    const w = world.walls[i];
+    w.t += DT;
+    if (w.t >= w.life) {
+      world.walls.splice(i, 1);
+      emit(world, { type: 'wallFall', x: (w.x1 + w.x2) / 2, y: (w.y1 + w.y2) / 2, id: w.id });
+    }
+  }
+}
+
+function ring(world) {
+  const r = world.ring;
+  if (r) {
+    const k = clamp((world.time - r.start) / Math.max(1e-3, r.end - r.start), 0, 1);
+    world.borderR = r.from + (r.to - r.from) * k;
+  }
+  for (const f of world.fighters) {
+    if (f.st === 'dead') continue;
+    if (Math.hypot(f.x, f.y) > world.borderR) {
+      f.burnT += DT;
+      while (f.burnT >= 0.25 && f.st !== 'dead') {
+        f.burnT -= 0.25;
+        applyDamage(world, f, null, world.burnDps * 0.25, 0, 0, 0, 0, 'burn');
+      }
+    } else {
+      f.burnT = Math.max(0, f.burnT - DT);
+    }
+  }
+}
+
+// Advance one 1/60 s step. actions[i] steers fighter i.
+export function step(world, actions) {
+  world.events.length = 0;
+  world.stop = 0;
+  const fs = world.fighters;
+  for (let i = 0; i < fs.length; i++) control(world, fs[i], actions[i] || {});
+  physics(world);
+  hazards(world);
+  ring(world);
+  world.tick += 1;
+  world.time += DT;
+  return world.events;
+}
+
+export function isThreatening(f) {
+  return (f.st === 'attack' && f.atk.phase < 2) || (f.st === 'cast' && f.cast.phase === 0) || f.st === 'dash';
+}
