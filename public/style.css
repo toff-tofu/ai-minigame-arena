@@ -846,3 +846,12 @@ details > * + * { margin-top: 10px; }
 .xp-gain { color: var(--bone-dim); }
 .xp-gain b { color: var(--candle); font: 700 20px/1 var(--display); }
 .arena-pick { flex-wrap: wrap; }
+
+/* A live dot on Train while the mind trains in the background. */
+.path a.training .medal { position: relative; }
+.path a.training .medal::after {
+  content: ''; position: absolute; right: -2px; top: -2px; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--wisp); box-shadow: 0 0 0 2px #1b1321, 0 0 8px var(--wisp); animation: train-pulse 1.6s ease-in-out infinite;
+}
+@keyframes train-pulse { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .path a.training .medal::after { animation: none; } }

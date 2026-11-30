@@ -94,8 +94,11 @@ export class Trainer {
         count = 0;
         lastT = now;
       }
-      const delay = PACE_DELAY[this.app.state.training.pace] ?? 120;
-      await new Promise((r) => setTimeout(r, delay));
+      // The pause only exists so the sandbox is watchable. Hidden tabs throttle
+      // timers to once a second or slower, so skip it when nobody is looking;
+      // the wait on the workers' replies still lets the page breathe.
+      const delay = document.hidden ? 0 : PACE_DELAY[this.app.state.training.pace] ?? 120;
+      if (delay) await new Promise((r) => setTimeout(r, delay));
     }
   }
 

@@ -89,6 +89,8 @@ export class TrainScreen {
     this.reflexFilter = 'all';
     this.build();
     this.trainer.on((type, data) => this.onTrainer(type, data));
+    // Catch up on what happened while the tab was hidden.
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && this.active) { this.renderProgress(); this.renderAdvice(); } });
   }
 
   get s() { return this.app.state; }
@@ -503,7 +505,7 @@ export class TrainScreen {
       this.lastRound = data;
       this.app.refreshChip();
       if (this.world) this.updateTag();
-      if (this.active) this.renderProgress();
+      if (this.active && !document.hidden) this.renderProgress();
     }
   }
 
@@ -951,10 +953,8 @@ export class TrainScreen {
     $('#sandbox-hint').hidden = this.s.mind.rounds > 0 || this.trainer.running;
   }
 
-  leave() {
-    this.active = false;
-    this.trainer.stop();
-  }
+  // Training carries on while you look at Draft or Fight.
+  leave() { this.active = false; }
 
   resizeCanvases() {
     this.arena.resize();

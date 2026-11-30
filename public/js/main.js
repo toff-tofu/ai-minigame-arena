@@ -122,10 +122,16 @@ soundBtn.addEventListener('click', () => {
 });
 
 window.addEventListener('beforeunload', () => saveState(state));
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) return;
-  app.trainer.stop();
-  saveState(state);
+// Training keeps going in a hidden tab; only save so nothing is lost if it closes.
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveState(state); });
+
+// Show that training is still going while you are on another screen or tab.
+const trainLink = $('.path a[data-screen="train"]');
+app.trainer.on((type) => {
+  if (type === 'state') trainLink.classList.toggle('training', app.trainer.running);
+  if (type === 'state' || type === 'round') {
+    document.title = app.trainer.running ? `Relay, training: ${fmt(state.mind.rounds)} rounds` : 'Relay';
+  }
 });
 
 app.refreshChip();
