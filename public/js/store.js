@@ -33,7 +33,7 @@ function freshState() {
     echoes: [],
     record: { wins: 0, losses: 0, draws: 0 },
     progress: { xp: 0 },
-    settings: { sound: true, shake: 1, autoQueue: true, autoPlay: true, queueMode: 'duel', arena: 'grove' },
+    settings: { sound: true, shake: 1, autoQueue: true, queueMode: 'duel', arena: 'grove' },
     seenIntro: false,
   };
 }

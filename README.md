@@ -28,7 +28,7 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 - **Strict rules.** Hard limits the mind can never break, in training or fights: never swing, swing only in reach, cast only on target, roll only to dodge, lock on the foe, never back off, never close in, stay by the marker, never enter the dark.
 - **Playbook.** Up to four strategy cards, each with its own goals, rules and output head in the network. A card's marker can go to a spot you pick, where the vessel stands, the center, behind the foe, or the dark behind the foe.
 - **Advice.** When the mind struggles, a note suggests a one-click fix.
-- **Views.** A learning curve (score, plus damage dealt and taken), the live network, a reflex grid you can edit by dragging, scrolling or the arrow keys, card drills that check obedience, and an Echoes shelf of frozen minds you can spar with, test against, rename or bring back. An echo is kept automatically every 1,000 rounds.
+- **Views.** A learning curve (score, plus damage dealt and taken), the live network, a reflex grid you can edit by dragging, Option-scrolling or the arrow keys, card drills that check obedience, and an Echoes shelf of frozen minds you can spar with, test against, rename or bring back. An echo is kept automatically every 1,000 rounds.
 
 **Fight.** One life each, a ring of darkness that starts closing at 30 seconds, and a 120-second limit with sudden death on a tie.
 

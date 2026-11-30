@@ -94,10 +94,8 @@ export class Trainer {
         count = 0;
         lastT = now;
       }
-      // The pause only exists so the sandbox is watchable. Hidden tabs throttle
-      // timers to once a second or slower, so skip it when nobody is looking;
-      // the wait on the workers' replies still lets the page breathe.
-      const delay = document.hidden ? 0 : PACE_DELAY[this.app.state.training.pace] ?? 120;
+      // A short pause between rounds keeps the sandbox watchable and the machine cool.
+      const delay = PACE_DELAY[this.app.state.training.pace] ?? 120;
       if (delay) await new Promise((r) => setTimeout(r, delay));
     }
   }
@@ -172,9 +170,7 @@ export class Trainer {
   // the pace decides how much of the machine training takes.
   activeWorkers(pool) {
     const pace = this.app.state.training.pace;
-    let k = pace === 'full' ? pool.length : pace === 'watch' ? 1 : Math.min(2, pool.length);
-    // In a hidden tab there is no pause between rounds, so use fewer workers instead.
-    if (document.hidden && pace !== 'full') k = Math.min(k, 2);
+    const k = pace === 'full' ? pool.length : pace === 'watch' ? 1 : Math.min(2, pool.length);
     return pool.slice(0, Math.max(1, k));
   }
 

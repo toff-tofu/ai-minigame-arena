@@ -322,6 +322,8 @@ function startMatch(sides, mode, entries = []) {
 // changes shrink with every rated fight against them in the last day.
 const REPEAT_WINDOW = 24 * 3600 * 1000;
 const repeatFactor = (n) => Math.max(0.1, 0.6 ** n);
+const LOSS_SHARE = 0.5;
+const RANK_SCALE = 3;
 
 function recentMeetings(p, oppIds, now) {
   const met = p.met || {};
@@ -355,8 +357,11 @@ function settle(m) {
     const st = r.stats[side];
     const score = r.winner < 0 ? 0.5 : r.winner === c.team ? 1 : 0;
     const expect = 1 / (1 + 10 ** ((avg[1 - c.team] - avg[c.team]) / 400));
-    const k = p.fights < 10 ? 40 : 24;
-    const delta = m.rated ? Math.round(k * (score - expect) * repeatFactor(repeats[side])) : 0;
+    // Ranked swings are tripled: 120 while a player is new, then 72.
+    const k = (p.fights < 10 ? 40 : 24) * RANK_SCALE;
+    // Losses cost half as much as the same result would otherwise take.
+    const raw = k * (score - expect) * repeatFactor(repeats[side]);
+    const delta = m.rated ? Math.round(raw < 0 ? raw * LOSS_SHARE : raw) : 0;
     p.rating += delta;
     p.best = Math.max(p.best, p.rating);
     p.fights += 1;

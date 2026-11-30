@@ -144,7 +144,7 @@
             <div class="tab-panel" data-panel="reflex" hidden>
               <div class="reflex-wrap">
                 <div class="reflex-head">
-                  <p>Reflexes wire each sense straight to each action, on top of the deeper network. Drag a cell up or down, or scroll over it, to change its weight. Double-click to clear it. Training keeps adjusting them.</p>
+                  <p>Reflexes wire each sense straight to each action, on top of the deeper network. Drag a cell up or down, or hold Option (Alt) and scroll over it, to change its weight. Double-click to clear it. Training keeps adjusting them.</p>
                   <div class="seg" role="group" aria-label="Show senses about" id="reflex-filter"></div>
                 </div>
                 <div class="reflex-scroll" tabindex="0" role="region" aria-label="Reflex weights">
@@ -243,7 +243,6 @@
             </div>
             <p class="gate-line" id="gate-line" role="status"></p>
             <label class="toggle auto-toggle"><input type="checkbox" id="opt-autoqueue"><span>Look for fights whenever Relay is open</span></label>
-            <label class="toggle auto-toggle"><input type="checkbox" id="opt-autoplay"><span>Autoplay: let its mind call the cards</span></label>
           </section>
 
           <section class="party frame" aria-labelledby="party-title">
@@ -295,7 +294,6 @@
         <div class="callout" id="callout" aria-live="polite"></div>
         <p class="target-hint" id="target-hint" role="status"></p>
         <div class="commands" id="commands" aria-label="Strategy cards"></div>
-        <button class="autoplay-btn" id="autoplay-toggle" type="button" aria-pressed="true" title="When on, the vessel imagines each card a few seconds ahead and calls the best one. Picking a card yourself pauses it for a few seconds."><span>Autoplay <b>on</b></span><small>It calls the cards</small></button>
         <button class="btn btn-quiet leave" id="leave-match" type="button">Leave</button>
         <div class="result" id="result" hidden></div>
       </div>

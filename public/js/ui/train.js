@@ -89,8 +89,15 @@ export class TrainScreen {
     this.reflexFilter = 'all';
     this.build();
     this.trainer.on((type, data) => this.onTrainer(type, data));
-    // Catch up on what happened while the tab was hidden.
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && this.active) { this.renderProgress(); this.renderAdvice(); } });
+    // Training pauses while the browser tab is hidden and picks up again on return.
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        if (this.trainer.running) { this.resumeOnShow = true; this.trainer.stop(); }
+      } else if (this.resumeOnShow && this.active) {
+        this.resumeOnShow = false;
+        this.trainer.start();
+      }
+    });
   }
 
   get s() { return this.app.state; }
@@ -830,7 +837,8 @@ export class TrainScreen {
         cell.addEventListener('pointermove', (e) => { if (dragging) set(startV + (startY - e.clientY) * 0.03); });
         cell.addEventListener('pointerup', () => { dragging = false; this.app.save(true); });
         cell.addEventListener('pointercancel', () => { dragging = false; this.app.save(true); });
-        cell.addEventListener('wheel', (e) => { e.preventDefault(); set(this.s.mind.params[idx] - Math.sign(e.deltaY) * 0.1); this.app.save(true); }, { passive: false });
+        // Plain scrolling moves the grid; Option/Alt + scroll changes the weight.
+        cell.addEventListener('wheel', (e) => { if (!e.altKey) return; e.preventDefault(); set(this.s.mind.params[idx] - Math.sign(e.deltaY) * 0.1); this.app.save(true); }, { passive: false });
         cell.addEventListener('keydown', (e) => {
           const d = e.key === 'ArrowUp' ? 0.1 : e.key === 'ArrowDown' ? -0.1 : 0;
           if (d) { e.preventDefault(); set(this.s.mind.params[idx] + d); this.app.save(true); }
@@ -958,8 +966,12 @@ export class TrainScreen {
     $('#sandbox-hint').hidden = this.s.mind.rounds > 0 || this.trainer.running;
   }
 
-  // Training carries on while you look at Draft or Fight.
-  leave() { this.active = false; }
+  // Training only runs while you are on this screen.
+  leave() {
+    this.active = false;
+    this.resumeOnShow = false;
+    this.trainer.stop();
+  }
 
   resizeCanvases() {
     this.arena.resize();
