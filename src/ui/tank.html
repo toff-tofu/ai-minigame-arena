@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Relay • Tank Arena</title>
+    <link rel="stylesheet" href="/ui/tank.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand"><b class="mark">▰</b> RELAY <span>/</span> <small>TANK ARENA</small></div>
+      <div class="right"><span id="online"></span><button id="accountButton">Pilot account</button></div>
+    </header>
+    <main>
+      <nav aria-label="Stages">
+        <button data-stage="hangar">Hangar</button><button data-stage="training">Training</button
+        ><button data-stage="dueling">Dueling</button>
+      </nav>
+      <section class="intro">
+        <div>
+          <h1 id="title">Hangar</h1>
+          <p id="subtitle">Fit your chassis before taking it onto the range.</p>
+        </div>
+        <div class="stats">
+          <div><small>BOT TIER</small><strong id="tier">1</strong></div>
+          <div><small>DUEL XP</small><strong id="xp">0</strong></div>
+          <div title="Wins plus half of draws, as a percentage of completed duels">
+            <small>DUEL SKILL</small><strong id="skill">—</strong>
+          </div>
+        </div>
+      </section>
+      <p role="status" id="status"></p>
+      <section id="hangar" class="panels">
+        <article>
+          <div class="panelhead">
+            <h2>Chassis</h2>
+            <span>4 mount nodes</span>
+          </div>
+          <div class="bench">
+            <div class="machine">
+              <i class="track left"></i><i class="track righttrack"></i><i class="hull"></i
+              ><i class="turret"></i>
+              <div id="mounts"></div>
+            </div>
+          </div>
+          <div class="energy"><strong id="energy"></strong><meter id="meter" min="0" max="8"></meter></div>
+        </article>
+        <aside>
+          <h2>Component rack</h2>
+          <p>Drag a component onto a node, or select it and tap a node.</p>
+          <div id="rack"></div>
+          <button id="remove" class="dropzone">Remove component</button>
+          <p>Drag a fitted piece here, or select Remove and tap its node.</p>
+        </aside>
+      </section>
+      <section id="training" hidden class="panels">
+        <article>
+          <div class="panelhead">
+            <h2>Calibration Range</h2>
+            <span>Practice arena</span>
+          </div>
+          <canvas
+            id="rangeCanvas"
+            tabindex="0"
+            aria-label="Training range. Use arrow keys to select a cell and Enter to confirm."
+          ></canvas>
+          <p class="legend">Mint · your tank &nbsp; / &nbsp; Amber · target dummy</p>
+        </article>
+        <aside>
+          <h2>Training goals</h2>
+          <p>Pick an action and complete its goal to teach your bot the command.</p>
+          <div id="lessons"></div>
+          <p id="hint"></p>
+        </aside>
+      </section>
+      <section id="dueling" hidden>
+        <div id="lobby" class="panels">
+          <article class="lobbycard">
+            <h2>Online duel</h2>
+            <p>Command your tank against another pilot in one of three arenas.</p>
+            <button id="random" class="primary">Find opponent</button
+            ><button id="friend">Create friend room</button>
+            <form id="joinForm">
+              <input
+                id="code"
+                maxlength="8"
+                placeholder="Friend room code"
+                aria-label="Friend room code"
+                required
+              /><button>Join</button>
+            </form>
+          </article>
+          <aside>
+            <h2>Duel rules</h2>
+            <p>
+              Each tank starts with 100 hull. Cover blocks shots. Use commands learned on the range with
+              components fitted in your hangar.
+            </p>
+            <p>
+              One minute without a successful command forfeits the duel. Both pilots idle together results in
+              a draw.
+            </p>
+            <p>Each result awards 1 XP. Duel skill is your win percentage, with half credit for draws.</p>
+          </aside>
+        </div>
+        <div id="waiting" hidden>
+          <h2 id="waitText"></h2>
+          <button id="widen" hidden>Widen search</button><button id="cancel">Leave queue</button>
+        </div>
+        <div id="fight" hidden class="panels">
+          <article>
+            <div class="panelhead">
+              <h2 id="mapName"></h2>
+              <span id="afk"></span>
+            </div>
+            <canvas
+              id="battleCanvas"
+              tabindex="0"
+              aria-label="Duel arena. Use arrow keys to select a cell and Enter to confirm."
+            ></canvas>
+            <div id="health"></div>
+          </article>
+          <aside>
+            <h2 id="result">Commands</h2>
+            <div id="commands"></div>
+            <p id="duelHint"></p>
+            <button id="leave">Concede duel</button>
+          </aside>
+        </div>
+        <details>
+          <summary>Recent duels</summary>
+          <div id="history"></div>
+        </details>
+      </section>
+    </main>
+    <dialog id="account">
+      <h2>Pilot account</h2>
+      <p id="identity"></p>
+      <a id="login" href="/auth/google">Sign in with Google</a>
+      <form id="nameForm" hidden>
+        <label>Public username <input id="name" required minlength="3" maxlength="20" /></label
+        ><button>Save username</button>
+      </form>
+      <button id="logout" hidden>Sign out</button>
+      <p id="accountMsg"></p>
+      <button id="close">Close</button>
+    </dialog>
+    <script type="module" src="/ui/tank.ts"></script>
+  </body>
+</html>
