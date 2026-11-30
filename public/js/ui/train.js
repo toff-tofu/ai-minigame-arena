@@ -10,7 +10,6 @@ import { mindController, SENSES, ACTIONS, LAYOUT, LAYERS, N_IN, N_OUT, reflexInd
 import { spawnPair, partnerSpec, makePartner, makeSchedule, readSkills, scheduleFollower } from '../sim/episode.js';
 import { headRules } from '../sim/rules.js';
 import { DEFAULT_SETTINGS } from '../sim/es.js';
-import { COACH } from '../train/trainer.js';
 import { PARTNERS, PARTNER_ORDER } from '../sim/partners.js';
 import { makeRng } from '../sim/rng.js';
 import { Arena } from '../render/arena.js';
@@ -167,11 +166,7 @@ export class TrainScreen {
     const s = this.s;
     const host = $('#partners');
     host.innerHTML = '';
-    const coached = s.training.coach;
-    const now = this.trainer.partners();
-    $('#partners-note').textContent = coached
-      ? `The coach is choosing: right now ${COACH[Math.min(COACH.length - 1, s.training.coachStage || 0)].name}. Echoes you tick still join in. Turn the coach off under How it learns to choose yourself.`
-      : 'Bouts are drawn from every partner you pick. Start with the straw dummy until it can walk, aim and swing.';
+    $('#partners-note').textContent = 'Bouts are drawn from every partner you pick. Start with the straw dummy until it can walk, aim and swing, then add tougher ones.';
     const items = PARTNER_ORDER.map((k) => ({ id: k, name: PARTNERS[k].name, title: PARTNERS[k].blurb, art: partnerArt(k, s) }));
     for (const e of s.echoes) {
       items.push({
@@ -181,34 +176,22 @@ export class TrainScreen {
     }
     for (const it of items) {
       const isEcho = it.id.startsWith('echo:');
-      const locked = coached && !isEcho;
       const b = tarotButton({
-        w: 62, h: 88, label: it.name, title: locked ? `${it.title} The coach picks this one for now.` : it.title, role: 'checkbox', accent: isEcho ? WISP : BLOOD,
-        selected: locked ? now.includes(it.id) : s.training.partners.includes(it.id), art: it.art,
+        w: 62, h: 88, label: it.name, title: it.title, role: 'checkbox', accent: isEcho ? WISP : BLOOD,
+        selected: s.training.partners.includes(it.id), art: it.art,
         onClick: () => {
-          if (locked) { toast('The coach is choosing sparring partners. Turn it off under How it learns to pick them yourself.'); return; }
           const list = s.training.partners;
           const i = list.indexOf(it.id);
-          if (i >= 0) { if (list.length > 1 || coached) list.splice(i, 1); else { toast('Keep at least one partner.'); return; } }
+          if (i >= 0) { if (list.length > 1) list.splice(i, 1); else { toast('Keep at least one partner.'); return; } }
           else list.push(it.id);
           b.setSelected(list.includes(it.id));
           this.app.save(true);
         },
       });
-      if (locked) b.classList.add('coached');
       host.append(b);
     }
-    this.paintCoach();
+    this.partnersDirty = false;
   }
-
-  paintCoach() {
-    const t = this.s.training;
-    const i = Math.min(COACH.length - 1, t.coachStage || 0);
-    $('#coach-line').innerHTML = t.coach
-      ? `Coach: sparring with <b>${COACH[i].name}</b>, step ${i + 1} of ${COACH.length}`
-      : 'You are choosing the sparring partners.';
-  }
-
 
   buildPraise() {
     const s = this.s;
@@ -387,11 +370,6 @@ export class TrainScreen {
     const bind = (id, get, set) => { const box = $(id); box.checked = get(); box.onchange = () => { set(box.checked); save(); }; };
     bind('#opt-ring', () => st.ring, (v) => { st.ring = v; });
     bind('#opt-autoecho', () => t.autoEcho, (v) => { t.autoEcho = v; });
-    bind('#opt-coach', () => t.coach, (v) => {
-      t.coach = v;
-      if (!v) t.partners = this.trainer.partners().filter((p) => !p.startsWith('echo:')).concat(t.partners.filter((p) => p.startsWith('echo:')));
-      this.buildPartners();
-    });
     $('#learn-defaults').onclick = () => { Object.assign(st, DEFAULT_SETTINGS); this.buildLearn(); save(); toast('Learning settings are back to their defaults.'); };
   }
 
@@ -447,7 +425,7 @@ export class TrainScreen {
     const spar = el('button', { type: 'button', class: on ? 'on' : '', 'aria-pressed': String(on), text: on ? 'Sparring' : 'Spar' });
     spar.addEventListener('click', () => {
       const list = s.training.partners;
-      if (list.includes(pid)) { if (list.length > 1 || s.training.coach) list.splice(list.indexOf(pid), 1); else { toast('Keep at least one partner.'); return; } } else list.push(pid);
+      if (list.includes(pid)) { if (list.length > 1) list.splice(list.indexOf(pid), 1); else { toast('Keep at least one partner.'); return; } } else list.push(pid);
       this.app.save(true); this.buildPartners(); this.buildEchoes();
     });
     const testB = el('button', { type: 'button', text: 'Test', title: 'Your current mind fights it twelve times', disabled: test === 'running' ? true : undefined });
@@ -513,19 +491,19 @@ export class TrainScreen {
       b.textContent = data ? 'Pause training' : 'Start training';
       b.classList.toggle('running', data);
       $('#sandbox-hint').hidden = data || this.s.mind.rounds > 0;
+      // Advice and new echo cards only change the sidebar while training is paused.
+      if (!data) { this.renderAdvice(); if (this.partnersDirty) this.buildPartners(); }
     } else if (type === 'error') {
       toast(`Training stopped: ${data}`);
-    } else if (type === 'coach') {
-      toast(`The coach thinks it is ready for ${data.name}.`, 4200);
-      this.buildPartners();
     } else if (type === 'echo') {
       if (this.tab === 'echoes') this.buildEchoes();
-      this.buildPartners();
+      // The sidebar holds still while training; the new echo card shows on pause.
+      this.partnersDirty = true;
     } else if (type === 'round') {
       this.lastRound = data;
       this.app.refreshChip();
       if (this.world) this.updateTag();
-      if (this.active) { this.renderProgress(); this.renderAdvice(); this.paintCoach(); }
+      if (this.active) this.renderProgress();
     }
   }
 
@@ -542,7 +520,7 @@ export class TrainScreen {
     if (k.aim < 0.3) notes.push({ id: 'aim', text: 'It rarely points at the foe, so its swings and spells miss.', fix: 'Raise Face the foe', apply: bump('face') });
     if (k.whiffRate > 0.6 && k.hitsPerMin > 0) notes.push({ id: 'whiff', text: `Most of its swings (${Math.round(k.whiffRate * 100)}%) hit air.`, fix: 'Raise Careful swings', apply: bump('care') });
     if (k.outside > 0.06) notes.push({ id: 'ring', text: 'It spends time in the closing dark and burns.', fix: 'Raise Stay inside the ring', apply: bump('inside') });
-    if (k.koRate > 0.85 && partners.every((p) => p === 'straw' || p === 'wander') && !t.coach) notes.push({ id: 'easy', text: 'It beats its partners almost every time. It needs tougher ones.', fix: 'Let the coach choose', apply: () => { t.coach = true; t.coachStage = Math.max(t.coachStage || 0, 2); } });
+    if (k.koRate > 0.85 && partners.every((p) => p === 'straw' || p === 'wander')) notes.push({ id: 'easy', text: 'It beats its partners almost every time. It needs tougher ones.', fix: 'Add the brawler and hexer', apply: () => { for (const p of ['brawler', 'hexer']) if (!t.partners.includes(p)) t.partners.push(p); } });
     if (k.ratio < 0.4 && partners.some((p) => p !== 'straw' && p !== 'wander')) notes.push({ id: 'trades', text: `It takes more damage than it deals (${Math.round(k.ratio * 100)}% of the damage is its own).`, fix: 'Raise Avoid hits and Dodge', apply: () => { bump('hurt', 0.75)(); bump('dodge', 0.75)(); } });
     if (P.spell > 0 && k.spellPerMin < 1 && s.mind.rounds > 120) notes.push({ id: 'spell', text: 'It almost never lands its spell.', fix: 'Raise Spell hits', apply: bump('spell') });
     const h = s.history;
@@ -693,7 +671,7 @@ export class TrainScreen {
     ctx.textAlign = 'left';
     ctx.fillStyle = CANDLE; ctx.fillText('Damage dealt a minute', L + 6, bot.y + 13);
     ctx.fillStyle = '#ef8a99'; ctx.fillText('taken', L + 6 + ctx.measureText('Damage dealt a minute ').width, bot.y + 13);
-    // Where the coach moved on or praise changed: the score jumps there because the test changed.
+    // Where partners or praise changed: the score jumps there because the test changed.
     ctx.font = '11px "Alegreya Sans", sans-serif';
     h.forEach((p, i) => {
       if (!p.note) return;

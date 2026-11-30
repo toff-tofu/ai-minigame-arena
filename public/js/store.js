@@ -28,7 +28,7 @@ function freshState() {
     praise: { ...DEFAULT_PRAISE },
     rules: cleanRules(null),
     cards: freshCards(),
-    training: { partners: ['straw'], settings: { ...DEFAULT_SETTINGS }, pace: 'steady', coach: true, autoEcho: true },
+    training: { partners: ['straw'], settings: { ...DEFAULT_SETTINGS }, pace: 'steady', autoEcho: true },
     history: [],
     echoes: [],
     record: { wins: 0, losses: 0, draws: 0 },
@@ -70,6 +70,15 @@ export function loadState() {
     s.rules = cleanRules(raw.rules);
     if (Array.isArray(raw.cards)) s.cards = raw.cards.slice(0, MAX_CARDS).map(cardFrom);
     s.training = { ...s.training, ...(raw.training || {}), settings: { ...DEFAULT_SETTINGS, ...(raw.training?.settings || {}) } };
+    // The coach is gone: keep the partners it had picked so training carries on the same.
+    if ('coach' in s.training) {
+      const stages = [['straw'], ['straw', 'wander'], ['wander', 'brawler'], ['wander', 'brawler', 'hexer'], ['brawler', 'hexer', 'mirror']];
+      if (s.training.coach) {
+        const picked = stages[Math.min(stages.length - 1, s.training.coachStage || 0)];
+        s.training.partners = [...picked, ...s.training.partners.filter((p) => p.startsWith('echo:'))];
+      }
+      delete s.training.coach; delete s.training.coachStage; delete s.training.coachRounds;
+    }
     // History only makes sense for the mind it was recorded with.
     s.history = params && Array.isArray(raw.history) ? raw.history : [];
     s.echoes = (raw.echoes || []).map((e) => ({ ...e, params: decodeParams(e.params) })).filter((e) => e.params);

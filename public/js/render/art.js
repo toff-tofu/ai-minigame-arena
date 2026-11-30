@@ -1205,6 +1205,15 @@ export function drawSigil(ctx, sigil, s, color = BONE) {
     ctx.beginPath(); ctx.moveTo(0, -24); ctx.bezierCurveTo(16, -6, 15, 14, 0, 22); ctx.bezierCurveTo(-15, 14, -16, -6, 0, -24); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(0, -6); ctx.bezierCurveTo(8, 2, 6, 13, 0, 16); ctx.bezierCurveTo(-6, 13, -8, 2, 0, -6); ctx.fill();
     ctx.beginPath(); ctx.moveTo(-14, 24); ctx.lineTo(14, 24); ctx.stroke();
+  } else if (sigil === 'pin') {
+    // Two arrowheads closing on a mark: getting to striking distance.
+    for (const sx of [-1, 1]) {
+      ctx.beginPath(); ctx.moveTo(sx * 24, 0); ctx.lineTo(sx * 9, 0); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(sx * 15, -8); ctx.lineTo(sx * 7, 0); ctx.lineTo(sx * 15, 8); ctx.stroke();
+    }
+    ctx.beginPath(); ctx.arc(0, 0, 3, 0, TAU); ctx.fill();
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(0, -16); ctx.lineTo(0, -10); ctx.moveTo(0, 10); ctx.lineTo(0, 16); ctx.stroke();
   } else {
     ctx.beginPath(); ctx.ellipse(-7, 0, 13, 8.5, 0.6, 0, TAU); ctx.stroke();
     ctx.beginPath(); ctx.ellipse(7, 0, 13, 8.5, -0.6, 0, TAU); ctx.stroke();

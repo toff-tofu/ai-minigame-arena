@@ -164,7 +164,6 @@
         <aside class="train-side">
           <div class="run frame">
             <button class="btn btn-primary btn-big" id="train-toggle" type="button">Start training</button>
-            <p class="coach-line" id="coach-line"></p>
             <div class="run-stats">
               <div><strong id="stat-rounds">0</strong><span>rounds</span></div>
               <div><strong id="stat-rate">0</strong><span>rounds a second</span></div>
@@ -204,8 +203,7 @@
 
           <details>
             <summary>How it learns</summary>
-            <label class="toggle"><input type="checkbox" id="opt-coach"><span>Let the coach pick sparring partners</span></label>
-            <label class="toggle"><input type="checkbox" id="opt-autoecho"><span>Keep an echo every 200 rounds</span></label>
+            <label class="toggle"><input type="checkbox" id="opt-autoecho"><span>Keep an echo every 1,000 rounds</span></label>
             <label class="toggle"><input type="checkbox" id="opt-ring"><span>Practice with the closing ring</span></label>
             <div class="sliders" id="learn-sliders"></div>
             <div class="row">

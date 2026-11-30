@@ -314,8 +314,9 @@ input[type='checkbox']:checked {
 
 /* ------------------------------------------------------------ train */
 
-.train { display: grid; grid-template-columns: minmax(0, 1fr) minmax(330px, 380px); align-items: start; }
-.train-main { display: grid; grid-template-rows: max(300px, calc(100dvh - var(--top) - 292px)) auto auto; min-width: 0; }
+.train { display: grid; grid-template-columns: minmax(0, 1fr) minmax(330px, 380px); height: calc(100dvh - var(--top)); overflow: hidden; }
+/* On wide screens the page never scrolls: the sidebar and the tab panels scroll on their own. */
+.train-main { display: grid; grid-template-rows: minmax(240px, 1fr) auto clamp(220px, 34dvh, 340px); min-width: 0; min-height: 0; }
 .sandbox { position: relative; min-height: 0; }
 .sandbox canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .sandbox-top { position: absolute; left: 16px; right: 16px; top: 14px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; pointer-events: none; }
@@ -345,8 +346,8 @@ input[type='checkbox']:checked {
   clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 7px), 0 100%);
   box-shadow: inset 0 2px 0 var(--wisp);
 }
-.tab-panels { background: linear-gradient(#211929, #1c1523); min-width: 0; margin: 0 10px 10px; container-type: inline-size; }
-.tab-panel { padding: 16px 20px; }
+.tab-panels { background: linear-gradient(#211929, #1c1523); min-width: 0; min-height: 0; margin: 0 10px 10px; container-type: inline-size; overflow: hidden; }
+.tab-panel { height: 100%; padding: 16px 20px; overflow: auto; overscroll-behavior: contain; }
 .progress-grid { display: grid; grid-template-columns: minmax(195px, 0.9fr) minmax(0, 1.3fr) minmax(0, 1.1fr); gap: 20px; }
 .panel-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; }
 .panel-head h3 { font-size: 19px; }
@@ -375,7 +376,9 @@ input[type='checkbox']:checked {
 
 .reflex-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 /* The grid scrolls in its own box so its headers can stick on any screen size. */
-.reflex-scroll { overflow: auto; max-height: min(66vh, 640px); overscroll-behavior: contain; }
+.reflex-wrap:has(.reflex-scroll) { height: 100%; grid-template-rows: auto minmax(0, 1fr); }
+.reflex-scroll { overflow: auto; min-height: 0; overscroll-behavior: contain; }
+.tab-panel[data-panel='reflex'] { overflow: hidden; }
 .reflex-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .reflex-head p { font-size: 13.5px; color: var(--muted); max-width: 80ch; }
 .reflex-grid { display: grid; gap: 2px; font-size: 12.5px; user-select: none; }
@@ -402,7 +405,7 @@ input[type='checkbox']:checked {
 .obey-empty { color: var(--muted); font-size: 14px; max-width: 70ch; }
 
 .train-side {
-  min-width: 0; align-self: stretch; padding: 14px 16px 30px; display: grid; align-content: start; gap: 4px;
+  min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 14px 16px 30px; display: grid; align-content: start; gap: 4px;
   background: linear-gradient(90deg, #170f1c, #1b1321 30px);
   border-left: 1px solid var(--line-strong);
 }
@@ -460,10 +463,6 @@ details > * + * { margin-top: 10px; }
 .link { background: none; border: 0; padding: 0; color: var(--bone-dim); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; font-size: 13px; }
 .link:hover { color: var(--bone); }
 
-.coach-line { font-size: 13.5px; color: var(--bone-dim); text-align: center; }
-.coach-line b { color: var(--candle); font-weight: 700; }
-.tcard.coached { opacity: 0.8; }
-.tcard.coached::after { content: ''; position: absolute; top: 4px; left: 4px; width: 8px; height: 8px; transform: rotate(45deg); background: var(--candle); box-shadow: 0 0 6px var(--candle); }
 
 .advice { display: grid; gap: 8px; }
 .advice:empty { display: none; }
@@ -751,15 +750,21 @@ details > * + * { margin-top: 10px; }
 @media (max-width: 1100px) {
   .draft { grid-template-columns: 1fr; }
   .draft-stage { position: relative; top: 0; height: clamp(280px, 62dvh, 620px); min-height: 0; order: -1; }
-  .train { grid-template-columns: minmax(0, 1fr); }
-  .train-main { grid-template-rows: clamp(280px, 58dvh, 540px) auto auto; }
-  .tab-panels { min-height: 280px; }
-  .train-side { border-left: 0; border-top: 1px solid var(--line-strong); }
   .lobby { grid-template-columns: 1fr 1fr; grid-template-rows: auto; background: rgba(25, 18, 31, 0.88); }
   .lobby-left { grid-column: 1; }
   .lobby-right { grid-column: 2; }
   .lobby-bottom { grid-column: 1 / -1; grid-row: auto; grid-template-columns: 1fr; }
   .path small { display: none; }
+}
+/* Below this the Train sidebar stacks under the sandbox and the page scrolls. */
+@media (max-width: 860px) {
+  .train { grid-template-columns: minmax(0, 1fr); height: auto; overflow: visible; }
+  .train-main { grid-template-rows: clamp(280px, 58dvh, 540px) auto auto; }
+  .tab-panels { min-height: 280px; overflow: visible; }
+  .tab-panel { height: auto; overflow: visible; }
+  .reflex-wrap:has(.reflex-scroll) { height: auto; }
+  .reflex-scroll { max-height: min(66vh, 640px); }
+  .train-side { overflow: visible; border-left: 0; border-top: 1px solid var(--line-strong); }
 }
 @media (max-width: 720px) {
   :root { --top: 58px; }

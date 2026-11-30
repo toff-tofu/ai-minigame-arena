@@ -9,16 +9,7 @@ import { makeRng } from '../sim/rng.js';
 import { MAX_CARDS, XP } from '../sim/constants.js';
 import { headRules } from '../sim/rules.js';
 
-// The coach moves the mind through partners in order, the way the house rivals
-// were raised: first learn to walk and hit, then to track, then to survive.
-export const COACH = [
-  { partners: ['straw'], name: 'the straw dummy', until: (k, n) => k.koRate >= 0.6 || n >= 70 },
-  { partners: ['straw', 'wander'], name: 'dummies that move', until: (k, n) => (k.koRate >= 0.5 && k.aim > 0.4) || n >= 90 },
-  { partners: ['wander', 'brawler'], name: 'the brawler', until: (k, n) => k.ratio >= 0.5 || n >= 140 },
-  { partners: ['wander', 'brawler', 'hexer'], name: 'the hexer', until: (k, n) => k.ratio >= 0.55 || n >= 160 },
-  { partners: ['brawler', 'hexer', 'mirror'], name: 'its own mirror', until: () => false },
-];
-const AUTO_ECHO_EVERY = 200;
+const AUTO_ECHO_EVERY = 1000;
 
 const PROBE_SEEDS = [101, 202, 303, 404, 505, 606];
 const OBEY_SEEDS = [9001, 9002, 9003, 9004, 9005, 9006];
@@ -132,29 +123,7 @@ export class Trainer {
     const s = this.app.state;
     const ids = new Set(s.echoes.map((e) => `echo:${e.id}`));
     const list = s.training.partners.filter((p) => !p.startsWith('echo:') || ids.has(p));
-    if (s.training.coach) {
-      // The coach picks the scripted partners; echoes you ticked still join in.
-      const stage = COACH[Math.min(COACH.length - 1, s.training.coachStage || 0)];
-      return [...stage.partners, ...list.filter((p) => p.startsWith('echo:'))];
-    }
     return list.length ? list : ['straw'];
-  }
-
-  // Moves the coach on once the mind has mastered its current partners.
-  advanceCoach(skills) {
-    const t = this.app.state.training;
-    if (!t.coach) return;
-    const i = Math.min(COACH.length - 1, t.coachStage || 0);
-    t.coachRounds = (t.coachRounds || 0) + 1;
-    // Judge on a rolling average so one lucky round doesn't count.
-    const avg = this.coachAvg = this.coachAvg || {};
-    for (const k of ['koRate', 'aim', 'ratio']) avg[k] = avg[k] === undefined ? skills[k] : avg[k] * 0.85 + skills[k] * 0.15;
-    if (i < COACH.length - 1 && t.coachRounds >= 12 && COACH[i].until(avg, t.coachRounds)) {
-      t.coachStage = i + 1;
-      t.coachRounds = 0;
-      this.coachAvg = null;
-      this.emit('coach', COACH[i + 1]);
-    }
   }
 
   // Keeps an echo every so often, so there is always something to go back to.
@@ -264,10 +233,7 @@ export class Trainer {
     }
     if (obey.length) this.lastObey = { round: mind.rounds, results: obey };
     this.lastSkills = skills;
-    const stage = s.training.coachStage;
-    this.advanceCoach(skills);
-    if (s.training.coachStage !== stage) point.note = 'coach';
-    else if (this.praiseChanged) point.note = 'praise';
+    if (this.praiseChanged) point.note = 'praise';
     this.praiseChanged = false;
     this.autoEcho();
     this.app.gainXp(XP.round, 'train');
