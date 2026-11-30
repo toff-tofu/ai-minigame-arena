@@ -935,7 +935,7 @@ export class FightScreen {
         : extra.delta !== undefined && this.mode === 'online' && this.matchMode !== 'friendly'
         ? el('p', { class: `delta ${extra.delta >= 0 ? 'up' : 'down'}`, html: `Rating <b>${extra.delta >= 0 ? '+' : '−'}${Math.abs(extra.delta)}</b> to ${this.net.profile?.rating ?? ''}, ${tierOf(this.net.profile?.rating ?? 1000).name}` })
         : null,
-      el('p', { class: 'xp-gain', html: this.lastXp ? `<b>+${this.lastXp} XP</b> toward level ${this.app.level + 1}` : 'No XP: today\'s XP from unrated fights is used up. Rated fights still give XP.' }),
+      el('p', { class: 'xp-gain', html: `<b>+${this.lastXp || 0} XP</b> toward level ${this.app.level + 1}` }),
       el('div', { class: 'result-table', style: `grid-template-columns: 1fr repeat(${cols}, auto)` },
         el('span', { class: 'h' }), ...order.map((i) => el('b', { class: `h${team(i) === myTeam ? ' ally' : ' foe'}`, text: v[i].name })),
         ...row('Damage dealt', (x) => Math.round(x.dealt)),

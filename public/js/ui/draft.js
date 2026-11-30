@@ -102,7 +102,7 @@ export class DraftScreen {
     host.append(
       el('div', { class: 'path-head' }, el('h2', { text: `Level ${lv}` }), el('span', { text: `${fmt(xp - cur)} of ${fmt(next - cur)} XP to level ${lv + 1}` })),
       el('div', { class: 'path-bar' }, el('i', { style: `width:${Math.round(((xp - cur) / (next - cur)) * 100)}%` })),
-      el('p', { class: 'fine', text: 'Earn XP by training (up to 400 a day), fighting, and winning fights. Online fights are worth double.' }),
+      el('p', { class: 'fine', text: 'Earn XP by training, fighting, and winning fights. Online fights are worth double.' }),
     );
     const list = el('ol', { class: 'path-steps' });
     for (const u of UNLOCKS) {

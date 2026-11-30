@@ -20,7 +20,7 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 - Spells: **Blast** fires a long beam. **Bloom** marks the ground and thorns erupt. **Wall** raises stone that blocks steps, cuts and beams. **Dash** is an untouchable ram. **Seekers** looses three wisps that curve after the foe. **Grasp** drags whoever it catches to your feet. **Mend** heals, if nothing interrupts it.
 - Cloaks: **Moth** rolls farther. **Thorn** cuts back. **Ember** refills spirit faster. **Bell** is hard to shove. **Raven** gets spirit back from every dodge. **Bone** blunts hits but walks slower. **Tide** mends slowly when unhurt. **Star** makes spells cheaper. **Ash** shrugs off the closing dark.
 
-**Progress.** Training rounds (up to 400 XP a day), practice fights and online fights earn XP, and winning earns more. Each level unlocks weapons, spells, cloaks, animals, cosmetics or arenas. The path of unlocks sits at the bottom of the Look panel, and your level shows by your name in the top bar.
+**Progress.** Training rounds, practice fights and online fights earn XP, and winning earns more. Each level unlocks weapons, spells, cloaks, animals, cosmetics or arenas. The path of unlocks sits at the bottom of the Look panel, and your level shows by your name in the top bar.
 
 **Train.** A fresh mind knows nothing. Press **Start training** and it begins to experiment: each round it tries dozens of slightly different copies of itself against sparring partners, and the copies that earn more praise pull the mind toward them.
 

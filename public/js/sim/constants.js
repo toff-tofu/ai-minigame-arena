@@ -150,8 +150,7 @@ export const ARENAS = [
 
 // Progression. Everything not in STARTER is earned by reaching a level.
 // XP comes from training rounds, fights, and winning fights.
-// Training and unrated fights (practice, friendly, house rivals) each have a daily cap so they cannot be farmed.
-export const XP = { round: 1, roundCap: 400, practice: 25, practiceWin: 25, practiceCap: 300, online: 50, onlineWin: 50 };
+export const XP = { round: 1, practice: 25, practiceWin: 25, online: 50, onlineWin: 50 };
 export const levelXp = (l) => 50 * (l - 1) * l; // total XP needed to reach level l
 export const levelFor = (xp) => { let l = 1; while (xp >= levelXp(l + 1)) l++; return l; };
 export const STARTER = {
