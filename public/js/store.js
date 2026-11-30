@@ -5,7 +5,7 @@ import { createMind, encodeParams, decodeParams, PARAM_COUNT, copyHead } from '.
 import { DEFAULT_SETTINGS, makeOptimizer } from './sim/es.js';
 import { makeRng } from './sim/rng.js';
 
-const KEY = 'relay.save.v1';
+export const SAVE_KEY = 'relay.save.v1';
 const NAMES = ['Mossy', 'Bramble', 'Wick', 'Thimble', 'Sorrel', 'Pip', 'Juniper', 'Nettle', 'Clove', 'Ember', 'Fennel', 'Tansy'];
 
 export function cardFrom(c) {
@@ -49,7 +49,7 @@ function decodeOpt(o) {
 
 export function loadState() {
   let raw = null;
-  try { raw = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { raw = null; }
+  try { raw = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch { raw = null; }
   const s = freshState();
   if (!raw) return s;
   try {
@@ -94,6 +94,11 @@ export function loadState() {
 }
 
 let saveTimer = 0;
+let backupSave;
+
+export function setProgressBackup(save) {
+  backupSave = save;
+}
 export function saveState(s, soon = false) {
   const write = () => {
     saveTimer = 0;
@@ -111,7 +116,9 @@ export function saveState(s, soon = false) {
       settings: s.settings,
       seenIntro: s.seenIntro,
     };
-    try { localStorage.setItem(KEY, JSON.stringify(out)); } catch (err) { console.warn('Saving failed', err); }
+    const serialized = JSON.stringify(out);
+    try { localStorage.setItem(SAVE_KEY, serialized); } catch (err) { console.warn('Saving failed', err); }
+    backupSave?.(serialized);
   };
   if (soon) {
     if (!saveTimer) saveTimer = setTimeout(write, 4000);

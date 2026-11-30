@@ -1,6 +1,7 @@
 // App shell: loads the save, routes between Draft, Train and Fight, and
 // drives the shared animation loop.
 
+import { initAccount } from './account.js';
 import { loadState, saveState } from './store.js';
 import { initAudio, setSound } from './audio.js';
 import { portrait } from './render/art.js';
@@ -14,6 +15,7 @@ import { TrainScreen } from './ui/train.js';
 import { FightScreen } from './ui/fight.js';
 import { $, $$, toast, fmt } from './ui/widgets.js';
 
+await initAccount();
 const state = loadState();
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -116,6 +118,7 @@ soundBtn.addEventListener('click', () => {
   app.save(true);
 });
 
+document.getElementById('google-signin').addEventListener('click', () => app.save());
 window.addEventListener('beforeunload', () => saveState(state));
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveState(state); });
 

@@ -13,7 +13,11 @@
 </head>
 <body>
   <header class="topbar">
-    <a class="wordmark" href="#draft" aria-label="Relay, back to Draft">Relay</a>
+    <div class="brand">
+      <a class="wordmark" href="#draft" aria-label="Relay, back to Draft">Relay</a>
+      <a class="account-action" id="google-signin" href="/auth/google" hidden>Sign in with Google</a>
+      <button class="account-action" id="google-signout" type="button" hidden>Sign out</button>
+    </div>
     <nav class="path" aria-label="Phases">
       <a href="#draft" data-screen="draft">
         <span class="medal" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M16 4c-6 0-9.5 5-9.5 10.5V27h19V14.5C25.5 9 22 4 16 4z"/><path d="M11.5 15.5c0-3 2-5 4.5-5s4.5 2 4.5 5V20h-9z"/><path d="M13 27v-4M19 27v-4"/></svg></span>
@@ -36,6 +40,7 @@
   </header>
 
   <main>
+    <p class="account-status" id="account-status" role="status" hidden></p>
     <!-- DRAFT -->
     <section class="screen" id="screen-draft" data-screen="draft" hidden>
       <div class="draft">

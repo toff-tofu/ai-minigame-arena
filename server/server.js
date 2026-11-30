@@ -7,6 +7,8 @@ import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { handleAccount, onlineAccount } from './accounts.js';
+import { handleProgress } from './progress.js';
 import { handleUpgrade } from './ws.js';
 import { Match } from '../public/js/sim/match.js';
 import { decodeParams } from '../public/js/sim/brain.js';
@@ -32,6 +34,8 @@ const MIME = {
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://local');
+    if (await handleAccount(req, res, url)) return;
+    if (url.pathname === '/api/account/progress') return await handleProgress(req, res, DATA_DIR);
     if (url.pathname === '/health') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ ok: true, online: clients.size, matches: matches.size, waiting: waitingCounts() }));
@@ -86,7 +90,11 @@ const token = (n) => randomBytes(n).toString('hex');
 function profileFor(id, key) {
   const p = typeof id === 'string' && /^[a-f0-9]{16}$/.test(id) ? ladder[id] : null;
   if (p && p.key === key) return p;
-  const fresh = { id: token(8), key: token(16), name: 'Vessel', look: null, rating: START_RATING, best: START_RATING, wins: 0, losses: 0, draws: 0, kos: 0, dealt: 0, taken: 0, fights: 0, streak: 0, history: [], joined: Date.now() };
+  return createProfile(token(8), token(16));
+}
+
+function createProfile(id, key) {
+  const fresh = { id, key, name: 'Vessel', look: null, rating: START_RATING, best: START_RATING, wins: 0, losses: 0, draws: 0, kos: 0, dealt: 0, taken: 0, fights: 0, streak: 0, history: [], joined: Date.now() };
   ladder[fresh.id] = fresh;
   saveLadder();
   return fresh;
@@ -440,7 +448,8 @@ function onMessage(c, raw) {
       const v = cleanVessel(msg.vessel);
       if (!v) { send(c, { t: 'error', text: 'That vessel could not be read. Train it once and try again.' }); return; }
       c.vessel = v;
-      if (!c.profile || (msg.id && c.profile.id !== msg.id)) c.profile = profileFor(msg.id, msg.key);
+      if (c.account) c.profile = ladder[c.account] ?? createProfile(c.account);
+      else if (!c.profile || (msg.id && c.profile.id !== msg.id)) c.profile = profileFor(msg.id, msg.key);
       c.profile.name = v.name;
       c.profile.look = v.look;
       send(c, { t: 'welcome', id: c.profile.id, key: c.profile.key, profile: publicProfile(c.profile) });
@@ -535,7 +544,7 @@ function onMessage(c, raw) {
 server.on('upgrade', (req, socket) => {
   if (!req.url.startsWith('/ws')) { socket.destroy(); return; }
   handleUpgrade(req, socket, (ws) => {
-    const c = { id: nextId++, ws, vessel: null, profile: null, match: null, side: 0, team: 0, room: null, party: null, lastMatch: null };
+    const c = { id: nextId++, ws, vessel: null, account: onlineAccount(req), profile: null, match: null, side: 0, team: 0, room: null, party: null, lastMatch: null };
     clients.set(c.id, c);
     ws.on('message', (raw) => onMessage(c, raw));
     ws.on('close', () => {

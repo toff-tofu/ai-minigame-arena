@@ -1,0 +1,55 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { accountId, onlineAccount } from './accounts.js';
+import { decodeParams } from '../public/js/sim/brain.js';
+
+const MAX_SAVE_BYTES = 8 * 1024 * 1024;
+
+function readProgress(file) {
+  try { return JSON.parse(readFileSync(file, 'utf8')); }
+  catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+    return { revision: null, save: null };
+  }
+}
+
+export async function handleProgress(req, res, dataDir) {
+  res.setHeader('Cache-Control', 'no-store');
+  const id = accountId(req);
+  if (!id) return res.writeHead(401).end();
+  const dir = join(dataDir, 'progress');
+  const file = join(dir, id + '.json');
+  if (req.method === 'GET') {
+    return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(readProgress(file)));
+  }
+  if (req.method !== 'PUT') return res.writeHead(405, { Allow: 'GET, PUT' }).end();
+  if (!onlineAccount(req)) return res.writeHead(403).end();
+  if (req.headers['content-type'] !== 'application/json') return res.writeHead(415).end();
+
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > MAX_SAVE_BYTES) {
+      req.resume();
+      return res.writeHead(413).end();
+    }
+    chunks.push(chunk);
+  }
+  let save;
+  try {
+    save = JSON.parse(Buffer.concat(chunks).toString());
+    if (!save?.vessel || !save.progress || !decodeParams(save.mind?.params)) return res.writeHead(400).end();
+  } catch {
+    return res.writeHead(400).end();
+  }
+
+  const current = readProgress(file);
+  if ((req.headers['x-relay-save-revision'] || null) !== current.revision) return res.writeHead(409).end();
+  const revision = randomUUID();
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(file + '.tmp', JSON.stringify({ revision, save }), { mode: 0o600 });
+  renameSync(file + '.tmp', file);
+  return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ revision }));
+}

@@ -431,7 +431,7 @@ export class FightScreen {
     const lobby = () => { if (this.app.active === 'fight') this.renderLobby(); };
     switch (m.t) {
       case 'welcome':
-        saveId({ id: m.id, key: m.key });
+        if (m.key) saveId({ id: m.id, key: m.key });
         n.profile = m.profile;
         lobby();
         break;

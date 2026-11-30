@@ -90,6 +90,13 @@ canvas { display: block; }
   background: var(--night); border: 1px solid var(--line-strong);
 }
 .topbar > * { min-width: 0; }
+.brand { display: grid; justify-items: start; }
+.account-action {
+  padding: 0; border: 0; background: none; color: var(--bone);
+  font-size: 12px; line-height: 1.25; text-decoration: underline; cursor: pointer;
+}
+.account-action:hover { color: var(--candle); }
+.account-status { margin: 0; padding: 8px 12px; text-align: center; color: var(--candle); }
 .wordmark {
   font: 900 38px/1 var(--display);
   color: var(--candle);
@@ -793,6 +800,8 @@ details > * + * { margin-top: 10px; }
   .cmd span { width: 55px; font-size: 13px; }
 }
 @media (max-width: 520px) {
+  .path { gap: 2px; }
+  .path a { column-gap: 4px; padding-inline: 4px; }
   .stage-caption h1 { font-size: clamp(36px, 11vw, 52px); }
   .hud { left: 10px; right: 10px; gap: 6px; }
   .hud-side { grid-template-columns: minmax(0, 1fr); gap: 4px; }
