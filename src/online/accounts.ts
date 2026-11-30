@@ -10,6 +10,13 @@ const trainingEpoch = "2026-11-29-reset";
 const token = () => randomBytes(32).toString("base64url");
 const hash = (value: string) => createHash("sha256").update(value).digest("base64url");
 const secretPattern = /^[\w-]{43}$/;
+export function parseUsername(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  const name = value.trim();
+  if (!/^[A-Za-z][A-Za-z0-9_]{2,19}$/.test(name) || /^(guest|player[0-9]*|admin|moderator|system)$/i.test(name)) return;
+  return name;
+}
+
 const lifetime = 30 * 24 * 60 * 60;
 
 function cookie(request: IncomingMessage, name: string) {
@@ -40,6 +47,8 @@ export async function connectAccounts() {
       version integer NOT NULL DEFAULT 0
     );
     ALTER TABLE arena_accounts ADD COLUMN IF NOT EXISTS training_points integer NOT NULL DEFAULT 0;
+    ALTER TABLE arena_accounts ADD COLUMN IF NOT EXISTS username text;
+    CREATE UNIQUE INDEX IF NOT EXISTS arena_accounts_username ON arena_accounts (lower(username));
     CREATE TABLE IF NOT EXISTS arena_training_receipts (
       google_sub text NOT NULL REFERENCES arena_accounts(google_sub),
       id text NOT NULL,
@@ -83,7 +92,7 @@ export async function connectAccounts() {
     const session = cookie(request, "arena_session");
     if (!session || !secretPattern.test(session)) return;
     const { rows } = await pool.query(
-      `SELECT a.google_sub, a.weights, a.version, a.training_points FROM arena_accounts a JOIN arena_sessions s
+      `SELECT a.google_sub, a.weights, a.version, a.training_points, a.username FROM arena_accounts a JOIN arena_sessions s
       ON a.google_sub = s.google_sub WHERE s.digest = $1 AND s.expires_at > now()`, [hash(session)],
     );
     return rows[0];
@@ -145,7 +154,26 @@ export async function connectAccounts() {
 
     if (path === "/api/account" && request.method === "GET") {
       const row = await account(request);
-      return json(response, 200, { enabled: true, signedIn: Boolean(row), weights: row?.weights, version: row?.version, points: row?.training_points, account: row ? hash(trainingEpoch + ":" + row.google_sub) : undefined });
+      return json(response, 200, { enabled: true, signedIn: Boolean(row), username: row?.username, weights: row?.weights, version: row?.version, points: row?.training_points, account: row ? hash(trainingEpoch + ":" + row.google_sub) : undefined });
+    }
+    if (path === "/api/account/username" && request.method === "PUT" && request.headers.origin === origin.origin) {
+      const row = await account(request);
+      if (!row) return json(response, 401, { error: "Sign in to set a username." });
+      let raw = "";
+      for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+        raw += chunk.toString();
+        if (raw.length > 256) return json(response, 400, { error: "Invalid username." });
+      }
+      let username;
+      try { username = parseUsername(JSON.parse(raw).username); } catch {}
+      if (!username) return json(response, 400, { error: "Choose 3–20 letters, numbers, or underscores, starting with a letter." });
+      try {
+        await pool.query("UPDATE arena_accounts SET username = $1 WHERE google_sub = $2", [username, row.google_sub]);
+      } catch (error) {
+        if ((error as { code?: string }).code === "23505") return json(response, 409, { error: "That username is taken." });
+        throw error;
+      }
+      return json(response, 200, { username });
     }
     if (path === "/api/account/replays" && request.method === "GET") {
       const row = await account(request);
@@ -250,7 +278,9 @@ export async function connectAccounts() {
 
     return json(response, 404, { error: "Unknown account action." });
   }
-  return { handle, saveReplay, async owner(request: IncomingMessage): Promise<string | undefined> {
-    if (request.headers.origin === origin.origin) return (await account(request))?.google_sub;
+  return { handle, saveReplay, async roomProfile(request: IncomingMessage): Promise<{ owner: string; username?: string } | undefined> {
+    if (request.headers.origin !== origin.origin) return;
+    const row = await account(request);
+    if (row) return { owner: row.google_sub, username: row.username ?? undefined };
   } };
 }

@@ -125,7 +125,9 @@ function appendCatalogMove(match: CatalogMatch, move: number) {
   match.positions.push(games[match.id].apply(match.positions.at(-1)!, move));
 }
 
+type MatchPlayer = { username: string; tier: number };
 type OnlineSnapshot = {
+  players?: (MatchPlayer | null)[];
   catalogMoves?: number[];
   candidate?: number;
   seed: number;
@@ -133,7 +135,7 @@ type OnlineSnapshot = {
   pose?: OnlinePose;
   phase: "waiting" | "playing" | "finished";
 };
-type OnlineBattle = { code: string; seed: number; seat: 0 | 1; stream: EventSource;
+type OnlineBattle = { players?: (MatchPlayer | null)[]; code: string; seed: number; seat: 0 | 1; stream: EventSource;
   pose?: OnlinePose; phase: OnlineSnapshot["phase"] };
 let online: OnlineBattle | undefined;
 let requestPending = false;
@@ -193,6 +195,7 @@ async function enterBattle(code?: string, random = false) {
         for (const move of snapshot.moves.slice(frames.length - 1)) appendMove(move, move.player);
         if (following) cursor = frames.length - 1;
       }
+      online.players = snapshot.players;
       online.pose = snapshot.pose;
       online.phase = snapshot.phase;
       battleNote.textContent = online.phase === "waiting" && !random
@@ -321,7 +324,8 @@ function renderCatalog(match: CatalogMatch) {
   const last = match.moves.length;
   const live = cursor === last;
   const labels = sparring ? ["Your bot", "You"] :
-    online || archivedSeat !== undefined ? ["Player 1", "Player 2"] : ["Your bot · Side 1", "Your bot · Side 2"];
+    online ? [0, 1].map((seat) => online?.players?.[seat]?.username ?? `Player ${seat + 1}`)
+      : archivedSeat !== undefined ? ["Player 1", "Player 2"] : ["Your bot · Side 1", "Your bot · Side 2"];
   if (online || archivedSeat !== undefined) labels[currentSeat()] += " · Your bot";
   element("catalog-title").textContent = rules.title;
   element("catalog-rules").textContent = rules.instructions;
@@ -423,6 +427,13 @@ function advanceCatalog(match: CatalogMatch) {
 }
 
 function render() {
+  const players = element("match-players");
+  players.hidden = !online;
+  players.textContent = online ? [0, 1].map((seat) => {
+    const player = online?.players?.[seat];
+    return player ? `${player.username}${online?.seat === seat ? " (you)" : ""} · Tier ${player.tier}`
+      : "Waiting for player";
+  }).join("  vs  ") : "";
   if (catalog) trainFromCompletedMatch(catalog);
   maybeSaveReplay();
   element("boards").hidden = Boolean(catalog);
@@ -606,6 +617,9 @@ let accountVersion: number | undefined;
 const accountStatus = element("account-status");
 const accountPanel = element("account");
 const accountActions = element("account-actions");
+const usernameForm = element<HTMLFormElement>("username-form");
+const usernameInput = element<HTMLInputElement>("username");
+const usernameStatus = element("username-status");
 const signIn = element("sign-in");
 
 async function accountRequest(method = "GET", path = "/api/account", body?: unknown) {
@@ -617,6 +631,22 @@ async function accountRequest(method = "GET", path = "/api/account", body?: unkn
   if (!response.ok) throw Object.assign(new Error(data.error), { status: response.status });
   return data;
 }
+
+usernameForm.onsubmit = async (event) => {
+  event.preventDefault();
+  const button = usernameForm.querySelector("button")!;
+  button.disabled = true;
+  usernameStatus.textContent = "Saving username…";
+  try {
+    const data = await accountRequest("PUT", "/api/account/username", { username: usernameInput.value });
+    usernameInput.value = data.username;
+    usernameStatus.textContent = "Username saved for future matches.";
+  } catch (error) {
+    usernameStatus.textContent = error instanceof Error ? error.message : "Couldn’t save username.";
+  } finally {
+    button.disabled = false;
+  }
+};
 
 type HistoryItem = { replay: Replay; outcome: "draw" | 0 | 1; saved_at: string };
 const historyDialog = element<HTMLDialogElement>("match-history");
@@ -800,6 +830,9 @@ async function loadAccount() {
   const data = await accountRequest();
   accountPanel.hidden = !data.enabled;
   accountActions.hidden = !data.signedIn;
+  usernameForm.hidden = !data.signedIn;
+  usernameInput.value = data.username ?? "";
+  usernameStatus.textContent = "";
   signIn.hidden = Boolean(data.signedIn);
   accountVersion = data.version;
   accountKey = data.signedIn ? data.account : undefined;

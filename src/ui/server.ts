@@ -36,8 +36,8 @@ const server = createServer(async (request, response) => {
       } else if (path.startsWith("/api/bot-saves")) {
         await handleBotSave(request, response, path, saves);
       } else {
-        const owner = request.method === "POST" ? await accounts?.owner(request) : undefined;
-        await rooms.handle(request, response, path, owner);
+        const profile = request.method === "POST" ? await accounts?.roomProfile(request) : undefined;
+        await rooms.handle(request, response, path, profile?.owner, profile?.username);
       }
     } catch (error) {
       console.error(error);

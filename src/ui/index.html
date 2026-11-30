@@ -45,6 +45,13 @@
     <section id="account" aria-labelledby="account-title" hidden>
       <h2 id="account-title">Your account</h2>
       <a id="sign-in" href="/auth/google">Sign in with Google</a>
+      <form id="username-form" hidden>
+        <label>Username
+          <input id="username" type="text" minlength="3" maxlength="20" pattern="[A-Za-z][A-Za-z0-9_]{2,19}" autocomplete="nickname" required>
+        </label>
+        <button>Save username</button>
+      </form>
+      <p id="username-status" role="status"></p>
       <div id="account-actions" class="match-actions" hidden>
         <button id="history-open" type="button">Match history</button>
         <button id="sign-out" type="button">Sign out</button>
@@ -53,6 +60,7 @@
     </section>
     </aside>
     <div class="match-view">
+    <p id="match-players" hidden></p>
     <section id="catalog-board" hidden>
       <h2 id="catalog-title"></h2>
       <div id="catalog-columns" aria-label="Choose column" hidden></div>

@@ -12,3 +12,11 @@ test("matchmaking checks game and both players’ tier ranges", () => {
   assert.equal(canPair({ ...first, widened: true }, { ...other, points: 300, widened: true }), true);
   assert.equal(canPair({ ...first, widened: true }, { ...other, points: 400, widened: true }), false);
 });
+
+test("usernames accept simple handles and reject invalid or reserved names", async () => {
+  const { parseUsername } = await import("../src/online/accounts.ts");
+  assert.equal(parseUsername("  BlueBot_1  "), "BlueBot_1");
+  for (const invalid of ["Guest", "Player2", "ADMIN", "ab", "two names", "<script>", "https://example.com"]) {
+    assert.equal(parseUsername(invalid), undefined);
+  }
+});

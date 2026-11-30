@@ -92,3 +92,7 @@ dialog::backdrop { background: #080c16cf; }
 #weight-changes:empty { display: none; }
 
 #online-count { color: var(--muted); font-size: .85rem; margin: 4px 0 0; }
+
+#username-form { margin-bottom: 10px; }
+#username-form input { width: 11rem; }
+#match-players { margin: 0 0 10px; color: var(--accent); font-weight: 650; }
