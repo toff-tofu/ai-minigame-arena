@@ -634,6 +634,7 @@ export class Arena {
   }
 
   draw() {
+    this.ensureAnims();
     const ctx = this.ctx;
     const { W, H, dpr } = this;
     const c = this.cam, z = c.zoom;

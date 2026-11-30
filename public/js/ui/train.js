@@ -512,7 +512,7 @@ export class TrainScreen {
       const b = $('#train-toggle');
       b.textContent = data ? 'Pause training' : 'Start training';
       b.classList.toggle('running', data);
-      if (data) $('#sandbox-hint').hidden = true;
+      $('#sandbox-hint').hidden = data || this.s.mind.rounds > 0;
     } else if (type === 'error') {
       toast(`Training stopped: ${data}`);
     } else if (type === 'coach') {
@@ -907,6 +907,7 @@ export class TrainScreen {
     this.arena.setArena(this.app.unlocked('arena', s.settings.arena) ? s.settings.arena : 'grove');
     this.arena.setWorld(this.world);
     this.arena.reset(true);
+    if (!this.trainer.running) this.arena.draw();
     this.updateTag();
   }
 
@@ -957,6 +958,7 @@ export class TrainScreen {
     this.active = true;
     this.arena.resize();
     if (!this.world) this.startBout();
+    else this.arena.draw();
     this.buildPartners();
     this.buildPlaybook();
     this.buildPraise();
@@ -968,10 +970,14 @@ export class TrainScreen {
     $('#sandbox-hint').hidden = this.s.mind.rounds > 0 || this.trainer.running;
   }
 
-  leave() { this.active = false; }
+  leave() {
+    this.active = false;
+    this.trainer.stop();
+  }
 
   resizeCanvases() {
     this.arena.resize();
+    if (this.world) this.arena.draw();
     this.drawCurve();
     this.drawExperiments();
   }
@@ -979,8 +985,10 @@ export class TrainScreen {
   resize() { this.resizeCanvases(); }
 
   frame(dt) {
-    this.tickBout(dt);
-    this.arena.frame(dt);
+    if (this.trainer.running) {
+      this.tickBout(dt);
+      this.arena.frame(dt);
+    }
     this.mindT += dt;
     if (this.tab === 'mind' && this.mindT > 0.06) { this.mindT = 0; this.drawMind(); }
     this.reflexT += dt;
