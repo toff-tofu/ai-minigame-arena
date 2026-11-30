@@ -114,7 +114,7 @@ export function saveState(s, soon = false) {
     try { localStorage.setItem(KEY, JSON.stringify(out)); } catch (err) { console.warn('Saving failed', err); }
   };
   if (soon) {
-    if (!saveTimer) saveTimer = setTimeout(write, 1500);
+    if (!saveTimer) saveTimer = setTimeout(write, 4000);
   } else {
     if (saveTimer) clearTimeout(saveTimer);
     write();

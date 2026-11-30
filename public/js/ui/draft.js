@@ -213,6 +213,8 @@ export class DraftScreen {
     this.canvas.height = Math.round(r.height * dpr);
   }
 
+  get fps() { return 30; }
+
   frame(dt) {
     if (!this.W) this.resize();
     this.t += dt;

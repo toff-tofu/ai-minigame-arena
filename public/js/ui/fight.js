@@ -997,6 +997,9 @@ export class FightScreen {
 
   // ---------------------------------------------------------------- frame
 
+  // The ring needs every frame; the lobby's little preview does not.
+  get fps() { return this.match && !$('#match').hidden ? 60 : 30; }
+
   frame(dt) {
     if (!this.match || $('#match').hidden) {
       if (this.previewWorld) {

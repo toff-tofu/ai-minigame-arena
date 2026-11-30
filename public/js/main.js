@@ -142,16 +142,20 @@ route();
 // Handy for poking at the game from the browser console.
 globalThis.relay = { app, screens };
 
+// Each screen says how often it needs drawing; frames in between are skipped.
 let last = performance.now();
 function loop(now) {
+  requestAnimationFrame(loop);
+  const screen = screens[app.active];
+  const fps = screen?.fps ?? 30;
+  if (now - last < 1000 / fps - 2) return;
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   try {
-    screens[app.active]?.frame?.(dt);
+    screen?.frame?.(dt);
   } catch (err) {
     console.error(err);
   }
-  requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
 

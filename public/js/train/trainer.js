@@ -41,8 +41,8 @@ export class Trainer {
   }
 
   // Spins up a pool of workers; training and echo tests each own theirs.
-  makeWorkers() {
-    const n = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+  makeWorkers(limit = 8) {
+    const n = Math.max(1, Math.min(limit, (navigator.hardwareConcurrency || 4) - 1));
     return Array.from({ length: n }, () => {
       const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
       worker.onmessage = (e) => {
@@ -150,7 +150,7 @@ export class Trainer {
     const seeds = Array.from({ length: bouts }, (_, i) => 70001 + i * 13);
     // Borrow the training pool if it is running; otherwise use a short-lived one.
     const own = !this.workers.length;
-    const pool = own ? this.makeWorkers() : this.workers;
+    const pool = own ? this.makeWorkers(3) : this.workers;
     const W = pool.length;
     const jobs = seeds.map((seed, i) => this.run(pool[i % W], { ...base, rotation: [], eps: new Float32Array(0), curiosity: 0, duration: 20 }, [
       { pair: -3, sign: 0, hold: -1, seeds: [seed], partners: [`echo:${echo.id}`] },
@@ -168,7 +168,18 @@ export class Trainer {
     return out;
   }
 
-  async round(workers) {
+  // How many of the pool's workers a round uses. Idle workers cost nothing, so
+  // the pace decides how much of the machine training takes.
+  activeWorkers(pool) {
+    const pace = this.app.state.training.pace;
+    let k = pace === 'full' ? pool.length : pace === 'watch' ? 1 : Math.min(2, pool.length);
+    // In a hidden tab there is no pause between rounds, so use fewer workers instead.
+    if (document.hidden && pace !== 'full') k = Math.min(k, 2);
+    return pool.slice(0, Math.max(1, k));
+  }
+
+  async round(pool) {
+    const workers = this.activeWorkers(pool);
     const s = this.app.state;
     const mind = s.mind;
     const settings = s.training.settings;
@@ -202,7 +213,7 @@ export class Trainer {
     }
 
     const results = (await Promise.all(jobs)).flat();
-    if (this.workers !== workers) return;
+    if (this.workers !== pool) return;
     const plus = new Array(pairs), minus = new Array(pairs);
     let probe = null;
     const obey = [];

@@ -505,7 +505,12 @@ export class TrainScreen {
       this.lastRound = data;
       this.app.refreshChip();
       if (this.world) this.updateTag();
-      if (this.active && !document.hidden) this.renderProgress();
+      if (this.active && !document.hidden) {
+        // Rounds can come 15+ times a second; the charts only need a few redraws.
+        const now = performance.now();
+        if (now - (this.progressAt || 0) > 300) { this.progressAt = now; this.renderProgress(); }
+        else $('#stat-rounds').textContent = fmt(this.s.mind.rounds);
+      }
     }
   }
 
@@ -964,6 +969,9 @@ export class TrainScreen {
   }
 
   resize() { this.resizeCanvases(); }
+
+  // Full frame rate only while the sandbox has something to show.
+  get fps() { return this.trainer.running ? 60 : 20; }
 
   frame(dt) {
     if (this.trainer.running) {
