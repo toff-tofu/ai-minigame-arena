@@ -114,7 +114,8 @@
                 <div class="skills" id="skills"></div>
                 <div class="curve">
                   <div class="panel-head"><h3>Learning curve</h3><span class="legend"><i class="lg-score"></i>Score <i class="lg-dealt"></i>Dealt <i class="lg-taken"></i>Taken</span></div>
-                  <canvas id="curve"></canvas>
+                  <p class="curve-placeholder" id="curve-placeholder">The curve appears after a couple of rounds.</p>
+                  <canvas id="curve" hidden></canvas>
                 </div>
                 <div class="experiments">
                   <div class="panel-head"><h3>Last round's experiments</h3><span id="exp-count"></span></div>
@@ -141,7 +142,9 @@
                 <div class="reflex-head">
                   <p>Reflexes wire each sense straight to each action, on top of the deeper network. Drag a cell up or down to change its weight. Double-click to clear it. Training keeps adjusting them.</p>
                 </div>
-                <div class="reflex-grid" id="reflex-grid"></div>
+                <div class="reflex-scroll" tabindex="0" role="region" aria-label="Reflex weights">
+                  <div class="reflex-grid" id="reflex-grid"></div>
+                </div>
               </div>
             </div>
             <div class="tab-panel" data-panel="cards" hidden>

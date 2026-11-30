@@ -424,12 +424,14 @@ export class TrainScreen {
 
   drawCurve() {
     if (this.tab !== 'progress') return;
-    const { ctx, W, H } = this.sizeCanvas($('#curve'));
-    ctx.clearRect(0, 0, W, H);
     const h = this.s.history;
+    const canvas = $('#curve');
+    canvas.hidden = h.length < 2;
+    $('#curve-placeholder').hidden = !canvas.hidden;
+    if (canvas.hidden) return;
+    const { ctx, W, H } = this.sizeCanvas(canvas);
+    ctx.clearRect(0, 0, W, H);
     ctx.font = '12px "Alegreya Sans", sans-serif';
-    ctx.fillStyle = '#9d8fa6';
-    if (h.length < 2) { ctx.fillText('The curve appears after a couple of rounds.', 6, 18); return; }
     const pad = { l: 6, r: 8, t: 8, b: 18 };
     const xs = (i) => pad.l + (i / (h.length - 1)) * (W - pad.l - pad.r);
     const line = (vals, color, width, smooth) => {
@@ -584,6 +586,7 @@ export class TrainScreen {
           this.paintCell(cell, v);
         });
         cell.addEventListener('pointerup', () => { dragging = false; this.app.save(true); });
+        cell.addEventListener('pointercancel', () => { dragging = false; this.app.save(true); });
         cell.addEventListener('dblclick', () => { this.s.mind.params[idx] = 0; this.paintCell(cell, 0); this.app.save(true); });
         this.paintCell(cell, p[idx]);
         this.reflexCells.push({ cell, idx });
