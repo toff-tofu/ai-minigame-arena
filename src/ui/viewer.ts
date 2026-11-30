@@ -73,12 +73,14 @@ function displayProgress() {
   benchmarkKey = key;
   benchmarkWorker?.terminate();
   skill.textContent = "…";
+  element("skill-seats").textContent = "";
   try {
     const worker = new Worker("/ui/skill-worker.ts", { type: "module" });
     benchmarkWorker = worker;
     worker.onmessage = ({ data }) => {
       if (benchmarkWorker !== worker) return;
-      skill.textContent = String(data);
+      skill.textContent = String(data.score);
+      element("skill-seats").textContent = `Benchmark points · Going first ${data.first}% · Going second ${data.second}%`;
       worker.terminate();
       benchmarkWorker = undefined;
     };

@@ -53,3 +53,20 @@ test("model feedback names changed weights and keeps their direction", async () 
   assert.deepEqual(describeWeightChanges([0, 0], [0, -0.03]), [{ label: "Opponent threat penalty", delta: -0.03 }]);
   assert.deepEqual(describeWeightChanges([0, 0], [0, 0, 0]), []);
 });
+
+test("benchmarks use distinct playable openings and test the bot in both seats", async () => {
+  const { benchmarkOpenings, benchmarkGame, skillReport } = await import("../src/ai/progression.ts");
+  const { playableGames } = await import("../src/game/catalog.ts");
+  for (const game of playableGames) {
+    const openings = benchmarkOpenings(game);
+    assert.equal(openings.length, 6);
+    assert.ok(openings.every(({ position }) => position.outcome === "playing"));
+    assert.equal(new Set(openings.map(({ position }) => JSON.stringify(position))).size, openings.length);
+    assert.deepEqual(benchmarkOpenings(game), openings);
+    const results = benchmarkGame(game, starter);
+    assert.deepEqual(results.map(({ wins, draws, losses }) => wins + draws + losses), [6, 6]);
+  }
+  const report = skillReport(starter);
+  assert.equal(report.score, 0);
+  assert.ok(report.first >= 0 && report.first <= 100 && report.second >= 0 && report.second <= 100);
+});

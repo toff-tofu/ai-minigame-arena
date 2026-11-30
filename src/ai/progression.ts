@@ -20,38 +20,77 @@ export function learnFromGame(
   return { weights: learned, updates };
 }
 
-const suite = playableGames;
-const seeds = [17, 113, 819, 2801, 4919, 10459];
-function benchmark(weights: Weights, points?: number) {
-  let matchPoints = 0;
-  for (const game of suite) {
-    const rules = games[game];
-    for (const seed of seeds) {
-      for (const seat of [0, 1] as const) {
-        let position = rules.start(seed);
-        for (let turn = 0; position.outcome === "playing"; turn++) {
-          const opponent: Weights = seed % 3 === 2 ? starter : [2, 7];
-          const search = position.active === seat && points !== undefined
-            ? searchTier(game, position, weights, points, seed, turn)
-            : searchGame(game, position, position.active === seat ? weights : opponent, seed, turn);
-          let next = search.next();
-          while (!next.done) next = search.next();
-          position = rules.apply(position, next.value);
-        }
-        matchPoints += position.outcome === seat ? 1 : position.outcome === "draw" ? 0.5 : 0;
+const openingSeeds = [17, 113, 819, 2801, 4919, 10459];
+
+export function benchmarkOpenings(game: GameId) {
+  const rules = games[game];
+  const seen = new Set<string>();
+  return openingSeeds.map((seed, index) => {
+    let random = seed;
+    for (let attempt = 0; attempt < 1000; attempt++) {
+      let position = rules.start(seed);
+      const plies = index === 0 ? 0 : 1 + index;
+      for (let i = 0; i < plies && position.outcome === "playing"; i++) {
+        random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
+        const legal = rules.legal(position);
+        position = rules.apply(position, legal[Math.floor(random / 2 ** 32 * legal.length)]);
+      }
+      const key = `${position.active}:${position.cells.join(",")}`;
+      if (position.outcome === "playing" && !seen.has(key)) {
+        seen.add(key);
+        return { seed, position, plies, opponent: index < 2 ? starter : [2, 7] as Weights };
       }
     }
+    throw new Error(`Could not generate a distinct benchmark opening for ${game}.`);
+  });
+}
+
+const openings = new Map(playableGames.map((game) => [game, benchmarkOpenings(game)]));
+
+export function benchmarkGame(game: GameId, weights: Weights, points = 0) {
+  const rules = games[game];
+  const starts = openings.get(game) ?? benchmarkOpenings(game);
+  const results = [{ wins: 0, draws: 0, losses: 0 }, { wins: 0, draws: 0, losses: 0 }];
+  for (const { seed, position: opening, plies, opponent } of starts) {
+    for (const seat of [0, 1] as const) {
+      let position = opening;
+      for (let turn = plies; position.outcome === "playing"; turn++) {
+        const search = position.active === seat
+          ? searchTier(game, position, weights, points, seed, turn)
+          : searchGame(game, position, opponent, seed, turn);
+        let next = search.next();
+        while (!next.done) next = search.next();
+        position = rules.apply(position, next.value);
+      }
+      const result = results[seat];
+      if (position.outcome === seat) result.wins++;
+      else if (position.outcome === "draw") result.draws++;
+      else result.losses++;
+    }
   }
-  return matchPoints / (suite.length * seeds.length * 2);
+  return results;
+}
+
+export function benchmarkSkill(weights: Weights, points = 0) {
+  const scores = [0, 0];
+  for (const game of playableGames) {
+    for (const [seat, result] of benchmarkGame(game, weights, points).entries()) {
+      scores[seat] += result.wins + result.draws / 2;
+    }
+  }
+  return scores.map((score) => score / (playableGames.length * openingSeeds.length));
 }
 
 let freshBenchmark: number | undefined;
-export function skillScore(weights: Weights, points?: number): number {
-  if (weights[0] === 0 && weights[1] === 0) return 0;
-  freshBenchmark ??= benchmark(starter);
-  const gain = benchmark(weights, points) - freshBenchmark;
-  return Math.round(100 * Math.max(0, gain) / (1 - freshBenchmark));
+export function skillReport(weights: Weights, points = 0) {
+  const [first, second] = benchmarkSkill(weights, points);
+  freshBenchmark ??= benchmarkSkill(starter).reduce((sum, seat) => sum + seat, 0) / 2;
+  const rate = (first + second) / 2;
+  const score = Math.round(100 * Math.max(0, rate - freshBenchmark) / (1 - freshBenchmark));
+  return { score, first: Math.round(first * 100), second: Math.round(second * 100) };
 }
+
+export const skillScore = (weights: Weights, points = 0) => skillReport(weights, points).score;
 
 // A complete game unlocks at most one point and changes the model by at most 0.04 total.
 export function trainTier(game: GameId, positions: readonly Position[], moves: readonly number[], seat: Seat,
