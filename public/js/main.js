@@ -73,7 +73,11 @@ soundBtn.addEventListener('click', () => {
 });
 
 window.addEventListener('beforeunload', () => saveState(state));
-document.addEventListener('visibilitychange', () => { if (document.hidden) saveState(state); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return;
+  app.trainer.stop();
+  saveState(state);
+});
 
 app.refreshChip();
 route();

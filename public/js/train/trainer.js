@@ -17,19 +17,9 @@ export class Trainer {
     this.app = app;
     this.running = false;
     this.rng = makeRng((Math.random() * 2 ** 31) | 0);
-    const n = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
-    this.workers = Array.from({ length: n }, () => new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }));
+    this.workers = [];
     this.jobs = new Map();
     this.nextJob = 1;
-    for (const w of this.workers) {
-      w.onmessage = (e) => {
-        const job = this.jobs.get(e.data.id);
-        if (!job) return;
-        this.jobs.delete(e.data.id);
-        if (e.data.error) job.reject(new Error(e.data.error));
-        else job.resolve(e.data.results);
-      };
-    }
     this.listeners = new Set();
     this.rate = 0;
     this.boutsTried = 0;
@@ -49,27 +39,46 @@ export class Trainer {
 
   start() {
     if (this.running) return;
+    const n = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+    this.workers = Array.from({ length: n }, () => {
+      const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+      worker.onmessage = (e) => {
+        const job = this.jobs.get(e.data.id);
+        if (!job) return;
+        this.jobs.delete(e.data.id);
+        if (e.data.error) job.reject(new Error(e.data.error));
+        else job.resolve(e.data.results);
+      };
+      return worker;
+    });
     this.running = true;
     this.emit('state', true);
-    this.loop();
+    this.loop(this.workers);
   }
 
   stop() {
+    if (!this.running) return;
     this.running = false;
+    for (const worker of this.workers) worker.terminate();
+    this.workers = [];
+    for (const job of this.jobs.values()) job.reject(new Error('Training stopped'));
+    this.jobs.clear();
     this.emit('state', false);
   }
 
-  async loop() {
+  async loop(workers) {
     let lastT = performance.now(), count = 0;
-    while (this.running) {
+    while (this.workers === workers) {
       try {
-        await this.round();
+        await this.round(workers);
       } catch (err) {
+        if (this.workers !== workers) return;
         console.error(err);
         this.stop();
         this.emit('error', String(err.message || err));
         return;
       }
+      if (this.workers !== workers) return;
       count++;
       const now = performance.now();
       if (now - lastT > 1000) {
@@ -108,7 +117,7 @@ export class Trainer {
     return list.length ? list : ['straw'];
   }
 
-  async round() {
+  async round(workers) {
     const s = this.app.state;
     const mind = s.mind;
     const settings = s.training.settings;
@@ -120,7 +129,7 @@ export class Trainer {
     const eps = sampleNoise(this.rng, n, pairs);
 
     // Split experiment pairs across workers; each gets only its slice of noise.
-    const W = this.workers.length;
+    const W = workers.length;
     const per = Math.ceil(pairs / W);
     const jobs = [];
     for (let w = 0; w < W; w++) {
@@ -128,21 +137,21 @@ export class Trainer {
       if (a >= b) break;
       const slice = eps.subarray(a * n, b * n).slice();
       const mine = tasks.filter((t) => t.pair >= a && t.pair < b);
-      jobs.push(this.run(this.workers[w], { ...base, eps: slice, pairBase: a, curiosity: settings.curiosity }, mine));
+      jobs.push(this.run(workers[w], { ...base, eps: slice, pairBase: a, curiosity: settings.curiosity }, mine));
     }
     const probeTask = tasks.find((t) => t.pair === -1);
-    const probeWorker = this.workers[(mind.rounds + 1) % W];
+    const probeWorker = workers[(mind.rounds + 1) % W];
     jobs.push(this.run(probeWorker, { ...base, eps: new Float32Array(0), curiosity: settings.curiosity }, [probeTask]));
 
     // Every so often, test how well each practiced card is obeyed.
     const obeyDue = base.rotation.length && (mind.rounds % 12 === 0 || !this.lastObey);
     if (obeyDue) {
       const ot = planObedience(partners, base.rotation, OBEY_SEEDS, base.places);
-      ot.forEach((t, i) => jobs.push(this.run(this.workers[i % W], { ...base, eps: new Float32Array(0), curiosity: settings.curiosity }, [t])));
+      ot.forEach((t, i) => jobs.push(this.run(workers[i % W], { ...base, eps: new Float32Array(0), curiosity: settings.curiosity }, [t])));
     }
 
     const results = (await Promise.all(jobs)).flat();
-    if (!this.running && !this.forceApply) return;
+    if (this.workers !== workers) return;
     const plus = new Array(pairs), minus = new Array(pairs);
     let probe = null;
     const obey = [];
