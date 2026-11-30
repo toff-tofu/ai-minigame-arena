@@ -43,13 +43,15 @@ const app = {
   // Adds XP and announces anything a new level unlocks.
   gainXp(amount, source) {
     const p = state.progress;
-    if (source === 'train') {
+    const cap = { train: XP.roundCap, practice: XP.practiceCap }[source];
+    if (cap) {
       const day = new Date().toDateString();
-      if (p.day !== day) { p.day = day; p.dayXp = 0; }
-      amount = Math.max(0, Math.min(amount, XP.roundCap - p.dayXp));
-      p.dayXp += amount;
+      if (p.day !== day) { p.day = day; p.dayXp = 0; p.dayPractice = 0; }
+      const key = source === 'train' ? 'dayXp' : 'dayPractice';
+      amount = Math.max(0, Math.min(amount, cap - (p[key] || 0)));
+      p[key] = (p[key] || 0) + amount;
     }
-    if (!amount) return;
+    if (!amount) return 0;
     const before = levelFor(p.xp);
     p.xp += amount;
     const after = levelFor(p.xp);
@@ -61,6 +63,7 @@ const app = {
     }
     app.refreshChip();
     app.save(true);
+    return amount;
   },
   refreshChip() {
     const host = $('#chip-portrait');

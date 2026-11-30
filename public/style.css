@@ -644,7 +644,7 @@ details > * + * { margin-top: 10px; }
 @keyframes pulse { 50% { opacity: 0.35; } }
 
 .match { position: absolute; inset: 0; height: calc(100dvh - var(--top)); overflow: hidden; z-index: 1; pointer-events: none; }
-.match .commands, .match .leave, .match .result, .match .result * { pointer-events: auto; }
+.match .commands, .match .leave, .match .autoplay-btn, .match .result, .match .result * { pointer-events: auto; }
 .hud { position: absolute; left: 18px; right: 18px; top: 14px; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 12px; }
 .hud-side { display: grid; gap: 10px; align-content: start; }
 .hud-unit { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; align-items: center; align-content: start; transition: opacity 300ms; }
@@ -855,3 +855,15 @@ details > * + * { margin-top: 10px; }
 }
 @keyframes train-pulse { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .path a.training .medal::after { animation: none; } }
+
+/* Autoplay switch in the ring, bottom left, opposite Leave. */
+.autoplay-btn {
+  position: absolute; left: 16px; bottom: 16px; display: grid; justify-items: start; gap: 2px; padding: 8px 14px 9px; cursor: pointer;
+  background: rgba(25, 18, 31, 0.88); border: 0; border-radius: 8px; color: var(--bone-dim); box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.autoplay-btn span { font: 700 17px/1 var(--display); letter-spacing: 0.02em; }
+.autoplay-btn small { font-size: 12px; color: var(--muted); }
+.autoplay-btn[aria-pressed='true'] { color: var(--wisp); box-shadow: inset 0 0 0 1.5px rgba(143, 227, 196, 0.7), 0 0 18px rgba(143, 227, 196, 0.18); }
+.autoplay-btn:hover { color: var(--bone); }
+.autoplay-btn:focus-visible { outline: 2px solid var(--wisp); outline-offset: 2px; }
+@media (max-width: 720px) { .autoplay-btn { bottom: auto; top: 118px; } }

@@ -198,3 +198,61 @@ test('a party of two finds another pair online', async () => {
     server.kill();
   }
 });
+
+import { planCard } from '../public/js/sim/planner.js';
+import { readFileSync } from 'node:fs';
+
+test('autoplay picks one of its own cards by imagining ahead', () => {
+  const load = (id) => { const r = JSON.parse(readFileSync(new URL(`../public/rivals/${id}.json`, import.meta.url))); return { ...r, params: decodeParams(r.params) }; };
+  const m = new Match({ vessels: [load('bramble'), load('gloam')], seed: 9 });
+  for (let i = 0; i < 360; i++) m.update(1 / 60);
+  const before = JSON.stringify(m.world.fighters.map((f) => [f.x, f.y, f.hp]));
+  const plan = planCard({ src: m.world, vessels: m.vessels, side: 0, ring: m.world.ring });
+  assert.ok(plan.card >= -1 && plan.card < m.vessels[0].cards.length);
+  assert.ok(plan.scores.length > m.vessels[0].cards.length, 'every card was tried');
+  assert.equal(JSON.stringify(m.world.fighters.map((f) => [f.x, f.y, f.hp])), before, 'planning does not touch the real fight');
+});
+
+test('nobody fights themselves, and house rivals fill in unrated', async () => {
+  const port = 5400 + Math.floor(Math.random() * 400);
+  const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', RELAY_DATA: mkdtempSync(join(tmpdir(), 'relay-')), RELAY_BOT_AFTER: '3' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    await new Promise((resolve, reject) => {
+      server.stdout.on('data', (d) => { if (String(d).includes('running')) resolve(); });
+      setTimeout(() => reject(new Error('server did not start')), 5000);
+    });
+    const vessel = { name: 'Twin', look: {}, loadout: {}, cards: [], params: encodeParams(createMind(makeRng(3))), rounds: 10 };
+    const client = (ident) => new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+      const seen = [];
+      ws.onmessage = (e) => seen.push(JSON.parse(e.data));
+      ws.onopen = () => { ws.send(JSON.stringify({ t: 'hello', vessel, ...ident })); resolve({ ws, seen }); };
+      ws.onerror = reject;
+    });
+    const waitFor = (c, t, ms = 8000) => new Promise((resolve, reject) => {
+      const iv = setInterval(() => { const m = c.seen.find((x) => x.t === t); if (m) { clearInterval(iv); resolve(m); } }, 20);
+      setTimeout(() => { clearInterval(iv); reject(new Error(`no ${t}`)); }, ms);
+    });
+    const a = await client({});
+    const welcome = await waitFor(a, 'welcome');
+    // The same player in a second tab.
+    const b = await client({ id: welcome.id, key: welcome.key });
+    await waitFor(b, 'welcome');
+    a.ws.send(JSON.stringify({ t: 'queue', mode: 'duel' }));
+    b.ws.send(JSON.stringify({ t: 'queue', mode: 'duel' }));
+    const [sa, sb] = await Promise.all([waitFor(a, 'start'), waitFor(b, 'start')]);
+    assert.ok(sa.vsBots && sb.vsBots, 'each tab got a house rival, not the other tab');
+    assert.equal(sa.rated, false);
+    // Leaving lets the server play the fight out at once; then check the record.
+    a.ws.send(JSON.stringify({ t: 'leave' }));
+    b.ws.send(JSON.stringify({ t: 'leave' }));
+    await new Promise((r) => setTimeout(r, 1500));
+    a.ws.send(JSON.stringify({ t: 'ladder' }));
+    const ladder = await waitFor(a, 'ladder');
+    assert.equal(ladder.me.fights, 0, 'house rival fights leave the record alone');
+    assert.equal(ladder.me.rating, 1000);
+    a.ws.close(); b.ws.close();
+  } finally {
+    server.kill();
+  }
+});

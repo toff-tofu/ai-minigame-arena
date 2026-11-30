@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { handleUpgrade } from './ws.js';
 import { Match } from '../public/js/sim/match.js';
 import { decodeParams } from '../public/js/sim/brain.js';
+import { Autopilot } from '../public/js/sim/planner.js';
 import { WEAPONS, SPELLS, CLOAKS, LOOK, DEFAULT_LOOK, CARD_SIGILS, MAX_CARDS, ARENAS, cardTarget, cleanRules } from '../public/js/sim/constants.js';
 
 const ROOT = resolve(fileURLToPath(new URL('../public', import.meta.url)));
@@ -153,6 +154,27 @@ function publicVessel(c, team) {
   return { name: v.name, look: v.look, loadout: v.loadout, cards: v.cards, rules: v.rules, rounds: v.rounds, params: v.paramsB64, team, rating: c.profile?.rating ?? START_RATING, pid: c.profile?.id };
 }
 
+// ---------------------------------------------------------------- house rivals
+
+// When nobody else is looking, a house rival steps in after a short wait.
+// Those fights never count toward the ladder.
+const BOT_AFTER = Number(process.env.RELAY_BOT_AFTER ?? 20) * 1000;
+const rivals = (() => {
+  try {
+    const idx = JSON.parse(readFileSync(join(ROOT, 'rivals', 'index.json'), 'utf8'));
+    return idx.map((r) => cleanVessel(JSON.parse(readFileSync(join(ROOT, 'rivals', r.file), 'utf8')))).filter(Boolean);
+  } catch (err) {
+    console.warn('No house rivals found:', err.message);
+    return [];
+  }
+})();
+
+function makeBot(avoid = []) {
+  const pool = rivals.filter((r) => !avoid.includes(r.name));
+  const v = (pool.length ? pool : rivals)[Math.floor(Math.random() * (pool.length || rivals.length))];
+  return { id: nextId++, ws: { open: false, send() {} }, vessel: v, profile: null, bot: true, autopilot: new Autopilot(), match: null, side: 0, team: 0, party: null, lastMatch: null };
+}
+
 const unitOf = (c) => (c.party ? c.party.members : [c]);
 const unitRating = (unit) => unit.reduce((a, c) => a + (c.profile?.rating ?? START_RATING), 0) / unit.length;
 
@@ -226,15 +248,23 @@ function enqueue(c, mode) {
 
 // Pairs the longest-waiting entry with the closest rating it can find. The
 // allowed rating gap widens the longer someone waits.
+// Two units may not fight if they share a profile (the same player in two tabs).
+const profileIds = (unit) => unit.map((c) => c.profile?.id).filter(Boolean);
+const clash = (a, b) => { const ids = new Set(profileIds(a)); return profileIds(b).some((id) => ids.has(id)); };
+
 function tryMatch() {
   const now = Date.now();
+  const allow = (e) => 150 + (now - e.since) / 1000 * 25;
   const duels = queue.filter((e) => e.mode === 'duel' && e.unit.every((c) => c.ws.open));
   while (duels.length >= 2) {
     const a = duels.shift();
-    const allow = 150 + (now - a.since) / 1000 * 25;
     let best = -1, gap = Infinity;
-    duels.forEach((b, i) => { const g = Math.abs(unitRating(a.unit) - unitRating(b.unit)); if (g < gap) { gap = g; best = i; } });
-    if (gap > allow && duels.every((b) => Math.abs(unitRating(a.unit) - unitRating(b.unit)) > 150 + (now - b.since) / 1000 * 25)) continue;
+    duels.forEach((b, i) => {
+      if (clash(a.unit, b.unit)) return;
+      const g = Math.abs(unitRating(a.unit) - unitRating(b.unit));
+      if (g <= Math.max(allow(a), allow(b)) && g < gap) { gap = g; best = i; }
+    });
+    if (best < 0) continue;
     const [b] = duels.splice(best, 1);
     startMatch([a.unit, b.unit], 'duel', [a, b]);
   }
@@ -242,10 +272,28 @@ function tryMatch() {
   const teams = queue.filter((e) => e.mode === 'team' && e.unit.every((c) => c.ws.open));
   const units = teams.filter((e) => e.unit.length === 2).map((e) => ({ members: e.unit, entries: [e] }));
   const solos = teams.filter((e) => e.unit.length === 1);
-  for (let i = 0; i + 1 < solos.length; i += 2) units.push({ members: [...solos[i].unit, ...solos[i + 1].unit], entries: [solos[i], solos[i + 1]] });
+  while (solos.length >= 2) {
+    const a = solos.shift();
+    const i = solos.findIndex((b) => !clash(a.unit, b.unit));
+    if (i < 0) continue;
+    const [b] = solos.splice(i, 1);
+    units.push({ members: [...a.unit, ...b.unit], entries: [a, b] });
+  }
   while (units.length >= 2) {
-    const a = units.shift(), b = units.shift();
+    const a = units.shift();
+    const i = units.findIndex((b) => !clash(a.members, b.members));
+    if (i < 0) continue;
+    const [b] = units.splice(i, 1);
     startMatch([a.members, b.members], 'team', [...a.entries, ...b.entries]);
+  }
+  // Anyone left waiting too long gets house rivals instead.
+  if (!rivals.length) return;
+  for (const e of [...queue]) {
+    if (now - e.since < BOT_AFTER || !e.unit.every((c) => c.ws.open)) continue;
+    const names = e.unit.map((c) => c.vessel.name);
+    const bot = () => { const b = makeBot(names); names.push(b.vessel.name); return b; };
+    if (e.mode === 'duel') startMatch([e.unit, [bot()]], 'duel', [e]);
+    else startMatch([e.unit.length > 1 ? e.unit : [...e.unit, bot()], [bot(), bot()]], 'team', [e]);
   }
 }
 setInterval(tryMatch, 2000);
@@ -257,12 +305,13 @@ function startMatch(sides, mode, entries = []) {
   const seed = Math.floor(Math.random() * 2 ** 31);
   const vessels = players.map((c) => ({ ...c.vessel, team: c.team }));
   const match = new Match({ vessels, seed });
-  const m = { match, players, mode, rated: mode !== 'friendly', last: performance.now(), sendAcc: 0, events: [], doneAt: 0, rematch: players.map(() => false), id: nextId++, settled: false };
+  const vsBots = players.some((c) => c.bot);
+  const m = { match, players, mode, vsBots, rated: mode !== 'friendly' && !vsBots, last: performance.now(), sendAcc: 0, events: [], doneAt: 0, rematch: players.map(() => false), id: nextId++, settled: false };
   matches.add(m);
   const pub = players.map((c) => publicVessel(c, c.team));
   players.forEach((c, side) => {
     c.match = m; c.side = side;
-    send(c, { t: 'start', side, team: c.team, mode, seed, arena: ARENAS[seed % ARENAS.length].id, vessels: pub, snap: match.snapshot() });
+    send(c, { t: 'start', side, team: c.team, mode, rated: m.rated, vsBots, seed, arena: ARENAS[seed % ARENAS.length].id, vessels: pub, snap: match.snapshot() });
   });
   console.log(`[match ${m.id}] ${mode}: ${sides.map((u) => u.map((c) => c.vessel.name).join(' + ')).join(' vs ')}`);
   broadcastOnline();
@@ -274,6 +323,9 @@ function settle(m) {
   m.settled = true;
   const r = m.match.result;
   if (!r) return;
+  // Only fights between real players found by the queue count. Friendly
+  // duels and fights with house rivals leave the ladder and record untouched.
+  if (!m.rated) { for (const c of m.players) c.lastDelta = 0; return; }
   const avg = [0, 1].map((t) => { const ps = m.players.filter((c) => c.team === t); return ps.reduce((a, c) => a + (c.profile?.rating ?? START_RATING), 0) / Math.max(1, ps.length); });
   m.players.forEach((c, side) => {
     const p = c.profile;
@@ -305,7 +357,7 @@ function endMatch(m) {
   settle(m);
   for (const c of m.players) {
     if (c.match === m) {
-      send(c, { t: 'over', result: m.match.result, side: c.side, team: c.team, delta: c.lastDelta ?? 0, profile: c.profile ? publicProfile(c.profile) : null });
+      send(c, { t: 'over', result: m.match.result, side: c.side, team: c.team, rated: m.rated, delta: c.lastDelta ?? 0, profile: c.profile ? publicProfile(c.profile) : null });
       c.match = null;
       c.lastMatch = m;
     }
@@ -321,6 +373,13 @@ setInterval(() => {
   for (const m of matches) {
     const dt = Math.min(0.1, (now - m.last) / 1000);
     m.last = now;
+    // House rivals call their cards the way autoplay does.
+    const live = m.match.phase === 'fight' || m.match.phase === 'sudden';
+    for (const c of m.players) {
+      if (!c.bot || !live) continue;
+      const d = c.autopilot.tick(dt, { src: m.match.world, vessels: m.match.vessels, side: c.side, ring: m.match.world.ring });
+      if (d) m.match.setCommand(c.side, d.card, d.x, d.y);
+    }
     m.match.update(dt, m.events);
     m.sendAcc += dt;
     if (m.sendAcc >= 1 / 30 || m.events.length) {
@@ -381,6 +440,7 @@ function onMessage(c, raw) {
       const p = parties.get(code);
       if (!p || p.members.includes(c)) { send(c, { t: 'error', text: `No party is using code ${code || '(blank)'}. Check the code and try again.` }); return; }
       if (p.members.length >= 2) { send(c, { t: 'error', text: 'That party already has two vessels.' }); return; }
+      if (clash(p.members, [c])) { send(c, { t: 'error', text: 'You are already in that party from another tab.' }); return; }
       leaveParty(c);
       leaveQueue(c);
       for (const m of p.members) leaveQueue(m);
@@ -404,6 +464,7 @@ function onMessage(c, raw) {
       const code = String(msg.code || '').toUpperCase().trim();
       const host = rooms.get(code);
       if (!host || !host.ws.open || host === c) { send(c, { t: 'error', text: `No one is waiting with code ${code || '(blank)'}. Check the code and try again.` }); return; }
+      if (clash([host], [c])) { send(c, { t: 'error', text: 'That code is yours, from another tab. Send it to a friend instead.' }); return; }
       startMatch([[host], [c]], 'friendly');
       break;
     }
@@ -419,6 +480,7 @@ function onMessage(c, raw) {
       const m = c.lastMatch;
       if (!m || m.players.length !== 2) return;
       const other = m.players[1 - c.side];
+      if (other.bot) { c.lastMatch = null; startMatch([[c], [makeBot([c.vessel.name])]], m.mode); return; }
       m.rematch[c.side] = true;
       if (!other.ws.open || other.match) { send(c, { t: 'error', text: 'Your opponent has left.' }); return; }
       if (m.rematch[1 - c.side]) {
