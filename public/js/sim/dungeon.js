@@ -1,0 +1,566 @@
+// A dungeon run for a party of up to six vessels: 8 to 10 rooms of monsters,
+// traps and breakable things, then a boss room. Each room has a timer; when it
+// runs out the candles gutter and the dark closes in from the walls. Clearing
+// every monster opens the far door, and the party walks through to the next
+// room. Vessels that fell get back up in the next room; the run is lost only
+// when the whole party is down at once.
+//
+// Runs in the page (a party of you plus house rivals) and on the server
+// (parties of players), exactly like Match.
+
+import { createWorld, step, rad } from './sim.js';
+import { mindController } from './brain.js';
+import { markPoint, headRules } from './rules.js';
+import { DT, DECIDE_EVERY, MAX_CARDS, MAX_HP, WEAPONS, SPELLS, CLOAKS, cardTarget } from './constants.js';
+import { initDungeonWorld, spawnMonster, liveMonsters, dropHeart } from './monsters.js';
+import { DUNGEON_BY_ID, MONSTERS, ALL, TYPE_LIST, TYPE_INDEX } from './bestiary.js';
+import { makeRng } from './rng.js';
+import { STATES } from './match.js';
+
+export const MAX_PARTY = 6;
+const STATE_CODE = Object.fromEntries(STATES.map((s, i) => [s, i]));
+const r1 = (v) => Math.round(v * 10) / 10;
+const r2 = (v) => Math.round(v * 100) / 100;
+const TAU = Math.PI * 2;
+
+export const DELVE = {
+  enter: 1.6, // walking in before monsters wake
+  clear: 2.6, // the door opens, then the party walks through
+  travel: 1.1, // the screen goes dark between rooms
+  bossIntro: 3.4,
+  reviveShare: 0.35, // health a fallen vessel gets back up with
+  clearHeal: 30, // every living vessel mends a heart when a room is cleared
+  darkDps: 12,
+  xpRoom: 12, xpBoss: 120, xpWin: 80,
+};
+
+// How strong monsters are for a party of n.
+export function partyScale(n) {
+  return { hp: 1 + 0.18 * (n - 1), bossHp: 0.6 + 0.36 * n, dmg: 0.9, adds: 0.7 + 0.25 * n, count: 0.75 + 0.32 * n };
+}
+
+// ---------------------------------------------------------------- room plans
+
+// A run is planned up front from its seed: room sizes, trap layouts, props
+// and which monsters come in each wave.
+export function planRun(dungeonId, seed, partySize, opts = {}) {
+  const D = DUNGEON_BY_ID[dungeonId] || DUNGEON_BY_ID.grove;
+  const rng = makeRng(seed);
+  const count = opts.rooms ?? 8 + rng.int(3);
+  const sc = partyScale(partySize);
+  const rooms = [];
+  for (let i = 0; i < count; i++) rooms.push(planRoom(D, i, count, rng, sc));
+  const boss = opts.boss && D.bosses.includes(opts.boss) ? opts.boss : rng.pick(D.bosses);
+  rooms.push(planBossRoom(D, boss, rng));
+  return { dungeon: D.id, seed, rooms, boss };
+}
+
+const LAYOUTS = ['scatter', 'cross', 'ring', 'lanes', 'corners', 'checker', 'gauntlet', 'center'];
+
+function planRoom(D, i, count, rng, sc) {
+  const depth = i / Math.max(1, count - 1);
+  const hw = Math.round(430 + rng.int(4) * 30 + depth * 40), hh = Math.round(300 + rng.int(3) * 25 + depth * 20);
+  const layout = i === 0 ? 'scatter' : rng.pick(LAYOUTS);
+  const traps = planTraps(D, layout, hw, hh, rng, depth);
+  const props = planProps(D, hw, hh, rng, traps);
+  // Waves: a budget spent on monsters the depth allows.
+  const pool = D.enemies.filter((id) => MONSTERS[id].tier <= 1 + Math.floor(depth * 2.6 + (i > 1 ? 0.5 : 0)));
+  const budget = (2.4 + i * 0.6) * sc.count;
+  const nWaves = i < 2 ? 1 : i < count - 3 ? 1 + (rng.next() < 0.5 ? 1 : 0) : 2;
+  const waves = [];
+  for (let w = 0; w < nWaves; w++) {
+    let left = budget * (nWaves > 1 ? (w ? 0.5 : 0.62) : 1);
+    const list = [];
+    let guard = 0;
+    while (left > 0.4 && guard++ < 40) {
+      const id = rng.pick(pool);
+      const def = MONSTERS[id];
+      if (def.cost > left + 0.6 && list.length) continue;
+      const n = def.pack || 1;
+      for (let k = 0; k < n; k++) list.push(id);
+      left -= def.cost * (def.pack ? 1.3 : 1);
+    }
+    waves.push(list);
+  }
+  const total = waves.reduce((a, w) => a + w.length, 0);
+  return { kind: 'room', i, hw, hh, layout, traps, props, waves, limit: Math.min(120, Math.round(45 + total * 6.5)) };
+}
+
+function planBossRoom(D, boss, rng) {
+  const hw = 640, hh = 430;
+  const traps = [];
+  // A few traps at the edges keep the boss room from being a flat plate.
+  const kinds = D.traps.filter((t) => t !== 'blade');
+  const k = rng.pick(kinds);
+  for (const [x, y] of [[-hw + 110, -hh + 100], [hw - 110, -hh + 100], [-hw + 110, hh - 100], [hw - 110, hh - 100]]) traps.push(makeTrap(k, x, y, rng));
+  const props = planProps(D, hw, hh, rng, traps, 0.5);
+  return { kind: 'boss', i: -1, hw, hh, layout: 'boss', traps, props, waves: [[boss]], boss, limit: 180 };
+}
+
+function makeTrap(type, x, y, rng, extra = {}) {
+  const period = 2.6 + rng.next() * 1.6, offset = rng.next() * period;
+  switch (type) {
+    case 'spikes': return { type, x, y, s: 30, period, offset, ...extra };
+    case 'vent': return { type, x, y, ang: extra.ang ?? rng.range(0, TAU), len: 190, period: period + 0.8, offset, ...extra };
+    case 'blade': return { type, x, y, len: 92, spin: (rng.chance(0.5) ? 1 : -1) * (1.3 + rng.next() * 0.6), a0: rng.range(0, TAU), ...extra };
+    case 'pool': return { type, x, y, rx: 70 + rng.int(40), ry: 46 + rng.int(20), ...extra };
+    case 'brambles': return { type, x, y, rx: 56 + rng.int(30), ry: 38 + rng.int(14), ...extra };
+    default: return { type, x, y, r: 56, period: period + 0.6, offset, ...extra }; // rune, icicles, embers
+  }
+}
+
+function planTraps(D, layout, hw, hh, rng, depth) {
+  const T = D.traps;
+  const out = [];
+  const pick = () => rng.pick(T);
+  const add = (type, x, y, extra) => {
+    // Never at the entrance, where the party walks in.
+    if (y > hh - 150 && Math.abs(x) < 170) return;
+    if (Math.abs(x) > hw - 40 || Math.abs(y) > hh - 40) return;
+    out.push(makeTrap(type, x, y, rng, extra));
+  };
+  const main = pick(), second = pick();
+  switch (layout) {
+    case 'scatter':
+      for (let n = 0; n < 3 + Math.round(depth * 3); n++) add(rng.chance(0.6) ? main : second, rng.range(-hw + 90, hw - 90), rng.range(-hh + 90, hh - 160));
+      break;
+    case 'cross':
+      for (let k = -2; k <= 2; k++) { if (k) { add('spikes', k * 64, -40); add('spikes', 0, -40 + k * 64); } }
+      add(main === 'spikes' ? second : main, 0, -40);
+      break;
+    case 'ring':
+      for (let k = 0; k < 8; k++) { const a = (k / 8) * TAU; add(k % 2 ? main : second, Math.cos(a) * hw * 0.55, Math.sin(a) * hh * 0.55 - 20); }
+      break;
+    case 'lanes':
+      for (let y = -hh + 110; y < hh - 120; y += 130) { add(T.includes('vent') ? 'vent' : main, -hw + 50, y, { ang: 0 }); add(T.includes('vent') ? 'vent' : second, hw - 50, y + 65, { ang: Math.PI }); }
+      break;
+    case 'corners':
+      for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) add(T.includes('blade') ? 'blade' : main, sx * hw * 0.55, sy * hh * 0.5 - 20);
+      add(main, 0, -hh * 0.4);
+      break;
+    case 'checker':
+      for (let x = -3; x <= 3; x++) for (let y = -2; y <= 1; y++) if ((x + y) % 2 === 0 && rng.chance(0.75)) add('spikes', x * 72, y * 72 - 20, { period: 3.2, offset: ((x + y + 8) % 4) * 0.8 });
+      break;
+    case 'gauntlet':
+      for (let x = -hw + 140; x < hw - 100; x += 150) add(x % 300 ? main : second, x, rng.range(-60, 60) - 40);
+      break;
+    case 'center':
+      add(T.includes('blade') ? 'blade' : main, 0, -30, { len: 120 });
+      for (let k = 0; k < 4; k++) { const a = (k / 4) * TAU + 0.785; add(second, Math.cos(a) * 200, Math.sin(a) * 150 - 30); }
+      break;
+  }
+  return out;
+}
+
+// Breakable urns and bone piles, candles, banners and rubble. Nothing here
+// blocks anyone: no permanent walls.
+function planProps(D, hw, hh, rng, traps, density = 1) {
+  const out = [];
+  let id = 1;
+  const clear = (x, y, r) => traps.every((t) => Math.hypot(t.x - x, t.y - y) > r + (t.r || t.rx || t.s || t.len || 40) + 10);
+  const n = Math.round((7 + rng.int(6)) * density);
+  for (let k = 0, guard = 0; k < n && guard < 80; guard++) {
+    const edge = rng.chance(0.7);
+    let x, y;
+    if (edge) {
+      const side = rng.int(4);
+      x = side < 2 ? rng.range(-hw + 40, hw - 40) : (side === 2 ? -hw + 34 : hw - 34);
+      y = side < 2 ? (side === 0 ? -hh + 34 : hh - 34) : rng.range(-hh + 40, hh - 40);
+    } else { x = rng.range(-hw + 80, hw - 80); y = rng.range(-hh + 80, hh - 80); }
+    if (y > hh - 120 && Math.abs(x) < 150) continue;
+    if (y < -hh + 120 && Math.abs(x) < 110) continue;
+    if (!clear(x, y, 20)) continue;
+    const kind = rng.chance(0.55) ? 'urn' : rng.chance(0.5) ? 'bones' : 'skullpile';
+    out.push({ id: id++, kind, x: Math.round(x), y: Math.round(y), r: kind === 'urn' ? 14 : 16, breaks: true, heart: kind === 'urn', seed: rng.int(1000) });
+    k++;
+  }
+  // Candles and standing decorations at the walls.
+  for (let k = 0; k < 10; k++) {
+    const t = (k + 0.5) / 10;
+    const top = k % 2 === 0;
+    const x = -hw + 60 + t * (hw * 2 - 120);
+    if (Math.abs(x) < 120) continue;
+    out.push({ id: id++, kind: 'candles', x: Math.round(x), y: top ? -hh + 18 : hh - 14, r: 10, breaks: false, seed: rng.int(1000) });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- the run
+
+function emptyStats() { return { dealt: 0, taken: 0, kos: 0, downs: 0, hearts: 0, cards: 0 }; }
+
+export class Dungeon {
+  /** vessels: [{ name, look, loadout, params, rules, cards, team? }] (max six) */
+  constructor({ vessels, dungeon = 'grove', seed = 1, rooms, boss }) {
+    this.vessels = vessels.slice(0, MAX_PARTY);
+    this.plan = planRun(dungeon, seed, this.vessels.length, { rooms, boss });
+    this.D = DUNGEON_BY_ID[this.plan.dungeon];
+    this.seed = seed;
+    this.scale = partyScale(this.vessels.length);
+    this.controllers = this.vessels.map((v) => mindController(v.params, headRules(v.rules, v.cards || [])));
+    this.stats = this.vessels.map(() => emptyStats());
+    this.marks = this.vessels.map(() => null);
+    this.acts = this.vessels.map(() => ({}));
+    this.roomIndex = -1;
+    this.roomsCleared = 0;
+    this.result = null;
+    this.freeze = 0;
+    this.acc = 0;
+    this.totalTime = 0;
+    this.xp = 0;
+    this.vesselState = this.vessels.map(() => ({ hp: MAX_HP }));
+    this.enterRoom(0, []);
+  }
+
+  get room() { return this.plan.rooms[this.roomIndex]; }
+  get isBoss() { return this.room.kind === 'boss'; }
+  get roomCount() { return this.plan.rooms.length; }
+
+  // Builds the world for room i. Vessels keep their health between rooms.
+  enterRoom(i, out) {
+    this.roomIndex = i;
+    const R = this.room;
+    const n = this.vessels.length;
+    const fighters = this.vessels.map((v, k) => {
+      const x = (k - (n - 1) / 2) * 56;
+      return { name: v.name, look: v.look, loadout: v.loadout, team: 0, hp: MAX_HP, x, y: R.hh - 70 - (k % 2) * 26, aim: -Math.PI / 2 };
+    });
+    const w = createWorld({ fighters, seed: (this.seed * 31 + i * 977) >>> 0, hitstop: true });
+    w.room = { hw: R.hw, hh: R.hh };
+    w.borderR = 99999;
+    w.burnDps = DELVE.darkDps;
+    w.traps = R.traps.map((t) => ({ ...t }));
+    w.props = R.props.map((p) => ({ ...p }));
+    initDungeonWorld(w, this.scale);
+    // Carry health over; the fallen get back up.
+    w.fighters.forEach((f, k) => {
+      const prev = this.vesselState[k];
+      f.hp = prev.hp > 0 ? prev.hp : Math.round(MAX_HP * DELVE.reviveShare);
+      f.cmd = prev.cmd ?? -1;
+    });
+    this.world = w;
+    this.phase = 'enter';
+    this.phaseT = 0;
+    this.spawned = false;
+    this.wave = 0;
+    this.roomTime = 0;
+    this.dark = false;
+    this.boss = null;
+    this.marks = this.vessels.map((_, k) => (this.marks[k] && this.marks[k].target !== 'spot' ? this.marks[k] : null));
+    out.push({ type: 'room', index: i, boss: R.kind === 'boss' });
+  }
+
+  get timeLeft() { return Math.max(0, this.room.limit - this.roomTime); }
+
+  // Monsters of wave w come out of summoning circles.
+  spawnWave(w, out) {
+    const R = this.room, world = this.world;
+    const list = R.waves[w];
+    if (!list) return;
+    if (R.kind === 'boss') {
+      this.boss = spawnMonster(world, R.boss, 0, -R.hh * 0.32, 1.4);
+      out.push({ type: 'bossIntro', who: this.boss.side, boss: R.boss });
+      return;
+    }
+    const rng = world.rng;
+    list.forEach((type, k) => {
+      const def = ALL[type];
+      // Spread them over the far two thirds of the room, away from the party.
+      let x = 0, y = 0;
+      for (let tries = 0; tries < 12; tries++) {
+        x = rng.range(-R.hw + 70, R.hw - 70);
+        y = rng.range(-R.hh + 70, R.hh * 0.25);
+        const near = world.fighters.some((f) => !f.mon && f.st !== 'dead' && Math.hypot(f.x - x, f.y - y) < 230);
+        const onTrap = world.traps.some((t) => Math.hypot(t.x - x, t.y - y) < 60);
+        if (!near && !onTrap) break;
+      }
+      spawnMonster(world, type, x, y, 0.8 + k * 0.12 + (def.lurks ? 0 : 0));
+    });
+    out.push({ type: 'wave', index: w });
+  }
+
+  setCommand(side, card, x, y) {
+    const w = this.world, f = w.fighters[side];
+    if (!f || f.mon) return false;
+    const cards = this.vessels[side].cards || [];
+    const max = Math.min(MAX_CARDS, cards.length);
+    const c = Number.isInteger(card) && card >= 0 && card < max ? card : -1;
+    const target = c >= 0 ? cardTarget(cards[c]) : 'none';
+    let spot = null;
+    if (target === 'spot' && Number.isFinite(x) && Number.isFinite(y)) spot = { x: Math.max(-w.room.hw + 30, Math.min(w.room.hw - 30, x)), y: Math.max(-w.room.hh + 30, Math.min(w.room.hh - 30, y)) };
+    const prev = this.marks[side];
+    const same = f.cmd === c;
+    const changed = !same || !!spot || target === 'here';
+    f.cmd = c;
+    this.vesselState[side].cmd = c;
+    this.marks[side] = target === 'none' ? null : { target, spot: spot || (same ? prev?.spot : null) || null, anchor: same && target !== 'here' && prev?.anchor ? prev.anchor : { x: f.x, y: f.y } };
+    this.placeMark(side);
+    if (changed) this.stats[side].cards += 1;
+    return changed;
+  }
+
+  placeMark(side) {
+    const m = this.marks[side];
+    const f = this.world.fighters[side];
+    f.mark = m && liveMonsters(this.world).length ? markPoint(this.world, side, m.target, m.spot, m.anchor) : m && m.target === 'spot' ? m.spot : null;
+  }
+
+  update(dtReal, out = []) {
+    if (this.freeze > 0) { this.freeze -= dtReal; return out; }
+    this.acc += Math.min(dtReal, 0.1);
+    while (this.acc >= DT) {
+      this.acc -= DT;
+      this.tick(out);
+      if (this.freeze > 0) { this.acc = 0; break; }
+      if (this.result) break;
+    }
+    return out;
+  }
+
+  tick(out) {
+    if (this.result) return;
+    const w = this.world;
+    const n = this.vessels.length;
+    const fighting = this.phase === 'fight' || this.phase === 'clear';
+    if (fighting && w.tick % DECIDE_EVERY === 0) {
+      for (let i = 0; i < n; i++) {
+        this.placeMark(i);
+        this.acts[i] = w.fighters[i].st === 'dead' ? {} : this.controllers[i].think(w, i);
+      }
+    } else if (!fighting) {
+      for (let i = 0; i < n; i++) this.acts[i] = this.walkIn(i);
+    }
+    const events = step(w, this.acts);
+    for (const e of events) { this.tally(e); out.push(e); }
+    if (w.stop > 0) this.freeze = Math.min(w.stop, 0.1);
+    this.phaseT += DT;
+    this.totalTime += DT;
+
+    switch (this.phase) {
+      case 'enter':
+        if (this.phaseT >= (this.isBoss ? 0.6 : DELVE.enter * 0.5) && !this.spawned) { this.spawned = true; this.spawnWave(0, out); }
+        if (this.phaseT >= (this.isBoss ? DELVE.bossIntro : DELVE.enter)) { this.phase = 'fight'; this.phaseT = 0; out.push({ type: 'begin' }); }
+        break;
+      case 'fight': {
+        this.roomTime += DT;
+        const live = liveMonsters(w);
+        // A second wave comes when the first is nearly gone.
+        if (this.wave + 1 < this.room.waves.length && live.length <= Math.max(1, Math.floor(this.vessels.length / 3))) {
+          this.wave += 1;
+          this.spawnWave(this.wave, out);
+        }
+        if (!this.dark && this.roomTime >= this.room.limit) {
+          // The candles gutter: darkness closes in from the walls.
+          this.dark = true;
+          const R = this.room;
+          w.ring = { from: Math.hypot(R.hw, R.hh), to: 110, start: w.time, end: w.time + 24 };
+          w.borderR = w.ring.from;
+          out.push({ type: 'dark' });
+        }
+        if (!live.length && this.wave + 1 >= this.room.waves.length && w.fighters.some((f) => f.mon)) this.roomClear(out);
+        else if (w.fighters.every((f) => f.mon || f.st === 'dead')) this.finish(false, out);
+        break;
+      }
+      case 'clear':
+        if (this.phaseT >= DELVE.clear) { this.phase = 'travel'; this.phaseT = 0; out.push({ type: 'travel' }); }
+        break;
+      case 'travel':
+        if (this.phaseT >= DELVE.travel) {
+          this.saveVessels();
+          this.enterRoom(this.roomIndex + 1, out);
+        }
+        break;
+    }
+  }
+
+  // Before minds take over, vessels walk in through the south door.
+  walkIn(i) {
+    const f = this.world.fighters[i];
+    if (this.phase === 'clear') return {};
+    if (this.phase === 'travel') {
+      const R = this.room;
+      return { aimAt: -Math.PI / 2, mx: (0 - f.x) / 200, my: -1 + 0 * R.hh };
+    }
+    return { aimAt: -Math.PI / 2, mx: 0, my: this.phaseT < 0.7 ? -0.6 : 0 };
+  }
+
+  saveVessels() {
+    this.world.fighters.forEach((f, k) => { if (!f.mon) this.vesselState[k] = { hp: f.st === 'dead' ? 0 : f.hp, cmd: f.cmd }; });
+  }
+
+  roomClear(out) {
+    const w = this.world;
+    this.phase = 'clear';
+    this.phaseT = 0;
+    this.roomsCleared += 1;
+    w.ring = null;
+    w.borderR = 99999;
+    w.sweep = true; // hearts fly to the party
+    w.bolts.length = 0;
+    w.strikes = w.strikes.filter((s) => s.trap);
+    w.beams.length = 0;
+    w.tells.length = 0;
+    w.waves.length = 0;
+    for (const f of w.fighters) if (!f.mon && f.st !== 'dead') f.hp = Math.min(f.maxHp, f.hp + DELVE.clearHeal);
+    const boss = this.isBoss;
+    this.xp += boss ? DELVE.xpBoss + DELVE.xpWin : DELVE.xpRoom;
+    out.push({ type: 'clear', index: this.roomIndex, boss, time: Math.round(this.roomTime) });
+    if (boss) this.finish(true, out);
+  }
+
+  finish(won, out) {
+    if (this.result) return;
+    this.saveVessels();
+    this.phase = 'end';
+    if (!won) this.xp += Math.round(this.roomsCleared * 2);
+    this.result = {
+      won, dungeon: this.plan.dungeon, boss: this.plan.boss, rooms: this.roomsCleared, total: this.roomCount,
+      reachedBoss: this.isBoss, time: Math.round(this.totalTime), xp: this.xp, stats: this.stats,
+    };
+    out.push({ type: 'end', ...this.result });
+  }
+
+  tally(e) {
+    const s = this.stats, n = this.vessels.length;
+    switch (e.type) {
+      case 'hit':
+        if (e.by >= 0 && e.by < n && e.by !== e.to) s[e.by].dealt += e.dmg;
+        if (e.to < n) s[e.to].taken += e.dmg;
+        break;
+      case 'ko':
+        if (e.by >= 0 && e.by < n && e.who >= n) s[e.by].kos += 1;
+        if (e.who < n) s[e.who].downs += 1;
+        break;
+      case 'pickup': if (e.who < n) s[e.who].hearts += 1; break;
+    }
+  }
+
+  // ---------------------------------------------------------------- network
+
+  layout() {
+    const R = this.room;
+    return { i: this.roomIndex, n: this.roomCount, kind: R.kind, hw: R.hw, hh: R.hh, limit: R.limit, boss: R.boss || null, traps: R.traps, props: R.props.map((p) => ({ ...p })) };
+  }
+
+  snapshot(withLayout = false) {
+    const w = this.world;
+    const snap = {
+      k: w.tick, ph: this.phase, ri: this.roomIndex, tl: r1(this.timeLeft), br: r1(w.borderR), wt: r2(w.time),
+      f: w.fighters.map((f) => {
+        const a = [r1(f.x), r1(f.y), r2(f.aim), r1(f.hp), STATE_CODE[f.st] ?? 0, r2(f.stT), f.atk.i, f.atk.phase, r2(f.atk.t),
+          f.cast.phase, r1(f.spirit), f.cmd, r2(Math.max(0, f.flash)), (f.hidden ? 1 : 0) | (f.air ? 2 : 0),
+          r1(f.vx + f.kx), r1(f.vy + f.ky), r2(f.rollDir.x), r2(f.rollDir.y), r2(f.moveX), r2(f.moveY), r2(f.cast.t),
+          f.mark ? [r1(f.mark.x), r1(f.mark.y)] : 0];
+        if (f.mon) {
+          const m = f.mon;
+          a.push([TYPE_INDEX[m.type], f.maxHp, m.move ? m.move.id : 0, m.mp, r2(m.mt), r2(m.spawnT), m.phase, r2(m.roar), r1(f.z || 0), m.lurking ? 1 : 0, r2(m.hop)]);
+        }
+        return a;
+      }),
+      b: w.bolts.map((b) => [b.id, r1(b.x), r1(b.y), r2(b.ang), b.r, b.look]),
+      s: w.strikes.map((s) => [s.id, s.shape === 'line' ? 1 : 0, r1(s.x), r1(s.y), s.r || 0, r1(s.x2 || 0), r1(s.y2 || 0), s.w || 0, r2(s.t), r2(s.delay), s.look, s.trap ? 1 : 0]),
+      tl2: w.tells.map((t) => [r1(t.x), r1(t.y), r1(t.x2), r1(t.y2), t.w, r2(t.k), t.look]),
+      wv: w.waves.map((x) => [x.id, r1(x.x), r1(x.y), r1(x.r), x.width, x.look]),
+      bm: w.beams.map((x) => [x.id, (x.segs || []).map((s) => s.map(r1)), x.width, r2(x.t), r2(x.dur), x.look]),
+      z: w.zones.map((x) => [x.id, r1(x.x), r1(x.y), x.r, r2(x.t), x.life, x.look]),
+      lb: w.lobs.map((x) => [x.id, r1(x.x0), r1(x.y0), r1(x.x1), r1(x.y1), r2(x.t), r2(x.dur), x.look, Math.round(x.h)]),
+      pk: w.pickups.map((p) => [p.id, r1(p.x), r1(p.y)]),
+      pb: w.props.filter((p) => p.broken).map((p) => p.id),
+      h: w.hazards.map((h) => [r1(h.x), r1(h.y), h.r, r2(h.t), h.delay, h.owner]),
+      wl: w.walls.map((x) => [x.id, r1(x.x1), r1(x.y1), r1(x.x2), r1(x.y2), r2(x.t), x.life, x.owner, x.thick, x.len]),
+      sh: w.shots.map((x) => [x.id, r1(x.x), r1(x.y), r2(x.ang), x.owner]),
+    };
+    if (withLayout) snap.L = this.layout();
+    return snap;
+  }
+}
+
+// ---------------------------------------------------------------- client view
+
+// Rebuilds a renderable world from a dungeon snapshot. `layout` is the room's
+// static plan (sent once per room). Returns a fresh view when the room changes.
+export function dungeonView(snap, vessels, layout, view) {
+  if (!view || view.roomIndex !== snap.ri) {
+    view = {
+      roomIndex: snap.ri,
+      room: { hw: layout.hw, hh: layout.hh },
+      traps: layout.traps.map((t) => ({ ...t })),
+      props: layout.props.map((p) => ({ ...p })),
+      fighters: [], hazards: [], walls: [], shots: [], bolts: [], strikes: [], tells: [], waves: [], beams: [], zones: [], lobs: [], pickups: [],
+      borderR: 99999, time: 0, tick: 0, layout,
+    };
+  }
+  view.tick = snap.k;
+  view.time = snap.wt;
+  view.phase = snap.ph;
+  view.timeLeft = snap.tl;
+  view.borderR = snap.br;
+  snap.f.forEach((a, i) => {
+    let f = view.fighters[i];
+    const mon = a[22];
+    if (!f) {
+      if (mon) {
+        const type = TYPE_LIST[mon[0]], def = ALL[type];
+        f = { side: i, team: 1, name: def.name, look: null, loadout: { weapon: 'sword', spell: 'none', cloak: 'none' }, r: def.r, mon: { type, def, boss: !!def.boss, cd: {} } };
+      } else {
+        const v = vessels[i];
+        f = { side: i, team: 0, name: v.name, look: v.look, loadout: v.loadout, weapon: WEAPONS[v.loadout.weapon], spell: SPELLS[v.loadout.spell], cloak: CLOAKS[v.loadout.cloak] || CLOAKS.none };
+      }
+      Object.assign(f, { maxHp: MAX_HP, atk: { i: 0, phase: 0, t: 0 }, cast: { phase: 0, t: 0 }, rollDir: { x: 1, y: 0 }, x: a[0], y: a[1], px: a[0], py: a[1] });
+      if (!f.weapon) f.weapon = { reach: 50, arc: 2, combo: [{}] };
+      view.fighters[i] = f;
+    }
+    f.px = f.x; f.py = f.y;
+    [f.x, f.y, f.aim, f.hp] = a;
+    f.st = STATES[a[4]];
+    f.stT = a[5];
+    f.atk.i = a[6]; f.atk.phase = a[7]; f.atk.t = a[8];
+    f.cast.phase = a[9]; f.spirit = a[10]; f.cmd = a[11]; f.flash = a[12];
+    f.hidden = !!(a[13] & 1); f.air = !!(a[13] & 2);
+    f.vx = a[14]; f.vy = a[15]; f.kx = 0; f.ky = 0;
+    f.rollDir.x = a[16]; f.rollDir.y = a[17]; f.moveX = a[18]; f.moveY = a[19]; f.cast.t = a[20];
+    f.mark = a[21] ? { x: a[21][0], y: a[21][1] } : null;
+    if (mon) {
+      const m = f.mon;
+      f.maxHp = mon[1];
+      m.move = mon[2] ? m.def.attacks.find((x) => x.id === mon[2]) || null : null;
+      m.mp = mon[3]; m.mt = mon[4]; m.spawnT = mon[5]; m.phase = mon[6]; m.roar = mon[7]; f.z = mon[8]; m.lurking = !!mon[9]; m.hop = mon[10];
+    }
+  });
+  view.fighters.length = snap.f.length;
+  view.bolts = snap.b.map(([id, x, y, ang, r, look]) => ({ id, x, y, ang, r, look, speed: 300 }));
+  view.strikes = snap.s.map(([id, line, x, y, r, x2, y2, w, t, delay, look, trap]) => ({ id, shape: line ? 'line' : 'circle', x, y, r, x2, y2, w, t, delay, look, trap: !!trap }));
+  view.tells = snap.tl2.map(([x, y, x2, y2, w, k, look]) => ({ x, y, x2, y2, w, k, look }));
+  view.waves = snap.wv.map(([id, x, y, r, width, look]) => ({ id, x, y, r, width, look }));
+  view.beams = snap.bm.map(([id, segs, width, t, dur, look]) => ({ id, segs, width, t, dur, look }));
+  view.zones = snap.z.map(([id, x, y, r, t, life, look]) => ({ id, x, y, r, t, life, look }));
+  view.lobs = snap.lb.map(([id, x0, y0, x1, y1, t, dur, look, h]) => ({ id, x0, y0, x1, y1, t, dur, look, h }));
+  view.pickups = snap.pk.map(([id, x, y]) => ({ id, x, y }));
+  const broken = new Set(snap.pb);
+  for (const p of view.props) p.broken = broken.has(p.id);
+  view.hazards = snap.h.map(([x, y, r, t, delay, owner]) => ({ type: 'bloom', x, y, r, t, delay, owner }));
+  view.walls = snap.wl.map(([id, x1, y1, x2, y2, t, life, owner, thick, len]) => ({ id, x1, y1, x2, y2, t, life, owner, thick, len }));
+  view.shots = (snap.sh || []).map(([id, x, y, ang, owner]) => ({ id, x, y, ang, owner }));
+  return view;
+}
+
+// ---------------------------------------------------------------- simple card calls
+
+// Auto cards in a dungeon: a quick read of the room rather than imagining the
+// future (monsters would need simulating too). Low on health, hang back; a
+// crowd nearby, press; otherwise fight as usual.
+export function dungeonCardPick(world, side, vessel) {
+  const f = world.fighters[side];
+  if (!f || f.st === 'dead') return null;
+  const cards = (vessel.cards || []).slice(0, MAX_CARDS);
+  const find = (...names) => cards.findIndex((c) => names.includes(c.name));
+  const live = world.fighters.filter((o) => o.mon && o.st !== 'dead' && !o.hidden);
+  const near = live.filter((o) => Math.hypot(o.x - f.x, o.y - f.y) < 220).length;
+  const hp = f.hp / f.maxHp;
+  let pick = -1;
+  if (hp < 0.3 && find('Guard', 'Flee') >= 0) pick = find('Guard', 'Flee');
+  else if (live.some((o) => o.mon.boss) && hp > 0.6 && find('Press') >= 0) pick = find('Press');
+  else if (near >= 3 && hp > 0.5 && find('Press') >= 0) pick = find('Press');
+  else if (hp < 0.5 && find('Cast') >= 0) pick = find('Cast');
+  return pick === f.cmd ? null : { card: pick };
+}

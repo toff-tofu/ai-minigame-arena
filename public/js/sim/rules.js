@@ -3,7 +3,14 @@
 // still has to learn everything it is allowed to do.
 
 import { BODY_R, DT, DECIDE_EVERY, TURN_RATE, EDGE_R, MAX_CARDS, cleanRules, hasRules } from './constants.js';
-import { angleDiff, isThreatening, foeOf } from './sim.js';
+import { angleDiff, isThreatening, foeOf, closestOnSegment, clampToBounds } from './sim.js';
+
+const seg = { x: 0, y: 0, t: 0 };
+function dangerDist(h, x, y) {
+  if (h.x2 === undefined) return Math.hypot(h.x - x, h.y - y);
+  closestOnSegment(x, y, h.x, h.y, h.x2, h.y2, seg);
+  return Math.hypot(seg.x - x, seg.y - y);
+}
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
@@ -39,6 +46,7 @@ export function underThreat(world, f, o) {
   }
   for (const h of world.hazards) if (h.team !== f.team && Math.hypot(h.x - f.x, h.y - f.y) < h.r + BODY_R + 20) return true;
   for (const s of world.shots) if (s.team !== f.team && Math.hypot(s.x - f.x, s.y - f.y) < 110) return true;
+  for (const h of world.dangers || []) if (h.team !== f.team && h.k > 0.4 && h.ring === undefined && dangerDist(h, f.x, f.y) < h.r + BODY_R + 20) return true;
   return false;
 }
 
@@ -55,8 +63,7 @@ export function applyRules(world, side, act, r) {
   }
   if (r.cast === 'never') act.cast = false;
   else if (r.cast === 'aimed' && act.cast) act.cast = castWouldLand(world, f, o);
-  if (r.roll === 'never') act.roll = false;
-  else if (r.roll === 'threat' && act.roll) act.roll = underThreat(world, f, o);
+  act.roll = false; // there is no dodging
 
   if (r.aim === 'foe') act.turn = clamp(angleDiff(toFoe, f.aim) / (TURN_RATE * DT * DECIDE_EVERY), -1, 1);
 
@@ -92,7 +99,7 @@ export function applyRules(world, side, act, r) {
 export function markPoint(world, side, target, spot, anchor) {
   const f = world.fighters[side], o = foeOf(world, f);
   const lim = EDGE_R - 10;
-  const fit = (x, y) => { const d = Math.hypot(x, y); return d > lim ? { x: x / d * lim, y: y / d * lim } : { x, y }; };
+  const fit = (x, y) => { if (world.room) return clampToBounds(world, x, y, 30); const d = Math.hypot(x, y); return d > lim ? { x: x / d * lim, y: y / d * lim } : { x, y }; };
   switch (target) {
     case 'spot': return spot ? fit(spot.x, spot.y) : null;
     case 'here': return anchor ? { x: anchor.x, y: anchor.y } : { x: f.x, y: f.y };
@@ -106,7 +113,7 @@ export function markPoint(world, side, target, spot, anchor) {
     case 'edge': {
       let dx = o.x, dy = o.y, d = Math.hypot(dx, dy);
       if (d < 20) { dx = o.x - f.x; dy = o.y - f.y; d = Math.hypot(dx, dy) || 1; }
-      const r = Math.min(lim, world.borderR + 30);
+      const r = world.room ? Math.min(world.room.hw, world.room.hh) - 30 : Math.min(lim, world.borderR + 30);
       return { x: dx / d * r, y: dy / d * r };
     }
     default: return null;

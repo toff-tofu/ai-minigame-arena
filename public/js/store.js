@@ -1,11 +1,12 @@
 // Saves the vessel, its mind, the training setup and echoes in this browser.
 
 import { DEFAULT_LOOK, DEFAULT_LOADOUT, DEFAULT_PRAISE, CARD_TEMPLATES, MAX_CARDS, LOOK, WEAPONS, SPELLS, CLOAKS, cardTarget, cleanRules } from './sim/constants.js';
-import { createMind, encodeParams, decodeParams, PARAM_COUNT, copyHead } from './sim/brain.js';
+import { createMind, encodeParams, decodeParams, growMoments, PARAM_COUNT, copyHead } from './sim/brain.js';
 import { DEFAULT_SETTINGS, makeOptimizer } from './sim/es.js';
 import { makeRng } from './sim/rng.js';
 
-const KEY = 'relay.save.v1';
+const KEY = 'skirry.save.v1';
+const OLD_KEY = 'relay.save.v1'; // saves from before the game was renamed
 const NAMES = ['Mossy', 'Bramble', 'Wick', 'Thimble', 'Sorrel', 'Pip', 'Juniper', 'Nettle', 'Clove', 'Ember', 'Fennel', 'Tansy'];
 
 export function cardFrom(c) {
@@ -42,14 +43,19 @@ function encodeOpt(o) {
   return { m: encodeParams(o.m), v: encodeParams(o.v), t: o.t };
 }
 function decodeOpt(o) {
-  const m = o && decodeParams(o.m), v = o && decodeParams(o.v);
-  if (!m || !v) return makeOptimizer(PARAM_COUNT);
+  let m = o && decodeParams(o.m, false), v = o && decodeParams(o.v, false);
+  if (!m || !v || m.length !== v.length) return makeOptimizer(PARAM_COUNT);
+  // Optimizer state from an older mind format grows with the mind it belongs to.
+  if (m.length !== PARAM_COUNT) {
+    const typical = Float32Array.from(v).sort()[v.length >> 1];
+    m = growMoments(m, 0); v = growMoments(v, typical);
+  }
   return { m, v, t: o.t || 0 };
 }
 
 export function loadState() {
   let raw = null;
-  try { raw = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { raw = null; }
+  try { raw = JSON.parse(localStorage.getItem(KEY) || localStorage.getItem(OLD_KEY) || 'null'); } catch { raw = null; }
   const s = freshState();
   if (!raw) return s;
   try {

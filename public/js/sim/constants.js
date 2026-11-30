@@ -22,7 +22,6 @@ export const SPIRIT_START = 50;
 export const SPIRIT_REGEN = 5; // per second
 export const SPIRIT_PER_DMG = 0.55; // landing melee hits refills spirit
 
-export const ROLL = { dur: 0.3, speed: 560, iframes: 0.24, cd: 0.5 };
 
 // Each combo step: windup (telegraph), active (hitbox), recover (punishable).
 export const WEAPONS = {
@@ -114,11 +113,11 @@ export const SPELLS = {
 };
 
 export const CLOAKS = {
-  moth: { name: 'Moth cloak', blurb: 'Rolls travel farther and come back sooner.', rollDist: 1.3, rollCd: 0.75 },
+  moth: { name: 'Moth cloak', blurb: 'Light as dust: it walks a little faster.', speedMul: 1.08 },
   thorn: { name: 'Thorn cloak', blurb: 'Anyone who cuts it gets cut back.', thorns: 4 },
   ember: { name: 'Ember cloak', blurb: 'Spirit refills faster, so spells come more often.', spiritRegen: 1.7 },
   bell: { name: 'Bell cloak', blurb: 'Hard to shove or stagger, but a little slower.', kbMul: 0.55, stunMul: 0.65, speedMul: 0.94 },
-  raven: { name: 'Raven cloak', blurb: 'Every dodge gives back a gulp of spirit.', spiritOnDodge: 18 },
+  raven: { name: 'Raven cloak', blurb: 'Every hit it lands gives back twice the spirit.', spiritOnHit: 2 },
   bone: { name: 'Bone cloak', blurb: 'Hits lose some of their bite, but it walks a little slower.', dmgMul: 0.86, speedMul: 0.95 },
   tide: { name: 'Tide cloak', blurb: 'Slowly mends whenever it has gone a few seconds unhurt.', regen: 2.2, regenAfter: 3 },
   star: { name: 'Star cloak', blurb: 'Spells cost a fifth less spirit.', spellCost: 0.8 },
@@ -192,7 +191,6 @@ export const PRAISE = [
   { key: 'win', group: 'fight', label: 'Win the bout', hint: 'A big reward for knocking the foe out.' },
   { key: 'care', group: 'fight', label: 'Careful swings', hint: 'Scold for swinging at empty air.' },
   { key: 'hurt', group: 'safe', label: 'Avoid hits', hint: 'Scold for every bit of damage it takes.' },
-  { key: 'dodge', group: 'safe', label: 'Dodge in time', hint: 'Praise for rolling or dashing through an attack.' },
   { key: 'inside', group: 'safe', label: 'Stay inside the ring', hint: 'Scold for standing in the closing dark.' },
   { key: 'face', group: 'where', label: 'Face the foe', hint: 'Praise for pointing its aim at the foe.' },
   { key: 'close', group: 'where', label: 'Close in', hint: 'Praise for staying near striking distance.' },
@@ -206,16 +204,16 @@ export const PRAISE = [
 export const PRAISE_MAX = 3;
 const ZERO = Object.fromEntries(PRAISE.map((p) => [p.key, 0]));
 
-export const DEFAULT_PRAISE = { ...ZERO, hit: 2, spell: 2, win: 2, care: 0.5, hurt: 1.5, dodge: 1, inside: 1.5, face: 1, close: 1 };
+export const DEFAULT_PRAISE = { ...ZERO, hit: 2, spell: 2, win: 2, care: 0.5, hurt: 1.5, inside: 1.5, face: 1, close: 1 };
 
 // One-click goals. Each sets every praise slider (marker sliders are kept).
 const G = (o) => ({ ...ZERO, inside: 1.5, ...o });
 export const GOALS = [
-  { id: 'brawl', name: 'Brawl', sigil: 'fang', line: 'Trade blows up close and go for the knockout.', praise: G({ hit: 3, spell: 1.5, win: 2.5, hurt: 1, close: 2, face: 1, dodge: 0.5 }) },
+  { id: 'brawl', name: 'Brawl', sigil: 'fang', line: 'Trade blows up close and go for the knockout.', praise: G({ hit: 3, spell: 1.5, win: 2.5, hurt: 1, close: 2, face: 1 }) },
   { id: 'close', name: 'Close in', sigil: 'pin', line: 'Get to striking distance and stay there. Hits do not matter.', praise: G({ close: 3, face: 2, hurt: 0.5 }) },
-  { id: 'run', name: 'Run', sigil: 'moon', line: 'Keep as far from the foe as it can, and never get caught.', praise: G({ run: 3, hurt: 2.5, dodge: 1.5, inside: 2.5 }) },
-  { id: 'kite', name: 'Kite', sigil: 'star', line: 'Hang back at spell range and let the spell do the work.', praise: G({ spell: 3, far: 2.5, face: 1.5, hurt: 2, dodge: 1, win: 1.5 }) },
-  { id: 'duel', name: 'Duel', sigil: 'eye', line: 'Patient. Dodge, avoid hits, then punish.', praise: G({ hit: 2, spell: 1, win: 2, hurt: 2.5, dodge: 2, care: 1, face: 1, close: 0.5 }) },
+  { id: 'run', name: 'Run', sigil: 'moon', line: 'Keep as far from the foe as it can, and never get caught.', praise: G({ run: 3, hurt: 2.5, inside: 2.5 }) },
+  { id: 'kite', name: 'Kite', sigil: 'star', line: 'Hang back at spell range and let the spell do the work.', praise: G({ spell: 3, far: 2.5, face: 1.5, hurt: 2, win: 1.5 }) },
+  { id: 'duel', name: 'Duel', sigil: 'eye', line: 'Patient. Step out of reach, avoid hits, then punish.', praise: G({ hit: 2, spell: 1, win: 2, hurt: 2.5, care: 1, face: 1, close: 0.5 }) },
   { id: 'hold', name: 'Hold ground', sigil: 'knot', line: 'Keep the middle of the clearing and stay out of the dark.', praise: G({ center: 3, inside: 3, hurt: 1.5, hit: 1, spell: 1, face: 1 }) },
 ];
 
@@ -225,7 +223,6 @@ export const GOALS = [
 export const RULES = [
   { key: 'swing', label: 'Weapon', options: [['free', 'Free'], ['never', 'Never swing'], ['reach', 'Only in reach']] },
   { key: 'cast', label: 'Spell', options: [['free', 'Free'], ['never', 'Never cast'], ['aimed', 'Only on target']] },
-  { key: 'roll', label: 'Roll', options: [['free', 'Free'], ['never', 'Never roll'], ['threat', 'Only to dodge']] },
   { key: 'aim', label: 'Aim', options: [['free', 'Free'], ['foe', 'Lock on the foe']] },
   { key: 'step', label: 'Footwork', options: [['free', 'Free'], ['advance', 'Never back off'], ['retreat', 'Never close in'], ['mark', 'Stay by the marker']] },
   { key: 'ring', label: 'Ring', options: [['free', 'Free'], ['inside', 'Never enter the dark']] },
@@ -255,14 +252,14 @@ export const TARGET_IDS = CARD_TARGETS.map((t) => t.id);
 export const cardTarget = (c) => (c && TARGET_IDS.includes(c.target) ? c.target : c?.place ? 'spot' : 'none');
 
 export const CARD_SIGILS = ['fang', 'eye', 'star', 'moon', 'pin', 'flame', 'knot'];
-const P = (o) => ({ ...ZERO, hit: 1, spell: 1, hurt: 1, face: 1, dodge: 1, inside: 1.5, win: 1, care: 0.5, ...o });
+const P = (o) => ({ ...ZERO, hit: 1, spell: 1, hurt: 1, face: 1, inside: 1.5, win: 1, care: 0.5, ...o });
 export const CARD_TEMPLATES = [
-  { name: 'Press', sigil: 'fang', target: 'none', praise: P({ hit: 3, spell: 1, hurt: 0.5, close: 3, dodge: 0.5, inside: 1, win: 2, care: 0 }) },
-  { name: 'Guard', sigil: 'eye', target: 'none', praise: P({ hit: 0.5, spell: 0.5, hurt: 3, far: 3, dodge: 2.5, win: 0.5 }) },
+  { name: 'Press', sigil: 'fang', target: 'none', praise: P({ hit: 3, spell: 1, hurt: 0.5, close: 3, inside: 1, win: 2, care: 0 }) },
+  { name: 'Guard', sigil: 'eye', target: 'none', praise: P({ hit: 0.5, spell: 0.5, hurt: 3, far: 3, win: 0.5 }) },
   { name: 'Hold here', sigil: 'pin', target: 'spot', praise: P({ hit: 1.5, spell: 1.5, hurt: 1.5, close: 0.5, mark: 3 }), rules: { step: 'mark' } },
-  { name: 'Drive there', sigil: 'flame', target: 'edge', praise: P({ hit: 1.5, spell: 1, hurt: 0.5, close: 1.5, dodge: 0.5, herd: 3, win: 1.5, care: 0 }) },
+  { name: 'Drive there', sigil: 'flame', target: 'edge', praise: P({ hit: 1.5, spell: 1, hurt: 0.5, close: 1.5, herd: 3, win: 1.5, care: 0 }) },
   { name: 'Cast', sigil: 'star', target: 'none', praise: P({ hit: 0, spell: 3, face: 1.5, far: 2, care: 1.5 }), rules: { cast: 'aimed' } },
-  { name: 'Flee', sigil: 'moon', target: 'none', praise: P({ hit: 0, spell: 0, win: 0, face: 0, run: 3, hurt: 3, dodge: 2, inside: 2.5, care: 0 }), rules: { swing: 'never', step: 'retreat' } },
+  { name: 'Flee', sigil: 'moon', target: 'none', praise: P({ hit: 0, spell: 0, win: 0, face: 0, run: 3, hurt: 3, inside: 2.5, care: 0 }), rules: { swing: 'never', step: 'retreat' } },
   { name: 'Hold center', sigil: 'knot', target: 'none', praise: P({ close: 0.5, spell: 0.5, inside: 2, center: 3 }) },
 ];
 export const MAX_CARDS = 4;

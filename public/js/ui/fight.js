@@ -27,8 +27,9 @@ export const TIERS = [
   { min: 1500, name: 'Eclipse' },
 ];
 export const tierOf = (r) => [...TIERS].reverse().find((t) => r >= t.min);
-const ID_KEY = 'relay.id.v1';
-const loadId = () => { try { return JSON.parse(localStorage.getItem(ID_KEY) || 'null') || {}; } catch { return {}; } };
+const ID_KEY = 'skirry.id.v1';
+const OLD_ID_KEY = 'relay.id.v1'; // identity from before the game was renamed
+const loadId = () => { try { return JSON.parse(localStorage.getItem(ID_KEY) || localStorage.getItem(OLD_ID_KEY) || 'null') || {}; } catch { return {}; } };
 const saveId = (v) => { try { localStorage.setItem(ID_KEY, JSON.stringify(v)); } catch { /* private mode */ } };
 const clock = (ms) => { const t = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 
@@ -902,7 +903,6 @@ export class FightScreen {
         ...row('Knockouts', (x) => x.kos || 0),
         ...row('Melee hits', (x) => x.hits),
         ...row('Spells landed', (x) => x.spellHits),
-        ...row('Dodges', (x) => x.dodges),
         ...row('Burned by the ring', (x) => Math.round(x.burned)),
         ...row('Cards called', (x) => x.cards),
       ),

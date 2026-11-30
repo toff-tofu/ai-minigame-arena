@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Relay</title>
+  <title>Skirry</title>
   <meta name="description" content="Draft a little vessel, train its mind by praise and experiment, then send it to fight other players' vessels.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23241628'/%3E%3Cpath d='M18 46 Q32 8 46 46' fill='none' stroke='%23f0b23a' stroke-width='6' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='30' r='6' fill='%238fe3c4'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -13,7 +13,7 @@
 </head>
 <body>
   <header class="topbar">
-    <a class="wordmark" href="#draft" aria-label="Relay, back to Draft">Relay</a>
+    <a class="wordmark" href="#draft" aria-label="Skirry, back to Draft">Skirry</a>
     <nav class="path" aria-label="Phases">
       <a href="#draft" data-screen="draft">
         <span class="medal" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M16 4c-6 0-9.5 5-9.5 10.5V27h19V14.5C25.5 9 22 4 16 4z"/><path d="M11.5 15.5c0-3 2-5 4.5-5s4.5 2 4.5 5V20h-9z"/><path d="M13 27v-4M19 27v-4"/></svg></span>
@@ -24,6 +24,9 @@
       <a href="#fight" data-screen="fight">
         <span class="medal" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M6 6l17 17M26 6L9 23"/><path d="M19.5 25.5l6-6M6.5 19.5l6 6"/><path d="M5 5l3 .5L6 8zM27 5l-3 .5L26 8z"/></svg></span>
         <span class="path-step">Fight</span><small>Face other players</small></a>
+      <a href="#delve" data-screen="delve">
+        <span class="medal" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M6 28V14C6 8 10.5 4 16 4s10 4 10 10v14"/><path d="M10 28v-5h12v5"/><path d="M12 23v-4h8v4"/><circle cx="13.5" cy="13" r="1.6"/><circle cx="18.5" cy="13" r="1.6"/></svg></span>
+        <span class="path-step">Delve</span><small>Descend as a party</small></a>
     </nav>
     <div class="chip" id="vessel-chip">
       <span class="chip-portrait" id="chip-portrait"></span>
@@ -297,6 +300,60 @@
         <button class="autoplay-btn" id="autoplay-toggle" type="button" aria-pressed="true" title="When on, the vessel imagines each card a few seconds ahead and calls the best one. Picking a card yourself pauses it for 8 seconds."><span>Auto cards <b>on</b></span><small>It calls the cards</small></button>
         <button class="btn btn-quiet leave" id="leave-match" type="button">Leave</button>
         <div class="result" id="result" hidden></div>
+      </div>
+    </section>
+    <!-- DELVE -->
+    <section class="screen" id="screen-delve" data-screen="delve" hidden>
+      <canvas id="dv-canvas" aria-label="A dungeon room"></canvas>
+      <div class="delve-lobby" id="dv-lobby">
+        <section class="coven frame" aria-labelledby="dv-coven-title">
+          <div class="panel-head"><h3 id="dv-coven-title">The circle</h3><span id="dv-code"></span></div>
+          <div class="hexa">
+            <svg class="hexa-lines" viewBox="0 0 200 200" aria-hidden="true">
+              <circle cx="100" cy="100" r="96"/><circle cx="100" cy="100" r="88"/>
+              <path d="M100 20 L169.3 140 L30.7 140 Z"/><path d="M100 180 L30.7 60 L169.3 60 Z"/>
+              <circle cx="100" cy="100" r="44"/>
+            </svg>
+            <div class="hexa-seats" id="dv-seats"></div>
+            <button class="hexa-core" id="dv-go" type="button"><span class="seal-big" id="dv-go-big">Descend</span><span class="seal-small" id="dv-go-small"></span></button>
+          </div>
+          <p class="gate-line" id="dv-line" role="status"></p>
+          <div class="rivals-row">
+            <span>House rivals in empty seats</span>
+            <div class="stepper">
+              <button class="icon-btn" id="dv-rivals-less" type="button" aria-label="One fewer rival">&minus;</button>
+              <b id="dv-rivals-n">0</b>
+              <button class="icon-btn" id="dv-rivals-more" type="button" aria-label="One more rival">+</button>
+            </div>
+          </div>
+          <div class="row party-actions" id="dv-party-actions"></div>
+        </section>
+        <section class="doors frame" aria-labelledby="dv-doors-title">
+          <div class="panel-head"><h3 id="dv-doors-title">Choose a dungeon</h3><span>New ones open as you level up</span></div>
+          <div class="door-row" id="dv-doors" role="radiogroup" aria-label="Dungeon"></div>
+          <p class="door-line" id="dv-door-line"></p>
+        </section>
+        <section class="bestiary frame" aria-labelledby="dv-best-title">
+          <div class="panel-head"><h3 id="dv-best-title">Bestiary</h3></div>
+          <div class="best-grid" id="dv-bestiary"></div>
+          <p class="best-note" id="dv-best-note" aria-live="polite"></p>
+        </section>
+      </div>
+
+      <div class="match delve-run" id="dv-run" hidden>
+        <div class="dv-top">
+          <ol class="rosary" id="dv-rosary" aria-label="Rooms of the dungeon"></ol>
+          <div class="dv-timer" id="dv-timer" role="timer"></div>
+          <div class="bossbar" id="dv-boss" hidden><b></b><small></small><div class="bar"><i></i><span class="notches"></span></div></div>
+        </div>
+        <div class="dv-party" id="dv-party" aria-label="Your party"></div>
+        <div class="callout" id="dv-callout" aria-live="polite"></div>
+        <div class="title-card" id="dv-title" hidden></div>
+        <p class="target-hint" id="dv-hint" role="status"></p>
+        <div class="commands" id="dv-commands" aria-label="Strategy cards"></div>
+        <button class="autoplay-btn" id="dv-auto" type="button" aria-pressed="true" title="When on, the vessel calls its own cards from a quick read of the room. Picking a card yourself pauses it for 8 seconds."><span>Auto cards <b>on</b></span><small>It calls the cards</small></button>
+        <button class="btn btn-quiet leave" id="dv-leave" type="button">Leave the dungeon</button>
+        <div class="result" id="dv-result" hidden></div>
       </div>
     </section>
   </main>

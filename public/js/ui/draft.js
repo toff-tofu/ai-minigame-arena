@@ -41,7 +41,7 @@ export class DraftScreen {
       this.changed();
     });
     this.build();
-    this.canvas.addEventListener('click', () => this.playDemo(['swing', 'cast', 'roll'][Math.floor(Math.random() * 3)]));
+    this.canvas.addEventListener('click', () => this.playDemo(['swing', 'cast'][Math.floor(Math.random() * 2)]));
   }
 
   get s() { return this.app.state; }

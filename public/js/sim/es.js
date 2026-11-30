@@ -85,7 +85,6 @@ export function esUpdate(theta, opt, eps, pairs, ranks, { curiosity, pace, decay
 // explain each round in plain words.
 export const TRAITS = [
   { key: 'swings', more: 'swung more often', less: 'swung less often' },
-  { key: 'rolls', more: 'rolled more', less: 'rolled less' },
   { key: 'casts', more: 'cast more spells', less: 'cast fewer spells' },
   { key: 'closer', more: 'stayed closer to the foe', less: 'kept more distance' },
   { key: 'aim', more: 'kept its aim on the foe', less: 'aimed less carefully' },
@@ -97,7 +96,6 @@ export function traitVector(s) {
   const t = Math.max(1, s.ticks);
   return {
     swings: s.swings / t * 600,
-    rolls: s.rolls / t * 600,
     casts: s.casts / t * 600,
     closer: -s.distSum / t / 100,
     aim: s.aimOn / t * 10,

@@ -22,7 +22,6 @@ const SKILLS = [
   { key: 'aim', label: 'Aim', hint: 'Share of time its aim points at the foe', pct: true },
   { key: 'footwork', label: 'Footwork', hint: 'Share of time within striking distance', pct: true },
   { key: 'accuracy', label: 'Accuracy', hint: 'Swings that land', pct: true },
-  { key: 'dodge', label: 'Dodging', hint: 'Attacks it rolled or dashed through', pct: true },
   { key: 'spell', label: 'Spells', hint: 'Casts that hit', pct: true },
   { key: 'ratio', label: 'Trades', hint: 'Its share of all damage dealt in the bout', pct: true },
   { key: 'ring', label: 'Ring sense', hint: 'Time spent inside the closing ring', pct: true },
@@ -35,7 +34,6 @@ const OBEY_METRIC = {
   hurt: { key: 'takenPerMin', dir: -1, text: 'Damage taken a minute' },
   close: { key: 'avgDist', dir: -1, text: 'Distance to the foe' },
   far: { key: 'avgDist', dir: 1, text: 'Distance to the foe' },
-  dodge: { key: 'dodgesPerMin', dir: 1, text: 'Dodges a minute' },
   spell: { key: 'spellPerMin', dir: 1, text: 'Spell damage a minute' },
   center: { key: 'avgCenter', dir: -1, text: 'Distance from the center' },
   inside: { key: 'outside', dir: -1, text: 'Time outside the ring', pct: true },
@@ -535,7 +533,7 @@ export class TrainScreen {
     if (k.whiffRate > 0.6 && k.hitsPerMin > 0) notes.push({ id: 'whiff', text: `Most of its swings (${Math.round(k.whiffRate * 100)}%) hit air.`, fix: 'Raise Careful swings', apply: bump('care') });
     if (k.outside > 0.06) notes.push({ id: 'ring', text: 'It spends time in the closing dark and burns.', fix: 'Raise Stay inside the ring', apply: bump('inside') });
     if (k.koRate > 0.85 && partners.every((p) => p === 'straw' || p === 'wander')) notes.push({ id: 'easy', text: 'It beats its partners almost every time. It needs tougher ones.', fix: 'Add the brawler and hexer', apply: () => { for (const p of ['brawler', 'hexer']) if (!t.partners.includes(p)) t.partners.push(p); } });
-    if (k.ratio < 0.4 && partners.some((p) => p !== 'straw' && p !== 'wander')) notes.push({ id: 'trades', text: `It takes more damage than it deals (${Math.round(k.ratio * 100)}% of the damage is its own).`, fix: 'Raise Avoid hits and Dodge', apply: () => { bump('hurt', 0.75)(); bump('dodge', 0.75)(); } });
+    if (k.ratio < 0.4 && partners.some((p) => p !== 'straw' && p !== 'wander')) notes.push({ id: 'trades', text: `It takes more damage than it deals (${Math.round(k.ratio * 100)}% of the damage is its own).`, fix: 'Raise Avoid hits', apply: bump('hurt') });
     if (P.spell > 0 && k.spellPerMin < 1 && s.mind.rounds > 120) notes.push({ id: 'spell', text: 'It almost never lands its spell.', fix: 'Raise Spell hits', apply: bump('spell') });
     const h = s.history;
     if (h.length > 120) {

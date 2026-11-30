@@ -14,7 +14,7 @@ export const PARTNERS = {
   },
   wander: {
     name: 'Wanderer',
-    blurb: 'Drifts around the clearing and rolls now and then. Teaches tracking.',
+    blurb: 'Drifts around the clearing and changes course now and then. Teaches tracking.',
     loadout: { weapon: 'sword', spell: 'wall', cloak: 'none' },
     look: { horns: 'nub', ears: 'perky', eyes: 'sleepy', mark: 'spots', wool: '#b5c6bb', cloak: '#4a6b39' },
   },
