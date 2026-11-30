@@ -1,0 +1,486 @@
+// Every creature in the dungeons, as plain data. Each monster has a body
+// (health, size, speed), a way of moving, and a list of attacks built from a
+// small set of shared primitives that the monster runner understands:
+//
+//   bite    a melee arc with a lunge          charge  a telegraphed rush
+//   leap    jump to a marked landing spot     bolt    aimed projectiles
+//   lob     arcing shots that burst on land   nova    rings of projectiles
+//   spiral  rotating arms of projectiles      slam    a ground strike circle
+//   wave    an expanding shockwave ring       spikes  lines of eruptions
+//   rain    marked circles that strike later  beam    a sweeping ray
+//   zone    a lingering pool or storm         summon  call more monsters
+//   burrow  hide underground, erupt below     explode a self-destructing blast
+//   blink   vanish and reappear behind        tongue  a lash that pulls in
+//   cone    breath in front, over time        spin    a spinning flail
+//   lance   a long straight line strike
+//
+// Monsters are meant to be weaker than vessels: their hits take a quarter to
+// a half of a heart, and two or three good combos fell most of them. Bosses
+// hit for a heart or more and change pattern as they weaken.
+
+// ---------------------------------------------------------------- dungeons
+
+export const DUNGEONS = [
+  {
+    id: 'grove', name: 'The Hollow Grove', arena: 'grove',
+    line: 'Rotting roots and spore-choked shrines. The first descent.',
+    level: 1, flame: '#9fd06a', accent: '#7fa86a',
+    enemies: ['sporeling', 'thornhog', 'gloommoth', 'creeper', 'acolyte', 'beetle'],
+    bosses: ['sporemother', 'bramblehorn'],
+    traps: ['spikes', 'brambles', 'rune', 'blade'],
+  },
+  {
+    id: 'crypt', name: 'The Ossuary', arena: 'crypt',
+    line: 'Bone-stacked halls where a choir never stops singing.',
+    level: 3, flame: '#f4c56a', accent: '#b9a7d6',
+    enemies: ['skitter', 'warden', 'shade', 'archer', 'priest', 'rattlesack'],
+    bosses: ['bonechoir', 'gravekeeper'],
+    traps: ['spikes', 'blade', 'rune', 'vent'],
+  },
+  {
+    id: 'frost', name: 'Rime Hollow', arena: 'frost',
+    line: 'Frozen caverns hung with webs and icicles.',
+    level: 5, flame: '#9fe8ff', accent: '#9fc8e0',
+    enemies: ['frostling', 'rimewolf', 'iciclebat', 'golem', 'snowhag', 'crystalsnail'],
+    bosses: ['matriarch', 'colossus'],
+    traps: ['icicles', 'spikes', 'blade', 'rune'],
+  },
+  {
+    id: 'ember', name: 'The Cinder Shrine', arena: 'ember',
+    line: 'A burning temple where the faithful walk into the fire.',
+    level: 7, flame: '#ff8a3a', accent: '#e0794a',
+    enemies: ['imp', 'zealot', 'magmaslug', 'pyrehound', 'idol', 'martyr'],
+    bosses: ['bishop', 'salamander'],
+    traps: ['vent', 'spikes', 'blade', 'embers'],
+  },
+  {
+    id: 'bog', name: 'The Drowned Mire', arena: 'bog',
+    line: 'Black water, reeds, and things that watch from under it.',
+    level: 9, flame: '#c6f07a', accent: '#a6c46a',
+    enemies: ['leech', 'toad', 'mireeye', 'lurker', 'witchling', 'tentacle'],
+    bosses: ['siltmother', 'heronwitch'],
+    traps: ['pool', 'rune', 'spikes', 'vent'],
+  },
+];
+export const DUNGEON_BY_ID = Object.fromEntries(DUNGEONS.map((d) => [d.id, d]));
+
+// ---------------------------------------------------------------- shorthand
+
+// Attack builders keep the tables readable. Times are in seconds, distances in
+// world units (a vessel is 40 across), damage in health (a heart is 30).
+const bite = (o) => ({ kind: 'bite', windup: 0.4, active: 0.12, recover: 0.45, cd: 1.2, range: [0, 70], dmg: 8, kb: 180, lunge: 220, reach: 46, arc: 1.8, stun: 0.18, weight: 1, ...o });
+const charge = (o) => ({ kind: 'charge', windup: 0.7, active: 0.8, recover: 0.6, cd: 3.2, range: [120, 440], dmg: 11, kb: 380, speed: 520, dist: 440, stun: 0.25, weight: 1, ...o });
+const leap = (o) => ({ kind: 'leap', windup: 0.5, active: 0.45, recover: 0.55, cd: 3, range: [100, 380], dmg: 11, kb: 300, r: 54, dist: 380, stun: 0.25, weight: 1, ...o });
+const bolt = (o) => ({ kind: 'bolt', windup: 0.5, active: 0.05, recover: 0.4, cd: 2.2, range: [120, 520], dmg: 7, kb: 120, count: 1, spread: 0.3, speed: 300, size: 8, life: 2.6, turn: 0, burst: 1, gap: 0.18, look: 'orb', weight: 1, ...o });
+const lob = (o) => ({ kind: 'lob', windup: 0.5, active: 0.1, recover: 0.5, cd: 2.6, range: [100, 480], dmg: 9, kb: 200, r: 48, flight: 0.8, count: 1, scatter: 0, look: 'orb', weight: 1, ...o });
+const nova = (o) => ({ kind: 'nova', windup: 0.6, active: 0.1, recover: 0.5, cd: 3.5, range: [0, 600], dmg: 7, kb: 120, count: 10, speed: 220, size: 8, life: 3, waves: 1, gap: 0.4, twist: 0.15, look: 'orb', weight: 1, ...o });
+const spiral = (o) => ({ kind: 'spiral', windup: 0.6, active: 3, recover: 0.6, cd: 6, range: [0, 700], dmg: 6, kb: 100, arms: 2, every: 0.15, spin: 2, speed: 190, size: 8, life: 3.4, look: 'orb', weight: 1, ...o });
+const slam = (o) => ({ kind: 'slam', windup: 0.75, active: 0.1, recover: 0.6, cd: 2.6, range: [0, 110], dmg: 12, kb: 340, r: 70, at: 40, stun: 0.3, look: 'dust', weight: 1, ...o });
+const wave = (o) => ({ kind: 'wave', windup: 0.8, active: 0.1, recover: 0.6, cd: 4.5, range: [0, 300], dmg: 8, kb: 260, speed: 300, maxR: 280, width: 26, look: 'dust', weight: 1, ...o });
+const spikes = (o) => ({ kind: 'spikes', windup: 0.8, active: 0.1, recover: 0.7, cd: 3.4, range: [0, 420], dmg: 11, kb: 300, dirs: 1, fan: 0, n: 6, gap: 52, r: 30, step: 0.07, look: 'spike', stun: 0.25, weight: 1, ...o });
+const rain = (o) => ({ kind: 'rain', windup: 0.7, active: 0.1, recover: 0.5, cd: 3.4, range: [0, 640], dmg: 10, kb: 220, count: 3, r: 52, scatter: 60, delay: 0.9, stagger: 0.15, look: 'thorn', stun: 0.25, weight: 1, ...o });
+const beam = (o) => ({ kind: 'beam', windup: 0.9, active: 1.2, recover: 0.6, cd: 4.5, range: [0, 520], dmg: 5, kb: 90, len: 440, width: 24, sweep: 0.8, arms: 1, tick: 0.2, look: 'ray', weight: 1, ...o });
+const zone = (o) => ({ kind: 'zone', windup: 0.6, active: 0.1, recover: 0.5, cd: 7, range: [0, 600], dps: 6, r: 70, life: 5, slow: 0.6, follow: 0, look: 'frost', weight: 1, ...o });
+const summon = (o) => ({ kind: 'summon', windup: 0.9, active: 0.1, recover: 0.6, cd: 9, range: [0, 900], count: 2, max: 6, dist: 110, weight: 1, ...o });
+const burrow = (o) => ({ kind: 'burrow', windup: 0.4, active: 1.1, recover: 0.8, cd: 4, range: [0, 640], dmg: 11, kb: 320, r: 60, speed: 260, stun: 0.3, look: 'dirt', weight: 1, ...o });
+const explode = (o) => ({ kind: 'explode', windup: 1.1, active: 0.05, recover: 0.1, cd: 0, range: [0, 80], dmg: 16, kb: 420, r: 90, stun: 0.3, look: 'fire', weight: 1, ...o });
+const blink = (o) => ({ kind: 'blink', windup: 0.3, active: 0.7, recover: 0.05, cd: 3.6, range: [0, 600], behind: 64, then: null, weight: 1, ...o });
+const tongue = (o) => ({ kind: 'tongue', windup: 0.6, active: 0.15, recover: 0.5, cd: 3, range: [70, 300], dmg: 8, len: 300, width: 28, stun: 0.45, weight: 1, ...o });
+const cone = (o) => ({ kind: 'cone', windup: 0.7, active: 1.4, recover: 0.6, cd: 5, range: [0, 300], dmg: 5, kb: 60, reach: 300, arc: 0.9, tick: 0.2, track: 1.2, look: 'fire', weight: 1, ...o });
+const spin = (o) => ({ kind: 'spin', windup: 0.6, active: 1.4, recover: 0.7, cd: 3.6, range: [0, 120], dmg: 6, kb: 200, reach: 72, tick: 0.25, speed: 90, weight: 1, ...o });
+const lance = (o) => ({ kind: 'lance', windup: 0.7, active: 0.1, recover: 0.5, cd: 3, range: [60, 380], dmg: 12, kb: 300, len: 380, width: 34, stun: 0.3, look: 'spike', weight: 1, ...o });
+
+// ---------------------------------------------------------------- monsters
+
+// move: chase | kite | orbit | still | wander | hop | swarm
+// keep: preferred distance from its target. tier: 1-3, later rooms allow higher.
+// cost: how much of a room's budget it uses. blood: color of what spills out.
+export const MONSTERS = {
+  // ---- The Hollow Grove
+  sporeling: {
+    name: 'Sporeling', biome: 'grove', tier: 1, cost: 1,
+    line: 'A hopping toadstool with a mouthful of needle teeth.',
+    hp: 28, r: 14, speed: 160, move: 'hop', keep: 40, blood: '#d8c48a',
+    attacks: [bite({ id: 'nip', windup: 0.32, dmg: 6, lunge: 260, reach: 38, cd: 0.9 })],
+  },
+  thornhog: {
+    name: 'Thornback Hog', biome: 'grove', tier: 2, cost: 2,
+    line: 'A boar wearing a back of bark. It charges, and walls stop it cold.',
+    hp: 58, r: 20, speed: 110, move: 'chase', keep: 180, blood: '#8c3a2a', mass: 2,
+    attacks: [charge({ id: 'rush', wallStun: 1.2 }), bite({ id: 'gore', windup: 0.45, dmg: 9, reach: 50 })],
+  },
+  gloommoth: {
+    name: 'Gloom Moth', biome: 'grove', tier: 1, cost: 1, flies: true,
+    line: 'Dusty wings that shed glowing spores in threes.',
+    hp: 24, r: 15, speed: 150, move: 'orbit', keep: 260, blood: '#b8a3d8',
+    attacks: [bolt({ id: 'spores', count: 3, spread: 0.32, speed: 260, dmg: 6, look: 'spore', windup: 0.55 })],
+  },
+  creeper: {
+    name: 'Bramble Creeper', biome: 'grove', tier: 2, cost: 2,
+    line: 'A thorny root that dives underground and bursts up beneath you.',
+    hp: 40, r: 16, speed: 110, move: 'wander', keep: 200, blood: '#5d7a3a',
+    attacks: [burrow({ id: 'dive', cd: 3.6, dmg: 11, look: 'thorn' }), bite({ id: 'lash', dmg: 7, reach: 56, arc: 2.2 })],
+  },
+  acolyte: {
+    name: 'Hollow Acolyte', biome: 'grove', tier: 2, cost: 2,
+    line: 'A hooded crow of the grove cult. It calls thorns up out of the ground.',
+    hp: 36, r: 15, speed: 120, move: 'kite', keep: 300, blood: '#8c2a3a',
+    attacks: [rain({ id: 'thorns', count: 3, r: 50, cd: 3.6, look: 'thorn' }), bolt({ id: 'mote', speed: 220, turn: 1.6, dmg: 6, cd: 2.6, look: 'spore', life: 3 })],
+  },
+  beetle: {
+    name: 'Beetle Knight', biome: 'grove', tier: 3, cost: 3,
+    line: 'A sworn beetle behind a shell shield. Hit it from the side.',
+    hp: 72, r: 19, speed: 95, move: 'chase', keep: 60, blood: '#6fae6a', mass: 2.5, shield: 0.3, stunMul: 0.6,
+    attacks: [bite({ id: 'sweep', windup: 0.6, arc: 2.6, reach: 70, dmg: 11, kb: 300, lunge: 120, cd: 1.6 }), slam({ id: 'stomp', r: 74, dmg: 12, cd: 4.2, range: [0, 90] })],
+  },
+
+  // ---- The Ossuary
+  skitter: {
+    name: 'Skitterbone', biome: 'crypt', tier: 1, cost: 0.6, pack: 3,
+    line: 'Rat bones held together by spite. Never alone.',
+    hp: 16, r: 12, speed: 205, move: 'swarm', keep: 30, blood: '#d9cfb8',
+    attacks: [bite({ id: 'gnaw', windup: 0.26, dmg: 5, lunge: 200, reach: 34, cd: 0.8, kb: 90 })],
+  },
+  warden: {
+    name: 'Grave Mole', biome: 'crypt', tier: 2, cost: 2,
+    line: 'A blind mole that digs the graves. Its claws shake the floor.',
+    hp: 60, r: 18, speed: 100, move: 'chase', keep: 70, blood: '#c8bfa8', mass: 1.8,
+    attacks: [slam({ id: 'shovel', at: 50, r: 64, dmg: 12, cd: 2.2 }), wave({ id: 'tremor', cd: 4.6, dmg: 8, maxR: 260 })],
+  },
+  shade: {
+    name: 'Wailing Shade', biome: 'crypt', tier: 2, cost: 2, flies: true, fades: true,
+    line: 'The ghost of a hound. It fades from sight, then lunges from behind.',
+    hp: 30, r: 15, speed: 140, move: 'orbit', keep: 220, blood: '#9fe0d8',
+    attacks: [blink({ id: 'vanish', then: 'rake', cd: 3.4 }), bite({ id: 'rake', windup: 0.28, dmg: 9, reach: 52, arc: 2.2, lunge: 300, cd: 1.4, range: [0, 80] })],
+  },
+  archer: {
+    name: 'Bone Quillback', biome: 'crypt', tier: 1, cost: 1.5,
+    line: 'A porcupine of bones. It rattles, aims, and shows you where the quill will fly.',
+    hp: 28, r: 14, speed: 110, move: 'kite', keep: 380, blood: '#d9cfb8',
+    attacks: [bolt({ id: 'arrow', windup: 0.95, speed: 660, dmg: 10, size: 7, tell: 560, lead: true, cd: 2.6, look: 'arrow' })],
+  },
+  priest: {
+    name: 'Candle Owl', biome: 'crypt', tier: 2, cost: 2,
+    line: 'An owl with a candle melted to its crown. It hoots rings of fire outward.',
+    hp: 40, r: 15, speed: 90, move: 'kite', keep: 280, blood: '#f0b23a',
+    attacks: [wave({ id: 'hymn', speed: 230, maxR: 320, dmg: 8, cd: 3.2, look: 'fire' }), nova({ id: 'wicks', count: 8, speed: 200, dmg: 6, cd: 4.4, look: 'ember' })],
+  },
+  rattlesack: {
+    name: 'Rattle Sack', biome: 'crypt', tier: 2, cost: 2,
+    line: 'A burial sack stuffed with bones. Cut it open and they run out.',
+    hp: 44, r: 18, speed: 115, move: 'chase', keep: 120, blood: '#7a5a4a', split: { type: 'skitter', count: 3 },
+    attacks: [charge({ id: 'tumble', speed: 420, dist: 320, dmg: 9, windup: 0.6, cd: 2.8, range: [60, 340] }), bite({ id: 'thump', dmg: 8 })],
+  },
+
+  // ---- Rime Hollow
+  frostling: {
+    name: 'Frostling', biome: 'frost', tier: 1, cost: 1,
+    line: 'An ice fox kit. It flicks packed snow from its crystal tail.',
+    hp: 24, r: 13, speed: 140, move: 'kite', keep: 260, blood: '#bfe6ff',
+    attacks: [lob({ id: 'snowball', flight: 0.8, r: 46, dmg: 8, cd: 2.2, look: 'snow' })],
+  },
+  rimewolf: {
+    name: 'Rime Wolf', biome: 'frost', tier: 2, cost: 2,
+    line: 'It circles, waits, and pounces where you are about to be.',
+    hp: 44, r: 17, speed: 180, move: 'orbit', keep: 210, blood: '#8c2a3a',
+    attacks: [leap({ id: 'pounce', lead: 0.4, dmg: 11, r: 50 }), bite({ id: 'snap', dmg: 7, windup: 0.3, cd: 1 })],
+  },
+  iciclebat: {
+    name: 'Icicle Bat', biome: 'frost', tier: 1, cost: 1, flies: true,
+    line: 'It hangs from the ceiling, then dives like a falling icicle.',
+    hp: 20, r: 13, speed: 170, move: 'orbit', keep: 240, blood: '#6a4a7c',
+    attacks: [charge({ id: 'dive', windup: 0.5, speed: 640, dist: 380, dmg: 8, cd: 2.4, range: [80, 380], active: 0.6 })],
+  },
+  golem: {
+    name: 'Glacial Golem', biome: 'frost', tier: 3, cost: 3,
+    line: 'A slow block of old ice whose fists send spikes racing across the floor.',
+    hp: 92, r: 22, speed: 70, move: 'chase', keep: 120, blood: '#9fd4f0', mass: 4, kbMul: 0.4, stunMul: 0.3,
+    attacks: [spikes({ id: 'rift', look: 'ice' }), slam({ id: 'fist', r: 76, dmg: 13, cd: 3, range: [0, 100], look: 'ice' })],
+  },
+  snowhag: {
+    name: 'Snow Hag', biome: 'frost', tier: 2, cost: 2,
+    line: 'A hunched old stoat in rags who breathes a blizzard onto your heels.',
+    hp: 38, r: 15, speed: 100, move: 'kite', keep: 320, blood: '#8c8aa8',
+    attacks: [zone({ id: 'blizzard', follow: 70, r: 72, life: 5, dps: 6, slow: 0.55, cd: 7.5, look: 'frost' }), bolt({ id: 'shards', count: 2, spread: 0.2, speed: 340, dmg: 6, cd: 2.4, look: 'shard' })],
+  },
+  crystalsnail: {
+    name: 'Crystal Snail', biome: 'frost', tier: 2, cost: 2,
+    line: 'Slow and slick. Strike its shell and crystals fly back at you.',
+    hp: 66, r: 18, speed: 55, move: 'chase', keep: 60, blood: '#c9b4ff', mass: 2,
+    trail: { look: 'ice', every: 0.5, r: 30, life: 4, slow: 0.65, dps: 0 },
+    onHit: { count: 6, speed: 220, dmg: 4, cd: 2.2, look: 'shard' },
+    attacks: [bite({ id: 'rasp', windup: 0.5, dmg: 8, lunge: 80 })],
+  },
+
+  // ---- The Cinder Shrine
+  imp: {
+    name: 'Cinder Imp', biome: 'ember', tier: 1, cost: 1,
+    line: 'Throws fire and runs. Corner it and it squeals.',
+    hp: 22, r: 13, speed: 175, move: 'kite', keep: 300, blood: '#ff8a3a',
+    attacks: [bolt({ id: 'fireball', windup: 0.45, speed: 380, dmg: 8, size: 9, cd: 1.8, look: 'fire' })],
+  },
+  zealot: {
+    name: 'Ash Zealot', biome: 'ember', tier: 2, cost: 2,
+    line: 'A hooded rat swinging a burning censer in circles, with total faith.',
+    hp: 54, r: 17, speed: 120, move: 'chase', keep: 70, blood: '#8c2a2a',
+    attacks: [spin({ id: 'censer', reach: 78, dmg: 6 }), bite({ id: 'smack', dmg: 8, reach: 56 })],
+  },
+  magmaslug: {
+    name: 'Magma Slug', biome: 'ember', tier: 2, cost: 2,
+    line: 'It spits burning stone and leaves a trail you should not walk in.',
+    hp: 56, r: 19, speed: 60, move: 'kite', keep: 240, blood: '#ff6a2a', mass: 2,
+    trail: { look: 'fire', every: 0.5, r: 26, life: 2.6, slow: 1, dps: 3 },
+    attacks: [lob({ id: 'spit', flight: 1, r: 54, dmg: 10, cd: 3, pool: { look: 'fire', r: 48, life: 2.6, dps: 5, slow: 1 }, look: 'magma' })],
+  },
+  pyrehound: {
+    name: 'Pyre Hound', biome: 'ember', tier: 2, cost: 2,
+    line: 'A dog of coals that bolts through you and leaves the floor alight.',
+    hp: 42, r: 17, speed: 160, move: 'chase', keep: 240, blood: '#ff8a3a',
+    attacks: [charge({ id: 'bolt', speed: 600, dist: 420, dmg: 10, fire: true, cd: 3 }), bite({ id: 'maul', dmg: 8 })],
+  },
+  idol: {
+    name: 'Brazier Idol', biome: 'ember', tier: 3, cost: 3, flies: true,
+    line: 'A floating brazier with a face. It turns slowly and sprays embers.',
+    hp: 68, r: 18, speed: 0, move: 'still', keep: 0, blood: '#ffcf6a', kbMul: 0, stunMul: 0.2, mass: 8,
+    attacks: [spiral({ id: 'embers', arms: 2, spin: 2.2, every: 0.15, cd: 4.6, look: 'ember' }), nova({ id: 'flare', count: 12, cd: 5, look: 'ember' })],
+  },
+  martyr: {
+    name: 'Kindled Martyr', biome: 'ember', tier: 2, cost: 1.5,
+    line: 'A sacrificial goat, already burning. It walks to you and will not stop.',
+    hp: 28, r: 15, speed: 150, move: 'chase', keep: 0, blood: '#ff6a2a',
+    attacks: [explode({ id: 'immolate', range: [0, 70] })],
+  },
+
+  // ---- The Drowned Mire
+  leech: {
+    name: 'Bog Leech', biome: 'bog', tier: 1, cost: 1,
+    line: 'A ring of teeth on a slick body. It drinks what it bites.',
+    hp: 28, r: 14, speed: 130, move: 'chase', keep: 50, blood: '#6a2a3a',
+    attacks: [bite({ id: 'latch', windup: 0.5, lunge: 380, dmg: 8, reach: 42, drain: 8, cd: 1.6 })],
+  },
+  toad: {
+    name: 'Toad Hermit', biome: 'bog', tier: 2, cost: 2,
+    line: 'A warty hermit whose tongue drags you to where it sits.',
+    hp: 46, r: 18, speed: 150, move: 'hop', keep: 200, blood: '#8aa64a',
+    attacks: [tongue({ id: 'lash' }), slam({ id: 'flop', r: 70, dmg: 10, cd: 2.6, range: [0, 90] })],
+  },
+  mireeye: {
+    name: 'Mire Eye', biome: 'bog', tier: 2, cost: 2, flies: true,
+    line: 'A drifting eye on a stalk. When it stares, the stare burns.',
+    hp: 32, r: 15, speed: 90, move: 'kite', keep: 300, blood: '#c6f07a',
+    attacks: [beam({ id: 'stare', dmg: 5, len: 420, width: 22, sweep: 0.9 })],
+  },
+  lurker: {
+    name: 'Reed Lurker', biome: 'bog', tier: 2, cost: 2, lurks: true,
+    line: 'Hides under the water among the reeds. You will not see it first.',
+    hp: 40, r: 16, speed: 150, move: 'chase', keep: 50, blood: '#4a6a3a',
+    attacks: [slam({ id: 'ambush', r: 60, dmg: 11, at: 0, windup: 0.45, cd: 5, range: [0, 120] }), bite({ id: 'chomp', dmg: 8, windup: 0.35 })],
+  },
+  witchling: {
+    name: 'Swamp Witchling', biome: 'bog', tier: 1, cost: 1.5,
+    line: 'A newt in a crooked hat who throws hex bottles that leave poison behind.',
+    hp: 30, r: 14, speed: 120, move: 'kite', keep: 320, blood: '#6a3d7c',
+    attacks: [lob({ id: 'hex', flight: 0.9, r: 50, dmg: 7, cd: 3, pool: { look: 'poison', r: 60, life: 4, dps: 5, slow: 0.7 }, look: 'bottle' })],
+  },
+  tentacle: {
+    name: 'Tentacle Sprout', biome: 'bog', tier: 3, cost: 2.5, rooted: true,
+    line: 'A limb of something larger. It slams in a line, then sinks and moves.',
+    hp: 50, r: 16, speed: 0, move: 'still', keep: 0, blood: '#3a2a4a', kbMul: 0, mass: 8,
+    attacks: [spikes({ id: 'slap', n: 5, gap: 50, r: 30, step: 0.05, windup: 0.75, dmg: 10, look: 'tentacle', cd: 2.6 }), burrow({ id: 'sink', dmg: 9, r: 56, cd: 6.5, speed: 300, look: 'dirt', range: [200, 900] })],
+  },
+};
+
+// ---------------------------------------------------------------- bosses
+
+// Bosses switch to the next phase at each health threshold. A new phase
+// brings its own attacks, a short roar while it is untouchable, and a wave of
+// adds. `hp` is for a lone vessel; each extra vessel adds most of it again.
+export const BOSSES = {
+  sporemother: {
+    name: 'The Spore Mother', title: 'Matron of the Hollow Grove', biome: 'grove', boss: true,
+    line: 'A swollen mushroom queen. Her children hatch from her skirts.',
+    hp: 620, r: 52, speed: 60, move: 'chase', keep: 220, blood: '#d8c48a', mass: 60, kbMul: 0, stunMul: 0,
+    phases: [
+      { at: 1, attacks: ['bloom', 'smother', 'brood', 'drizzle'] },
+      { at: 0.62, attacks: ['bloom', 'smother', 'whorl', 'roots', 'drizzle'], adds: [['sporeling', 4], ['thornhog', 1]], pace: 1.15 },
+      { at: 0.3, attacks: ['bloom', 'whorl', 'roots', 'brood', 'drizzle'], adds: [['sporeling', 3], ['gloommoth', 2]], pace: 1.3 },
+    ],
+    attacks: [
+      nova({ id: 'bloom', count: 14, waves: 3, gap: 0.45, twist: 0.22, speed: 200, dmg: 9, cd: 3.4, look: 'spore', windup: 0.8 }),
+      slam({ id: 'smother', at: 0, r: 130, dmg: 16, kb: 480, windup: 1, cd: 4, range: [0, 160], look: 'spore' }),
+      summon({ id: 'brood', type: 'sporeling', count: 3, cd: 10, max: 7 }),
+      rain({ id: 'drizzle', count: 6, r: 58, dmg: 12, cd: 4.2, look: 'spore', stagger: 0.12 }),
+      spiral({ id: 'whorl', arms: 3, spin: 1.6, every: 0.13, active: 3.4, dmg: 8, cd: 7, look: 'spore' }),
+      spikes({ id: 'roots', dirs: 3, fan: 0.45, n: 8, gap: 56, r: 34, dmg: 14, cd: 4.5, look: 'thorn', range: [0, 640] }),
+    ],
+  },
+  bramblehorn: {
+    name: 'Old Bramblehorn', title: 'The Stag That Wears the Wood', biome: 'grove', boss: true,
+    line: 'A stag grown over with briars. It charges again and again.',
+    hp: 660, r: 46, speed: 130, move: 'orbit', keep: 300, blood: '#8c2a2a', mass: 50, kbMul: 0, stunMul: 0,
+    phases: [
+      { at: 1, attacks: ['stampede', 'antlers', 'briarfall', 'cross'] },
+      { at: 0.6, attacks: ['stampede', 'antlers', 'briarfall', 'cross', 'herd'], adds: [['thornhog', 2]], pace: 1.15 },
+      { at: 0.3, attacks: ['frenzy', 'antlers', 'briarfall', 'cross'], adds: [['thornhog', 1], ['creeper', 2]], pace: 1.3 },
+    ],
+    attacks: [
+      charge({ id: 'stampede', repeat: 3, speed: 640, dist: 560, dmg: 18, kb: 520, windup: 0.75, cd: 4.5, range: [0, 900], wallStun: 0.5 }),
+      charge({ id: 'frenzy', repeat: 4, speed: 700, dist: 600, dmg: 18, kb: 520, windup: 0.55, cd: 4.5, range: [0, 900], thornPath: true, wallStun: 0.4 }),
+      bite({ id: 'antlers', windup: 0.65, arc: 3, reach: 120, dmg: 16, kb: 460, lunge: 260, cd: 2.6, range: [0, 150] }),
+      rain({ id: 'briarfall', count: 9, r: 56, dmg: 14, cd: 4, look: 'thorn', stagger: 0.08, scatter: 120 }),
+      spikes({ id: 'cross', dirs: 4, n: 9, gap: 56, r: 32, dmg: 14, cd: 5, look: 'thorn', range: [0, 700] }),
+      summon({ id: 'herd', type: 'thornhog', count: 2, cd: 14, max: 4 }),
+    ],
+  },
+  bonechoir: {
+    name: 'The Bone Choir', title: 'Three Skulls, One Hymn', biome: 'crypt', boss: true,
+    line: 'A tower of ribs crowned with three singing skulls. Its hymn cuts.',
+    hp: 640, r: 50, speed: 0, move: 'still', keep: 0, blood: '#d9cfb8', mass: 80, kbMul: 0, stunMul: 0,
+    phases: [
+      { at: 1, attacks: ['psalm', 'fan', 'hymn', 'rattle', 'drift'] },
+      { at: 0.6, attacks: ['psalm', 'fan', 'hymn', 'canticle', 'drift'], adds: [['skitter', 5]], pace: 1.15 },
+      { at: 0.3, attacks: ['requiem', 'fan', 'canticle', 'rattle', 'drift'], adds: [['archer', 2], ['skitter', 3]], pace: 1.3 },
+    ],
+    attacks: [
+      beam({ id: 'psalm', arms: 2, sweep: 0.85, active: 3.2, len: 620, width: 30, dmg: 7, windup: 1.1, cd: 5.5, range: [0, 900] }),
+      beam({ id: 'requiem', arms: 3, sweep: 1, active: 4, len: 680, width: 30, dmg: 8, windup: 1.1, cd: 6, range: [0, 900] }),
+      bolt({ id: 'fan', count: 5, spread: 0.24, burst: 3, gap: 0.3, active: 0.9, speed: 320, dmg: 9, cd: 3, look: 'skull', range: [0, 900] }),
+      wave({ id: 'hymn', speed: 260, maxR: 560, width: 30, dmg: 11, cd: 4.4, look: 'sound', range: [0, 900], repeat: 3, gap: 0.55 }),
+      wave({ id: 'canticle', speed: 300, maxR: 600, width: 30, dmg: 12, cd: 5, look: 'sound', range: [0, 900], repeat: 4, gap: 0.45 }),
+      summon({ id: 'rattle', type: 'skitter', count: 5, cd: 11, max: 9 }),
+      blink({ id: 'drift', behind: -260, then: 'fan', cd: 7, range: [0, 900] }),
+    ],
+  },
+  gravekeeper: {
+    name: 'The Gravekeeper', title: 'It Buries What It Kills', biome: 'crypt', boss: true,
+    line: 'A hunched giant with a lantern and a scythe as long as a cart.',
+    hp: 700, r: 44, speed: 105, move: 'chase', keep: 100, blood: '#c8bfa8', mass: 50, kbMul: 0, stunMul: 0,
+    phases: [
+      { at: 1, attacks: ['reap', 'lantern', 'hands', 'diggers'] },
+      { at: 0.6, attacks: ['reap', 'lantern', 'hands', 'step', 'diggers'], adds: [['warden', 2]], pace: 1.15 },
+      { at: 0.3, attacks: ['reap', 'harvest', 'hands', 'step'], adds: [['warden', 1], ['shade', 2]], pace: 1.3 },
+    ],
+    attacks: [
+      bite({ id: 'reap', windup: 0.7, arc: 3.4, reach: 140, dmg: 18, kb: 480, lunge: 220, cd: 2.4, range: [0, 170], combo: 2 }),
+      spin({ id: 'harvest', windup: 0.8, active: 2.2, reach: 150, dmg: 9, tick: 0.3, speed: 120, cd: 5, range: [0, 400] }),
+      slam({ id: 'lantern', at: 60, r: 120, dmg: 16, kb: 460, windup: 0.9, cd: 4, range: [0, 200], look: 'fire', ring: { speed: 280, maxR: 380, width: 26, dmg: 9 } }),
+      rain({ id: 'hands', count: 7, r: 56, dmg: 13, cd: 4.5, look: 'hand', stagger: 0.1, scatter: 90 }),
+      blink({ id: 'step', behind: 90, then: 'reap', cd: 6 }),
+      summon({ id: 'diggers', type: 'warden', count: 2, cd: 14, max: 3 }),
+    ],
+  },
+  matriarch: {
+    name: 'The Rime Matriarch', title: 'Queen of the Hanging Webs', biome: 'frost', boss: true,
+    line: 'A spider of blue ice. She leaps, she spins webs, she sends her brood.',
+    hp: 620, r: 46, speed: 150, move: 'orbit', keep: 280, blood: '#9fd4f0', mass: 50, kbMul: 0, stunMul: 0,
+    phases: [
+      { at: 1, attacks: ['drop', 'shardfan', 'webs', 'brood'] },
+      { at: 0.6, attacks: ['drop', 'shardfan', 'webs', 'shatter', 'brood'], adds: [['iciclebat', 3]], pace: 1.15 },
+      { at: 0.3, attacks: ['drop', 'shatter', 'webs', 'shardfan'], adds: [['iciclebat', 2], ['rimewolf', 1]], pace: 1.3 },
+    ],
+    attacks: [
+      leap({ id: 'drop', windup: 0.6, active: 0.6, r: 110, dmg: 17, kb: 460, dist: 700, cd: 3.6, range: [0, 900], ring: { speed: 300, maxR: 320, width: 24, dmg: 8 } }),
+      bolt({ id: 'shardfan', count: 7, spread: 0.18, burst: 2, gap: 0.35, active: 0.5, speed: 360, dmg: 9, cd: 3, look: 'shard', range: [0, 900] }),
+      lob({ id: 'webs', count: 3, scatter: 140, flight: 0.9, r: 60, dmg: 6, cd: 6, pool: { look: 'web', r: 84, life: 6, dps: 0, slow: 0.45 }, look: 'web', range: [0, 900] }),
+      nova({ id: 'shatter', count: 18, waves: 2, gap: 0.5, twist: 0.17, speed: 230, dmg: 9, cd: 4.5, look: 'shard' }),
+      summon({ id: 'brood', type: 'iciclebat', count: 3, cd: 12, max: 6 }),
+    ],
+  },
+  colossus: {
+    name: 'The Hoarfrost Colossus', title: 'A Heart Frozen Mid-Beat', biome: 'frost', boss: true,
+    line: 'A mountain of old ice around a heart that still glows. Slow, and crushing.',
+    hp: 780, r: 56, speed: 55, move: 'chase', keep: 150, blood: '#9fd4f0', mass: 90, kbMul: 0, stunMul: 0,
+    phases: [
+      { at: 1, attacks: ['quake', 'icefall', 'fist', 'chips'] },
+      { at: 0.6, attacks: ['starquake', 'icefall', 'fist', 'chips', 'breath'], adds: [['frostling', 3]], pace: 1.1 },
+      { at: 0.3, attacks: ['starquake', 'icefall', 'breath', 'fist'], adds: [['golem', 1], ['frostling', 2]], pace: 1.25 },
+    ],
+    attacks: [
+      spikes({ id: 'quake', dirs: 4, n: 9, gap: 58, r: 34, dmg: 15, windup: 1, cd: 4.4, look: 'ice', range: [0, 900] }),
+      spikes({ id: 'starquake', dirs: 8, n: 8, gap: 58, r: 32, dmg: 15, windup: 1, cd: 4.8, look: 'ice', range: [0, 900] }),
+      rain({ id: 'icefall', count: 10, r: 54, dmg: 14, cd: 4.6, look: 'icicle', stagger: 0.08, scatter: 160, delay: 1.1 }),
+      slam({ id: 'fist', at: 70, r: 120, dmg: 20, kb: 520, windup: 1.05, cd: 3.2, range: [0, 210], look: 'ice', ring: { speed: 260, maxR: 340, width: 26, dmg: 9 } }),
+      summon({ id: 'chips', type: 'frostling', count: 3, cd: 12, max: 6 }),
+      cone({ id: 'breath', reach: 360, arc: 1, active: 1.8, dmg: 6, track: 0.9, cd: 6, look: 'frost', range: [0, 360] }),
+    ],
+  },
+  bishop: {
+    name: 'The Cinder Bishop', title: 'The Pyre’s Mouthpiece', biome: 'ember', boss: true,
+    line: 'A tall priest in a burning mitre. He preaches in pillars of flame.',
+    hp: 620, r: 42, speed: 100, move: 'kite', keep: 330, blood: '#ff8a3a', mass: 40, kbMul: 0, stunMul: 0,
+    phases: [
+      { at: 1, attacks: ['pillars', 'litany', 'sermon', 'congregation'] },
+      { at: 0.6, attacks: ['pillars', 'litany', 'firewall', 'sermon', 'vanish'], adds: [['zealot', 2]], pace: 1.15 },
+      { at: 0.3, attacks: ['pillars', 'firewall', 'litany', 'vanish', 'congregation'], adds: [['martyr', 3]], pace: 1.3 },
+    ],
+    attacks: [
+      rain({ id: 'pillars', count: 2, perTarget: true, r: 64, dmg: 15, cd: 3.4, look: 'pillar', stagger: 0.25, scatter: 30, delay: 1 }),
+      spiral({ id: 'litany', arms: 4, spin: 1.4, every: 0.16, active: 3.2, dmg: 8, cd: 6, look: 'ember' }),
+      bolt({ id: 'sermon', count: 3, spread: 0.3, burst: 3, gap: 0.3, active: 0.9, speed: 300, turn: 1.2, dmg: 9, cd: 3.4, look: 'fire', range: [0, 900] }),
+      beam({ id: 'firewall', arms: 1, len: 800, width: 46, sweep: 1.2, active: 2.2, dmg: 9, cd: 6, look: 'fire', windup: 1.1, range: [0, 900] }),
+      blink({ id: 'vanish', behind: -280, then: 'sermon', cd: 6.5 }),
+      summon({ id: 'congregation', type: 'zealot', count: 2, cd: 14, max: 4 }),
+    ],
+  },
+  salamander: {
+    name: 'The Kiln Salamander', title: 'A Furnace That Learned to Crawl', biome: 'ember', boss: true,
+    line: 'A salamander with a brick kiln grown into its back. It swims through stone.',
+    hp: 720, r: 50, speed: 120, move: 'chase', keep: 170, blood: '#ff6a2a', mass: 60, kbMul: 0, stunMul: 0,
+    phases: [
+      { at: 1, attacks: ['submerge', 'magma', 'breath', 'brood'] },
+      { at: 0.6, attacks: ['submerge', 'magma', 'breath', 'lunge', 'brood'], adds: [['magmaslug', 2]], pace: 1.15 },
+      { at: 0.3, attacks: ['submerge', 'magma', 'breath', 'lunge', 'flare'], adds: [['pyrehound', 2]], pace: 1.3 },
+    ],
+    attacks: [
+      burrow({ id: 'submerge', active: 1.6, speed: 340, r: 120, dmg: 18, kb: 520, cd: 5, look: 'fire', range: [0, 900], nova: { count: 12, speed: 240, dmg: 8, look: 'ember' } }),
+      lob({ id: 'magma', count: 6, scatter: 200, flight: 1.1, r: 60, dmg: 12, cd: 4.4, pool: { look: 'fire', r: 58, life: 4, dps: 8, slow: 1 }, look: 'magma', range: [0, 900] }),
+      cone({ id: 'breath', reach: 340, arc: 0.95, active: 1.6, dmg: 6, track: 1.1, cd: 5, look: 'fire', range: [0, 340] }),
+      charge({ id: 'lunge', speed: 560, dist: 480, dmg: 18, kb: 520, cd: 4, fire: true, range: [100, 600] }),
+      nova({ id: 'flare', count: 16, waves: 3, gap: 0.4, twist: 0.2, speed: 220, dmg: 9, cd: 4.6, look: 'ember' }),
+      summon({ id: 'brood', type: 'magmaslug', count: 2, cd: 14, max: 4 }),
+    ],
+  },
+  siltmother: {
+    name: 'The Silt Mother', title: 'A Lamprey the Size of a Chapel', biome: 'bog', boss: true,
+    line: 'A ringed mouth on an endless body. She surfaces where you stand.',
+    hp: 660, r: 50, speed: 110, move: 'chase', keep: 160, blood: '#6a2a3a', mass: 60, kbMul: 0, stunMul: 0,
+    phases: [
+      { at: 1, attacks: ['surface', 'gulp', 'bubbles', 'spawn'] },
+      { at: 0.6, attacks: ['surface', 'gulp', 'bubbles', 'bile', 'spawn'], adds: [['leech', 4]], pace: 1.15 },
+      { at: 0.3, attacks: ['surface', 'gulp', 'bile', 'gush'], adds: [['leech', 2], ['tentacle', 2]], pace: 1.3 },
+    ],
+    attacks: [
+      burrow({ id: 'surface', active: 1.5, speed: 360, r: 116, dmg: 18, kb: 520, cd: 4.6, look: 'water', range: [0, 900], nova: { count: 10, speed: 220, dmg: 8, look: 'bubble' } }),
+      bite({ id: 'gulp', windup: 0.7, arc: 1.6, reach: 140, dmg: 18, kb: 300, lunge: 420, drain: 20, cd: 2.6, range: [0, 220] }),
+      bolt({ id: 'bubbles', count: 5, spread: 0.5, speed: 170, turn: 1.4, size: 12, life: 4, dmg: 9, cd: 3.4, look: 'bubble', range: [0, 900] }),
+      lob({ id: 'bile', count: 4, scatter: 160, flight: 1, r: 58, dmg: 8, cd: 5, pool: { look: 'poison', r: 70, life: 5, dps: 6, slow: 0.7 }, look: 'bottle', range: [0, 900] }),
+      spiral({ id: 'gush', arms: 3, spin: -1.6, every: 0.14, active: 3, dmg: 8, cd: 6, look: 'bubble' }),
+      summon({ id: 'spawn', type: 'leech', count: 3, cd: 12, max: 7 }),
+    ],
+  },
+  heronwitch: {
+    name: 'The Heron Witch', title: 'She Wades Through the Drowned', biome: 'bog', boss: true,
+    line: 'A gaunt heron-crone on stilt legs. Her beak strikes like a spear.',
+    hp: 640, r: 44, speed: 140, move: 'orbit', keep: 270, blood: '#6a3d7c', mass: 40, kbMul: 0, stunMul: 0,
+    phases: [
+      { at: 1, attacks: ['beak', 'feathers', 'wade', 'reeds'] },
+      { at: 0.6, attacks: ['beak', 'feathers', 'wade', 'reedrain', 'reeds'], adds: [['lurker', 2]], pace: 1.15 },
+      { at: 0.3, attacks: ['beak', 'cyclone', 'feathers', 'reedrain', 'wade'], adds: [['witchling', 2], ['mireeye', 1]], pace: 1.3 },
+    ],
+    attacks: [
+      lance({ id: 'beak', len: 460, width: 40, dmg: 18, kb: 420, windup: 0.75, cd: 2.4, range: [0, 520], repeat: 2 }),
+      bolt({ id: 'feathers', count: 9, spread: 0.13, burst: 2, gap: 0.35, active: 0.5, speed: 380, dmg: 8, cd: 3, look: 'feather', range: [0, 900] }),
+      leap({ id: 'wade', windup: 0.5, active: 0.6, r: 96, dmg: 15, kb: 420, dist: 600, cd: 4, range: [0, 900] }),
+      rain({ id: 'reedrain', count: 8, r: 54, dmg: 13, cd: 4.4, look: 'reed', stagger: 0.09, scatter: 140 }),
+      spin({ id: 'cyclone', windup: 0.8, active: 2.6, reach: 130, dmg: 8, tick: 0.25, speed: 160, cd: 6, range: [0, 500], nova: { count: 8, speed: 240, dmg: 7, look: 'feather', every: 0.6 } }),
+      summon({ id: 'reeds', type: 'lurker', count: 2, cd: 13, max: 4 }),
+    ],
+  },
+};
+
+export const ALL = { ...MONSTERS, ...BOSSES };
+export const MONSTER_IDS = Object.keys(MONSTERS);
+export const BOSS_IDS = Object.keys(BOSSES);
+// Stable type numbers for network snapshots.
+export const TYPE_LIST = [...MONSTER_IDS, ...BOSS_IDS];
+export const TYPE_INDEX = Object.fromEntries(TYPE_LIST.map((t, i) => [t, i]));

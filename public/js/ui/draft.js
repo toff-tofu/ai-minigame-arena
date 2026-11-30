@@ -48,7 +48,7 @@ export class DraftScreen {
     this.buildSlots();
     this.build();
     new ResizeObserver(() => this.resize()).observe(this.canvas.parentElement);
-    this.canvas.addEventListener('click', () => this.playDemo(['swing', 'cast', 'roll'][Math.floor(Math.random() * 3)]));
+    this.canvas.addEventListener('click', () => this.playDemo(['swing', 'cast'][Math.floor(Math.random() * 2)]));
   }
 
   get s() { return this.app.character; }

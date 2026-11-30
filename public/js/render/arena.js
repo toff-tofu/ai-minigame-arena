@@ -3,7 +3,7 @@
 // hit flashes layered on top. Reads any world-like object (live sim or a
 // network snapshot view) and never changes it.
 
-import { ARENA_R, EDGE_R, BODY_R, ROLL, WEAPONS, SPELLS, DEFAULT_LOOK } from '../sim/constants.js';
+import { ARENA_R, EDGE_R, BODY_R, WEAPONS, SPELLS, DEFAULT_LOOK } from '../sim/constants.js';
 import { drawVessel, drawSigil, shade3, cloud, taper, bez, INK, BONE, BLOOD, CANDLE, WISP, SIDE, TILT, alpha, mix } from './art.js';
 import { Fx } from './fx.js';
 import { play } from '../audio.js';
@@ -357,18 +357,6 @@ export class Arena {
           snd('hit', { heavy, pan });
           break;
         }
-        case 'dodge':
-          fx.label(e.x, e.y, 'Dodged', WISP);
-          fx.ring(e.x, e.y, 16, 44, 0.3, WISP, 2);
-          snd('dodge', { pan });
-          break;
-        case 'roll': {
-          fx.dust(e.x, e.y, 6, 10, '#9c9483', 7);
-          const a = this.anim[e.who];
-          a.vsx += 1.6; a.vsy -= 1.6;
-          snd('roll', { pan });
-          break;
-        }
         case 'cast':
           snd('cast', { pan });
           break;
@@ -508,7 +496,6 @@ export class Arena {
       if (f.st === 'dash' && Math.random() < 0.9) {
         this.fx.effect({ kind: 'after', x: f.x, y: f.y, pose: this.poseFor(f, a), dur: 0.22, color: this.col(i) });
       }
-      if (f.st === 'roll' && Math.random() < 0.35) this.fx.dust(f.x, f.y, 1, 6, '#9c9483', 5);
     });
   }
 
@@ -544,10 +531,6 @@ export class Arena {
     } else if (f.st === 'cast') {
       cast = f.cast.phase === 0;
       weaponAngle = a.facing > 0 ? 0.9 : Math.PI - 0.9;
-    } else if (f.st === 'roll') {
-      roll = clamp(f.stT / ROLL.dur, 0, 1) * TAU * a.facing;
-      showWeapon = false;
-      sx *= 0.92; sy *= 0.88;
     } else if (f.st === 'dash') {
       showWeapon = false;
       sx *= 1.25; sy *= 0.82;
@@ -555,7 +538,7 @@ export class Arena {
     const dead = f.st === 'dead';
     return {
       look, loadout, facing: a.facing,
-      back: !dead && f.st !== 'roll' && Math.sin(aim) < -0.62,
+      back: !dead && Math.sin(aim) < -0.62,
       t: this.time + f.side * 1.7, walk: a.walk,
       hop: moving ? Math.abs(Math.sin(a.walk)) * 3.4 : Math.abs(Math.sin((this.time + f.side) * 2.4)) * 0.7,
       tilt, sx, sy,
@@ -681,7 +664,7 @@ export class Arena {
     this.drawGroundMarks(ctx, w);
     // Shadows.
     for (const f of w.fighters) {
-      const rx = f.st === 'dead' ? 26 : f.st === 'roll' ? 15 : 19;
+      const rx = f.st === 'dead' ? 26 : 19;
       ctx.fillStyle = 'rgba(14,8,18,0.42)';
       ctx.beginPath(); ctx.ellipse(f.x, f.y + 2, rx, rx * 0.7, 0, 0, TAU); ctx.fill();
     }

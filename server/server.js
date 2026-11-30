@@ -1,4 +1,4 @@
-// Relay server: serves the game, pairs players, and referees online fights.
+// Skirry server: serves the game, pairs players, and referees online fights.
 // Zero dependencies. Run with `npm start`, then open http://localhost:4173.
 
 import { createServer } from 'node:http';
@@ -10,8 +10,9 @@ import { fileURLToPath } from 'node:url';
 import { handleAccount, onlineAccount } from './accounts.js';
 import { handleProgress } from './progress.js';
 import { handleUpgrade } from './ws.js';
+import { createDelve } from './delve.js';
 import { Match } from '../public/js/sim/match.js';
-import { decodeParams } from '../public/js/sim/brain.js';
+import { decodeParams, encodeParams } from '../public/js/sim/brain.js';
 import { Autopilot } from '../public/js/sim/planner.js';
 import { WEAPONS, SPELLS, CLOAKS, LOOK, DEFAULT_LOOK, CARD_SIGILS, MAX_CARDS, ARENAS, cardTarget, cleanRules } from '../public/js/sim/constants.js';
 
@@ -68,7 +69,8 @@ const server = createServer(async (req, res) => {
 // ---------------------------------------------------------------- ladder
 
 // Ratings and records live in a small JSON file next to the server.
-const DATA_DIR = process.env.RELAY_DATA ? resolve(process.env.RELAY_DATA) : resolve(fileURLToPath(new URL('./data', import.meta.url)));
+const DATA_ENV = process.env.SKIRRY_DATA ?? process.env.RELAY_DATA; // RELAY_* still works from before the rename
+const DATA_DIR = DATA_ENV ? resolve(DATA_ENV) : resolve(fileURLToPath(new URL('./data', import.meta.url)));
 const LADDER_FILE = join(DATA_DIR, 'ladder.json');
 const START_RATING = 1000;
 let ladder = {};
@@ -154,7 +156,7 @@ function cleanVessel(v) {
     name: cleanText(v.name, 18, 'Vessel'),
     look, loadout, cards, params, rules: cleanRules(v.rules),
     rounds: Math.max(0, Math.min(1e9, Math.floor(Number(v.rounds) || 0))),
-    paramsB64: v.params,
+    paramsB64: encodeParams(params), // re-encoded so older mind formats reach everyone already grown
   };
 }
 
@@ -167,7 +169,7 @@ function publicVessel(c, team) {
 
 // When nobody else is looking, a house rival steps in after a short wait.
 // Those fights never count toward the ladder.
-const BOT_AFTER = Number(process.env.RELAY_BOT_AFTER ?? 20) * 1000;
+const BOT_AFTER = Number(process.env.SKIRRY_BOT_AFTER ?? process.env.RELAY_BOT_AFTER ?? 20) * 1000;
 const rivals = (() => {
   try {
     const idx = JSON.parse(readFileSync(join(ROOT, 'rivals', 'index.json'), 'utf8'));
@@ -441,9 +443,13 @@ setInterval(() => {
 
 // ---------------------------------------------------------------- messages
 
+// Party dungeons (Delve) live in their own module.
+const delve = createDelve({ send, rivals, makeCode });
+
 function onMessage(c, raw) {
   let msg;
   try { msg = JSON.parse(raw); } catch { return; }
+  if (typeof msg?.t === 'string' && msg.t[0] === 'd' && delve.onMessage(c, msg)) return;
   switch (msg.t) {
     case 'hello': {
       const v = cleanVessel(msg.vessel);
@@ -455,6 +461,7 @@ function onMessage(c, raw) {
       c.profile.look = v.look;
       send(c, { t: 'welcome', id: c.profile.id, key: c.profile.key, profile: publicProfile(c.profile) });
       if (c.party) partyState(c.party);
+      delve.refresh(c);
       broadcastOnline();
       break;
     }
@@ -552,6 +559,7 @@ server.on('upgrade', (req, socket) => {
       clients.delete(c.id);
       leaveQueue(c);
       leaveParty(c);
+      delve.onClose(c);
       if (c.match) {
         for (const o of c.match.players) if (o !== c && o.match === c.match) send(o, { t: 'opponentLeft', name: c.vessel?.name, ally: o.team === c.team });
       }
@@ -564,5 +572,5 @@ server.on('upgrade', (req, socket) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Relay is running. Open http://localhost:${PORT}`);
+  console.log(`Skirry is running. Open http://localhost:${PORT}`);
 });

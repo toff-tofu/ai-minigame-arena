@@ -1,0 +1,794 @@
+// Delve: gather a party of up to six vessels on the summoning circle, pick a
+// dungeon, and descend through its rooms to the boss. As everywhere in Relay,
+// the vessels' minds do the fighting; you call strategy cards for your own.
+//
+// A party of just you (and any house rivals you bring) runs here in the page.
+// A party with other players runs on the server, which streams the rooms.
+
+import { MAX_HP, HEARTS, MAX_CARDS, CARD_TARGETS, cardTarget } from '../sim/constants.js';
+import { decodeParams } from '../sim/brain.js';
+import { createWorld } from '../sim/sim.js';
+import { Dungeon, dungeonView, dungeonCardPick, MAX_PARTY, planRun } from '../sim/dungeon.js';
+import { initDungeonWorld, spawnMonster } from '../sim/monsters.js';
+import { DUNGEONS, DUNGEON_BY_ID, ALL } from '../sim/bestiary.js';
+import { DungeonArena } from '../render/dungeon.js';
+import { drawCreature, idleCreaturePose } from '../render/creatures.js';
+import { portrait, drawSigil, tarotCanvas, WISP, BLOOD, CANDLE, BONE } from '../render/art.js';
+import { $, el, heartsHTML, tarotButton, toast, fmt } from './widgets.js';
+import { vesselForFight } from '../store.js';
+import { play } from '../audio.js';
+
+const ID_KEY = 'relay.id.v1';
+const loadId = () => { try { return JSON.parse(localStorage.getItem(ID_KEY) || 'null') || {}; } catch { return {}; } };
+const needsSpot = (c) => cardTarget(c) === 'spot';
+const mmss = (s) => { const t = Math.max(0, Math.ceil(s)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+const lerpAngle = (a, b, k) => { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return a + d * k; };
+
+export class DelveScreen {
+  constructor(app) {
+    this.app = app;
+    this.arena = new DungeonArena($('#dv-canvas'), { mine: 0, maxZoom: 1.9 });
+    this.rivals = [];
+    this.party = null;
+    this.ws = null;
+    this.run = null;
+    this.mode = null;
+    this.loadRivals();
+    $('#dv-leave').addEventListener('click', () => this.leaveRun());
+    $('#dv-auto').addEventListener('click', () => this.setAuto(this.s.settings.autoPlay === false));
+    const cv = $('#dv-canvas');
+    cv.addEventListener('pointermove', (e) => this.onPointer(e));
+    cv.addEventListener('pointerleave', () => { this.pointer = null; this.arena.opts.ghostMark = null; });
+    cv.addEventListener('click', (e) => this.onGroundClick(e));
+    window.addEventListener('keydown', (e) => this.onKey(e));
+    $('#dv-go').addEventListener('click', () => this.descend());
+    $('#dv-rivals-less').addEventListener('click', () => this.setRivals((this.party?.rivals ?? this.prefs.rivals) - 1));
+    $('#dv-rivals-more').addEventListener('click', () => this.setRivals((this.party?.rivals ?? this.prefs.rivals) + 1));
+    setTimeout(() => this.connect(), 600);
+  }
+
+  get s() { return this.app.state; }
+  get c() { return this.app.character; }
+  get prefs() {
+    const d = this.s.settings.delve ||= { dungeon: 'grove', rivals: 2 };
+    if (!DUNGEON_BY_ID[d.dungeon]) d.dungeon = 'grove';
+    return d;
+  }
+  unlocked(D) { return this.app.level >= D.level; }
+
+  async loadRivals() {
+    try {
+      const idx = await (await fetch('rivals/index.json')).json();
+      this.rivals = await Promise.all(idx.map(async (r) => ({ ...(await (await fetch(`rivals/${r.file}`)).json()), id: r.id })));
+    } catch { this.rivals = []; }
+    if (this.app.active === 'delve' && !this.run) this.renderLobby();
+  }
+
+  // ---------------------------------------------------------------- lobby
+
+  enter() {
+    this.connect();
+    this.arena.resize();
+    if (this.run && !this.result) { $('#dv-lobby').hidden = true; $('#dv-run').hidden = false; this.arena.resize(); return; }
+    this.renderLobby();
+  }
+
+  renderLobby() {
+    $('#dv-lobby').hidden = false;
+    $('#dv-run').hidden = true;
+    this.renderCoven();
+    this.renderDoors();
+    this.renderBestiary();
+    this.preview();
+  }
+
+  // Who would walk in: party members, then house rivals in the empty seats.
+  seats() {
+    const s = this.c;
+    const me = { name: s.vessel.name, look: s.vessel.look, loadout: s.vessel.loadout, you: true };
+    const people = this.party?.members?.length ? this.party.members : [me];
+    const want = Math.max(0, Math.min(MAX_PARTY - people.length, this.party ? this.party.rivals ?? this.prefs.rivals : this.prefs.rivals));
+    const taken = new Set(people.map((m) => m.name));
+    const bots = this.rivals.filter((r) => !taken.has(r.name)).slice(0, want).map((r) => ({ name: r.name, look: r.look, loadout: r.loadout, bot: true }));
+    return [...people, ...bots];
+  }
+
+  renderCoven() {
+    const host = $('#dv-seats');
+    host.innerHTML = '';
+    const seats = this.seats();
+    const leader = !this.party || this.party.leader;
+    for (let i = 0; i < MAX_PARTY; i++) {
+      const a = -Math.PI / 2 + (i / MAX_PARTY) * Math.PI * 2;
+      const m = seats[i];
+      const pos = `left:${50 + Math.cos(a) * 40}%;top:${50 + Math.sin(a) * 40}%`;
+      if (m) {
+        host.append(el('div', { class: `seat${m.you ? ' you' : ''}${m.bot ? ' bot' : ''}`, style: pos, title: m.bot ? `${m.name}, a house rival` : m.you ? 'You' : m.name },
+          el('span', { class: 'seat-medal' }, portrait(m.look, m.loadout, 56, 56, { scale: 0.85, feet: -5, weapon: false })),
+          el('b', { text: m.name }), el('small', { text: m.you ? 'You' : m.bot ? 'House rival' : 'Party' })));
+      } else {
+        const b = el('button', { type: 'button', class: 'seat empty', style: pos, title: leader ? 'Add a house rival to this seat' : 'An open seat' },
+          el('span', { class: 'seat-medal' }, el('i', { class: 'plus', 'aria-hidden': 'true' })), el('b', { text: 'Open' }), el('small', { text: leader ? 'Add a rival' : 'Waiting' }));
+        b.addEventListener('click', () => leader && this.setRivals((this.party?.rivals ?? this.prefs.rivals) + 1));
+        b.disabled = !leader;
+        host.append(b);
+      }
+    }
+    const n = seats.length;
+    const D = DUNGEON_BY_ID[this.party?.dungeon || this.prefs.dungeon];
+    const core = $('#dv-go');
+    core.disabled = !leader || !this.unlocked(D);
+    $('#dv-go-big').textContent = !leader ? 'Ready' : 'Descend';
+    $('#dv-go-small').textContent = !leader ? 'Your leader begins' : `${n} ${n === 1 ? 'vessel' : 'vessels'}`;
+    $('#dv-code').textContent = this.party?.code ? `Code ${this.party.code}` : '';
+    const rivalsN = this.party?.rivals ?? this.prefs.rivals;
+    $('#dv-rivals-n').textContent = String(Math.min(rivalsN, MAX_PARTY - (this.party?.members?.length || 1)));
+    $('#dv-rivals-less').disabled = !leader || rivalsN <= 0;
+    $('#dv-rivals-more').disabled = !leader || n >= MAX_PARTY;
+    const line = $('#dv-line');
+    if (!this.c.mind.rounds) line.textContent = 'Its mind is untrained. It will only wander, so train it first.';
+    else if (this.party?.members?.length > 1) line.textContent = `${this.party.members.length} players on the circle. ${leader ? 'You lead: choose the dungeon and descend.' : 'The leader chooses the dungeon.'}`;
+    else line.textContent = 'Share the code to bring up to five friends, or fill the circle with house rivals.';
+    // Party buttons.
+    const act = $('#dv-party-actions');
+    act.innerHTML = '';
+    if (this.party?.code) {
+      const leave = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Leave the party' });
+      leave.addEventListener('click', () => this.send({ t: 'dpLeave' }));
+      act.append(leave);
+    } else {
+      const make = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Invite friends' });
+      make.addEventListener('click', () => this.withServer(() => { this.hello(); this.send({ t: 'dpCreate', dungeon: this.prefs.dungeon, rivals: this.prefs.rivals }); }));
+      const form = el('form', { class: 'row join' });
+      const code = el('input', { placeholder: 'Code', maxlength: 4, autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Party code' });
+      form.append(code, el('button', { class: 'btn btn-quiet', type: 'submit', text: 'Join' }));
+      form.addEventListener('submit', (e) => { e.preventDefault(); if (code.value.trim()) this.withServer(() => { this.hello(); this.send({ t: 'dpJoin', code: code.value }); }); });
+      act.append(make, form);
+    }
+  }
+
+  setRivals(n) {
+    const max = MAX_PARTY - (this.party?.members?.length || 1);
+    n = Math.max(0, Math.min(max, n));
+    if (this.party) this.send({ t: 'dpSet', rivals: n });
+    else { this.prefs.rivals = n; this.app.save(true); }
+    play('pick');
+    this.renderCoven();
+  }
+
+  renderDoors() {
+    const host = $('#dv-doors');
+    host.innerHTML = '';
+    const cur = this.party?.dungeon || this.prefs.dungeon;
+    const leader = !this.party || this.party.leader;
+    for (const D of DUNGEONS) {
+      const open = this.unlocked(D);
+      const b = tarotButton({
+        w: 92, h: 128, label: open ? D.name.replace(/^The /, '') : `Level ${D.level}`, accent: open ? D.accent : '#6a5a70', selected: D.id === cur, role: 'radio',
+        title: open ? D.line : `${D.name} opens at level ${D.level}.`,
+        art: (ctx, size) => drawDoorArt(ctx, size, D, open),
+        onClick: () => {
+          if (!open) { toast(`${D.name} opens at level ${D.level}.`); return; }
+          if (!leader) { toast('Only the party leader chooses the dungeon.'); return; }
+          if (this.party) this.send({ t: 'dpSet', dungeon: D.id });
+          this.prefs.dungeon = D.id; this.app.save(true);
+          this.renderDoors(); this.renderBestiary(); this.renderCoven(); this.preview();
+        },
+      });
+      host.append(b);
+    }
+    const D = DUNGEON_BY_ID[cur];
+    $('#dv-door-line').innerHTML = `<b>${D.name}.</b> ${D.line} Eight to ten rooms, then one of its two bosses.`;
+  }
+
+  renderBestiary() {
+    const D = DUNGEON_BY_ID[this.party?.dungeon || this.prefs.dungeon];
+    $('#dv-best-title').textContent = `Bestiary of ${D.name.replace(/^The /, 'the ')}`;
+    const host = $('#dv-bestiary');
+    host.innerHTML = '';
+    const note = $('#dv-best-note');
+    const show = (id) => {
+      const def = ALL[id];
+      note.innerHTML = `<b>${def.name}</b>${def.title ? `, ${def.title.toLowerCase()}` : ''}. ${def.line}`;
+    };
+    for (const id of [...D.enemies, ...D.bosses]) {
+      const def = ALL[id];
+      const boss = !!def.boss;
+      const b = tarotButton({
+        w: boss ? 92 : 70, h: boss ? 120 : 94, label: def.name.replace(/^The /, ''), accent: boss ? BLOOD : D.accent, role: 'button',
+        title: def.line,
+        art: (ctx, size) => {
+          const p = idleCreaturePose(1.1, 1);
+          const k = (size / (boss ? 190 : 62)) * (boss ? 1 : Math.min(1.25, 17 / def.r));
+          ctx.translate(0, size * (boss ? 0.6 : 0.5));
+          ctx.scale(k, k);
+          drawCreature(ctx, id, p, 1.4);
+        },
+        onClick: () => show(id),
+      });
+      b.classList.toggle('boss-card', boss);
+      b.addEventListener('pointerenter', () => show(id));
+      b.addEventListener('focus', () => show(id));
+      host.append(b);
+    }
+    show(D.enemies[0]);
+  }
+
+  // Behind the lobby: a room of the chosen dungeon, its monsters waiting,
+  // the party standing at the door.
+  preview() {
+    if (this.run) return;
+    const id = this.party?.dungeon || this.prefs.dungeon;
+    const plan = planRun(id, 4242, 3, { rooms: 8 });
+    const room = plan.rooms[3];
+    const seats = this.seats();
+    const w = createWorld({
+      fighters: seats.map((m, k) => ({ name: m.name, look: m.look, loadout: m.loadout, team: 0, x: (k - (seats.length - 1) / 2) * 56, y: room.hh - 70 - (k % 2) * 24, aim: -Math.PI / 2 })),
+      seed: 1, hitstop: false,
+    });
+    w.room = { hw: room.hw, hh: room.hh };
+    w.borderR = 99999;
+    w.traps = room.traps;
+    w.props = room.props.map((p) => ({ ...p }));
+    initDungeonWorld(w, { hp: 1, dmg: 1 });
+    const D = DUNGEON_BY_ID[id];
+    const types = [...D.enemies, D.bosses[0]];
+    types.forEach((t, k) => {
+      const boss = !!ALL[t].boss;
+      const x = boss ? room.hw * 0.42 : -room.hw * 0.55 + (k % 3) * room.hw * 0.42, y = boss ? -room.hh * 0.38 : -room.hh * 0.45 + Math.floor(k / 3) * 140;
+      const f = spawnMonster(w, t, x, y, 0);
+      f.aim = Math.PI / 2 + (Math.random() - 0.5);
+    });
+    w.events.length = 0;
+    this.previewWorld = w;
+    this.arena.opts.mine = 0;
+    this.arena.opts.doorOpen = false;
+    this.arena.setWorld(w);
+    this.arena.setRoom(id, { ...room, i: 3 }, 4242);
+    this.arena.fade = this.arena.fadeTo = 0;
+  }
+
+  // ---------------------------------------------------------------- network
+
+  connect() {
+    if (this.ws && this.ws.readyState <= 1) return;
+    try { this.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`); } catch { return; }
+    this.ws.onopen = () => this.hello();
+    this.ws.onmessage = (e) => this.onNet(JSON.parse(e.data));
+    this.ws.onclose = () => {
+      if (this.mode === 'online' && this.run) { toast('Lost the connection to the server.'); this.endRunView(); }
+      this.party = null;
+      this.ws = null;
+      if (this.app.active === 'delve' && !this.run) this.renderCoven();
+    };
+  }
+  withServer(fn) {
+    if (this.ws?.readyState === 1) { fn(); return; }
+    this.connect();
+    setTimeout(() => { if (this.ws?.readyState === 1) fn(); else toast('Cannot reach the server right now. You can still descend with house rivals.'); }, 700);
+  }
+  send(msg) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(msg)); }
+  hello() { this.send({ t: 'hello', vessel: vesselForFight(this.c), ...loadId(), delve: true }); }
+
+  onNet(m) {
+    switch (m.t) {
+      case 'dparty':
+        this.party = m.code ? m : null;
+        if (this.party) { this.prefs.dungeon = m.dungeon; }
+        if (this.app.active === 'delve' && !this.run) { this.renderCoven(); this.renderDoors(); this.renderBestiary(); this.preview(); }
+        break;
+      case 'note': if (this.app.active === 'delve') toast(m.text); break;
+      case 'error': if (this.app.active === 'delve') toast(m.text); break;
+      case 'dstart': this.startOnline(m); break;
+      case 'dsnap': this.onSnap(m); break;
+      case 'dover': this.onOver(m); break;
+    }
+  }
+
+  // ---------------------------------------------------------------- starting a run
+
+  descend() {
+    const D = DUNGEON_BY_ID[this.party?.dungeon || this.prefs.dungeon];
+    if (!this.unlocked(D)) { toast(`${D.name} opens at level ${D.level}.`); return; }
+    if (this.party?.members?.length > 1) { this.send({ t: 'dpStart' }); return; }
+    this.startLocal(D.id);
+  }
+
+  startLocal(dungeonId) {
+    const s = this.c;
+    const me = { ...vesselForFight(s), params: s.mind.params.slice() };
+    const seats = this.seats().filter((m) => m.bot);
+    const bots = seats.map((b) => this.rivals.find((r) => r.name === b.name)).filter(Boolean)
+      .map((r) => ({ name: r.name, look: r.look, loadout: r.loadout, cards: r.cards, rules: r.rules, params: decodeParams(r.params), bot: true })).filter((r) => r.params);
+    const vessels = [me, ...bots];
+    this.vessels = vessels;
+    this.side = 0;
+    this.mode = 'local';
+    this.dungeonId = dungeonId;
+    this.seed = (Math.random() * 1e9) | 0;
+    this.run = new Dungeon({ vessels, dungeon: dungeonId, seed: this.seed });
+    this.botPilots = vessels.map(() => ({ t: Math.random() * 1.5 }));
+    this.beginRunView();
+    this.enterRoomView(this.run.world, this.run.layout());
+  }
+
+  startOnline(m) {
+    if (this.run && this.mode === 'local') this.endRunView();
+    this.mode = 'online';
+    this.side = m.side;
+    this.dungeonId = m.dungeon;
+    this.seed = m.seed;
+    this.vessels = m.vessels;
+    this.layoutNow = m.snap.L;
+    this.view = dungeonView(m.snap, m.vessels, this.layoutNow, null);
+    this.view.fighters.forEach((f) => { f.tx = f.x; f.ty = f.y; f.taim = f.aim; });
+    this.run = { online: true, phase: m.snap.ph, roomIndex: m.snap.ri, roomCount: this.layoutNow.n };
+    this.beginRunView();
+    this.enterRoomView(this.view, this.layoutNow);
+    if (this.app.active !== 'delve') toast('Your party has entered the dungeon. Open Delve to watch and call cards.', 5000);
+  }
+
+  beginRunView() {
+    this.result = null;
+    this.resultShown = false;
+    this.xpGiven = false;
+    this.manualUntil = 0;
+    this.pilotT = 1;
+    $('#dv-lobby').hidden = true;
+    $('#dv-run').hidden = false;
+    $('#dv-result').hidden = true;
+    $('#dv-boss').hidden = true;
+    $('#dv-title').hidden = true;
+    this.arena.opts.mine = this.side;
+    this.arena.resize();
+    this.buildParty();
+    this.buildCommands();
+    this.paintAuto();
+    this.arena.opts.cardNames = this.vessels.map((v) => (v.cards || []).map((c) => c.name));
+    this.arena.opts.cardSigils = this.vessels.map((v) => (v.cards || []).map((c) => c.sigil));
+    play('begin');
+  }
+
+  // A new room: point the renderer at it.
+  enterRoomView(world, layout) {
+    this.layoutNow = layout;
+    this.arena.setWorld(world);
+    this.arena.setRoom(this.dungeonId, layout, this.seed);
+    this.arena.fade = 1;
+    this.arena.fadeTo = 0;
+    this.buildRosary();
+    const boss = layout.kind === 'boss';
+    $('#dv-boss').hidden = true;
+    this.bossSide = -1;
+    if (!boss) this.callout(`Room ${layout.i + 1}`);
+  }
+
+  // ---------------------------------------------------------------- online updates
+
+  onSnap(m) {
+    if (!this.run?.online) return;
+    if (m.s.L) this.layoutNow = m.s.L;
+    const prevView = this.view;
+    const v = dungeonView(m.s, this.vessels, this.layoutNow, this.view);
+    if (v !== prevView) {
+      this.view = v;
+      v.fighters.forEach((f) => { f.tx = f.x; f.ty = f.y; f.taim = f.aim; });
+      this.enterRoomView(v, this.layoutNow);
+    } else {
+      const prev = v.fighters.map((f) => (f.tx !== undefined ? { x: f.x, y: f.y, aim: f.aim } : null));
+      v.fighters.forEach((f, i) => {
+        f.tx = f.x; f.ty = f.y; f.taim = f.aim;
+        const p = prev[i];
+        if (p && Math.hypot(f.tx - p.x, f.ty - p.y) < 140) { f.x = p.x; f.y = p.y; f.aim = p.aim; }
+      });
+    }
+    this.run.phase = m.s.ph;
+    if (m.e.length) {
+      const saved = v.fighters.map((f) => [f.x, f.y]);
+      v.fighters.forEach((f) => { if (f.tx !== undefined) { f.x = f.tx; f.y = f.ty; } });
+      this.arena.onEvents(m.e);
+      this.handleEvents(m.e);
+      v.fighters.forEach((f, i) => { [f.x, f.y] = saved[i]; });
+    }
+    const dt = Math.max(0, m.s.k - (this.lastK ?? m.s.k)) / 60;
+    this.lastK = m.s.k;
+    if (dt) this.autoTick(dt);
+  }
+
+  onOver(m) {
+    if (!this.run) return;
+    this.result = m.result;
+    if (!this.xpGiven) { this.xpGiven = true; this.lastXp = this.app.gainXp(m.result.xp || 0, 'delve'); }
+    if (this.app.active !== 'delve') {
+      toast(m.result.won ? `Your party cleared ${DUNGEON_BY_ID[m.result.dungeon].name}.` : `Your party fell in room ${m.result.rooms + 1}.`, 5000);
+    }
+    setTimeout(() => this.showResult(m.result), 1600);
+  }
+
+  // ---------------------------------------------------------------- events
+
+  handleEvents(events) {
+    for (const e of events) {
+      switch (e.type) {
+        case 'bossIntro': this.bossIntro(e); break;
+        case 'begin': if (!this.isBossRoom()) this.callout('Fight'); break;
+        case 'wave': if (e.index > 0) this.callout('More are coming', true); break;
+        case 'clear': this.callout(e.boss ? 'The boss falls' : 'Cleared'); this.buildRosary(); break;
+        case 'dark': this.callout('The candles gutter', true); break;
+        case 'bossPhase': this.flashBossBar(); break;
+        case 'end':
+          if (this.mode === 'local') {
+            this.result = e;
+            if (!this.xpGiven) { this.xpGiven = true; this.lastXp = this.app.gainXp(e.xp || 0, 'delve'); }
+            setTimeout(() => this.showResult(e), 1800);
+          }
+          break;
+      }
+    }
+  }
+
+  isBossRoom() { return this.layoutNow?.kind === 'boss'; }
+
+  bossIntro(e) {
+    const def = ALL[e.boss];
+    this.bossSide = e.who;
+    const card = $('#dv-title');
+    card.innerHTML = '';
+    card.append(el('small', { text: def.title }), el('h2', { text: def.name }), el('p', { text: def.line }));
+    card.hidden = false;
+    card.classList.remove('show'); void card.offsetWidth; card.classList.add('show');
+    clearTimeout(this.titleTimer);
+    this.titleTimer = setTimeout(() => { card.hidden = true; }, 3600);
+    const bar = $('#dv-boss');
+    bar.querySelector('b').textContent = def.name;
+    bar.querySelector('small').textContent = def.title;
+    const notches = bar.querySelector('.notches');
+    notches.innerHTML = '';
+    for (const ph of def.phases.slice(1)) notches.append(el('i', { style: `left:${ph.at * 100}%` }));
+    bar.hidden = false;
+  }
+
+  flashBossBar() {
+    const bar = $('#dv-boss');
+    bar.classList.remove('hit'); void bar.offsetWidth; bar.classList.add('hit');
+    this.callout('It grows furious', true);
+  }
+
+  callout(text, red = false) {
+    const c = $('#dv-callout');
+    c.textContent = text;
+    c.classList.remove('show', 'red');
+    if (!text) return;
+    void c.offsetWidth;
+    c.classList.add('show');
+    c.classList.toggle('red', red);
+  }
+
+  // ---------------------------------------------------------------- HUD
+
+  buildRosary() {
+    const host = $('#dv-rosary');
+    host.innerHTML = '';
+    const n = this.layoutNow?.n ?? this.run?.roomCount ?? 9;
+    const cur = this.layoutNow?.i ?? 0;
+    for (let i = 0; i < n; i++) {
+      const boss = i === n - 1;
+      const state = i < cur ? 'done' : i === cur ? 'now' : 'ahead';
+      host.append(el('li', { class: `bead ${state}${boss ? ' skull' : ''}`, title: boss ? 'The boss' : `Room ${i + 1}`, 'aria-label': boss ? `Boss room, ${state === 'now' ? 'you are here' : state === 'done' ? 'cleared' : 'ahead'}` : `Room ${i + 1}, ${state === 'now' ? 'you are here' : state === 'done' ? 'cleared' : 'ahead'}` }));
+    }
+  }
+
+  buildParty() {
+    const host = $('#dv-party');
+    host.innerHTML = '';
+    this.partyUnits = this.vessels.map((v, i) => {
+      const unit = el('div', { class: `dv-unit${i === this.side ? ' self' : ''}` },
+        el('span', { class: 'dv-portrait' }, portrait(v.look, v.loadout, 44, 44, { scale: 0.66, feet: -5, weapon: false })),
+        el('b', { text: v.name }),
+        el('div', { class: 'dv-hp' }, el('i')),
+        el('small', { class: 'dv-card' }));
+      host.append(unit);
+      return unit;
+    });
+  }
+
+  updateHud() {
+    const w = this.mode === 'local' ? this.run.world : this.view;
+    if (!w) return;
+    const n = this.vessels.length;
+    for (let i = 0; i < n; i++) {
+      const f = w.fighters[i], u = this.partyUnits[i];
+      if (!f || !u) continue;
+      const k = Math.max(0, f.hp) / (f.maxHp || MAX_HP);
+      u.querySelector('.dv-hp i').style.width = `${(k * 100).toFixed(1)}%`;
+      u.classList.toggle('down', f.st === 'dead');
+      u.classList.toggle('low', k < 0.3 && f.st !== 'dead');
+      const card = f.cmd >= 0 ? this.vessels[i].cards?.[f.cmd]?.name : null;
+      const txt = f.st === 'dead' ? 'Fallen, back next room' : card ? `Playing ${card}` : 'As usual';
+      const c = u.querySelector('.dv-card');
+      if (c.textContent !== txt) c.textContent = txt;
+    }
+    const phase = this.mode === 'local' ? this.run.phase : this.view.phase;
+    const left = this.mode === 'local' ? this.run.timeLeft : this.view.timeLeft;
+    const t = $('#dv-timer');
+    const dark = w.borderR < 5000;
+    t.textContent = phase === 'clear' || phase === 'travel' ? 'Cleared' : dark ? 'The dark is closing' : mmss(left);
+    t.classList.toggle('hurry', dark || left <= 10);
+    // Boss bar.
+    if (this.bossSide >= 0) {
+      const b = w.fighters[this.bossSide];
+      if (b) $('#dv-boss .bar > i').style.width = `${Math.max(0, b.hp / b.maxHp) * 100}%`;
+      if (b && b.st === 'dead') $('#dv-boss').hidden = true;
+    }
+    this.arena.opts.doorOpen = phase === 'clear' || phase === 'travel' || phase === 'end';
+    this.paintCommands();
+  }
+
+  // ---------------------------------------------------------------- cards
+
+  buildCommands() {
+    const host = $('#dv-commands');
+    host.innerHTML = '';
+    const cards = this.vessels[this.side].cards || [];
+    const all = [{ i: -1, name: 'Usual', sigil: null, key: '0', target: 'none' }, ...cards.slice(0, MAX_CARDS).map((c, i) => ({ i, name: c.name, sigil: c.sigil, target: cardTarget(c), key: String(i + 1) }))];
+    const mid = (all.length - 1) / 2;
+    all.forEach((c, n) => {
+      const b = el('button', {
+        type: 'button', class: `cmd${c.target === 'spot' ? ' needs-place' : ''}`, 'aria-pressed': 'false',
+        title: c.i < 0 ? 'Let it fight its usual way' : c.target === 'spot' ? `Call ${c.name}, then choose a spot` : `Call ${c.name}`,
+        style: `--tilt:${(n - mid) * 5}deg; --drop:${Math.abs(n - mid) * 7}px`,
+      },
+      tarotCanvas(60, 84, WISP, false, (ctx, size) => {
+        if (c.sigil) drawSigil(ctx, c.sigil, size * 0.95, BONE);
+        else { ctx.strokeStyle = BONE; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, 0, size * 0.28, 0, Math.PI * 2); ctx.stroke(); }
+      }),
+      el('span', { text: c.name }), el('kbd', { text: c.key }));
+      b.addEventListener('click', () => this.pick(c.i, false));
+      b.dataset.card = c.i;
+      host.append(b);
+    });
+  }
+
+  activeCard() {
+    const w = this.mode === 'local' ? this.run?.world : this.view;
+    return w?.fighters[this.side]?.cmd ?? -1;
+  }
+
+  pick(i, fromKey) {
+    if (!this.run || this.result) return;
+    this.manualUntil = performance.now() + 8000;
+    this.paintAuto();
+    const card = this.vessels[this.side].cards?.[i];
+    if (i >= 0 && needsSpot(card)) {
+      if (fromKey && this.pointer) { this.stopTargeting(); this.command(i, this.pointer); return; }
+      if (this.targeting?.card === i) { this.stopTargeting(); return; }
+      this.targeting = { card: i };
+      $('#dv-run').classList.add('targeting');
+      $('#dv-hint').innerHTML = `Choose where to <b>${card.name}</b>: click the floor. Esc cancels.`;
+      play('pick');
+      return;
+    }
+    this.stopTargeting();
+    this.command(i === this.activeCard() ? -1 : i);
+  }
+
+  stopTargeting() {
+    this.targeting = null;
+    this.arena.opts.ghostMark = null;
+    $('#dv-run').classList.remove('targeting');
+  }
+
+  command(i, at = null) {
+    if (!this.run || this.result) return;
+    if (this.mode === 'local') this.run.setCommand(this.side, i, at?.x, at?.y);
+    else {
+      this.send({ t: 'dcmd', card: i, x: at?.x, y: at?.y });
+      const f = this.view.fighters[this.side];
+      f.cmd = i;
+      const t = cardTarget(this.vessels[this.side].cards?.[i]);
+      if (at && t === 'spot') f.mark = { x: at.x, y: at.y };
+      else if (i < 0 || t === 'none') f.mark = null;
+    }
+    play(at ? 'mark' : 'card');
+    this.paintCommands();
+  }
+
+  paintCommands() {
+    const cur = this.activeCard();
+    for (const b of $('#dv-commands').children) {
+      const on = +b.dataset.card === cur;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    }
+  }
+
+  setAuto(on) {
+    this.s.settings.autoPlay = on;
+    this.app.save(true);
+    this.manualUntil = 0;
+    this.paintAuto();
+  }
+
+  paintAuto(note) {
+    const b = $('#dv-auto'), on = this.s.settings.autoPlay !== false;
+    b.setAttribute('aria-pressed', String(on));
+    b.querySelector('b').textContent = on ? 'on' : 'off';
+    const held = on && performance.now() < (this.manualUntil || 0);
+    b.querySelector('small').textContent = !on ? 'You call the cards' : held ? 'Paused while you play' : note || 'It calls the cards';
+  }
+
+  // Auto cards (yours, if on) and the house rivals' cards in a local run.
+  autoTick(dt) {
+    if (!this.run || this.result) return;
+    const w = this.mode === 'local' ? this.run.world : this.view;
+    const phase = this.mode === 'local' ? this.run.phase : this.view.phase;
+    if (phase !== 'fight') return;
+    this.pilotT -= dt;
+    if (this.pilotT > 0) return;
+    this.pilotT = 1.5;
+    if (this.s.settings.autoPlay !== false && performance.now() > (this.manualUntil || 0)) {
+      const d = dungeonCardPick(w, this.side, this.vessels[this.side]);
+      if (d) { this.command(d.card); this.paintAuto(`Called ${d.card < 0 ? 'Usual' : this.vessels[this.side].cards[d.card].name}`); }
+    }
+    if (this.mode === 'local') {
+      this.vessels.forEach((v, i) => {
+        if (!v.bot) return;
+        const d = dungeonCardPick(w, i, v);
+        if (d) this.run.setCommand(i, d.card);
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------- input
+
+  groundAt(e) {
+    const r = $('#dv-canvas').getBoundingClientRect();
+    return this.arena.unproject(e.clientX - r.left, e.clientY - r.top);
+  }
+  onPointer(e) {
+    if (!this.run || $('#dv-run').hidden) return;
+    this.pointer = this.groundAt(e);
+    if (this.targeting) {
+      const c = this.vessels[this.side].cards[this.targeting.card];
+      this.arena.opts.ghostMark = { ...this.pointer, side: this.side, sigil: c.sigil, name: c.name };
+    }
+  }
+  onGroundClick(e) {
+    if (!this.run || this.result || $('#dv-run').hidden) return;
+    const at = this.groundAt(e);
+    this.manualUntil = performance.now() + 8000;
+    if (this.targeting) { const c = this.targeting.card; this.stopTargeting(); this.command(c, at); return; }
+    const cur = this.activeCard();
+    if (cur >= 0 && needsSpot(this.vessels[this.side].cards[cur])) this.command(cur, at);
+  }
+  onKey(e) {
+    if (this.app.active !== 'delve' || !this.run || $('#dv-run').hidden || e.target.tagName === 'INPUT') return;
+    if (e.key === 'Escape' && this.targeting) { this.stopTargeting(); return; }
+    if (e.key >= '1' && e.key <= '4') { const i = +e.key - 1; if (i < (this.vessels[this.side].cards?.length || 0)) this.pick(i, true); }
+    else if (e.key === '0' || e.key === '`') this.pick(-1, true);
+  }
+
+  // ---------------------------------------------------------------- results
+
+  showResult(r) {
+    if (this.resultShown || !this.run) return;
+    this.resultShown = true;
+    const D = DUNGEON_BY_ID[r.dungeon];
+    const boss = ALL[r.boss];
+    play(r.won ? 'win' : 'lose');
+    const why = r.won
+      ? `The party cleared all ${r.total - 1} rooms of ${D.name} and felled ${boss.name}.`
+      : r.reachedBoss ? `${boss.name} broke the party in the final room.` : `The party fell in room ${r.rooms + 1} of ${r.total - 1}.`;
+    const order = this.vessels.map((_, i) => i);
+    const row = (label, f) => [el('span', { text: label }), ...order.map((i) => el('b', { text: String(f(r.stats[i])) }))];
+    const box = el('div', { class: 'result-box frame' },
+      el('h2', { class: r.won ? 'win' : 'lose', text: r.won ? 'Cleansed' : 'Fallen' }),
+      el('p', { class: 'why', text: why }),
+      el('p', { class: 'xp-gain', html: `<b>+${this.lastXp || r.xp || 0} XP</b>, ${r.rooms} ${r.rooms === 1 ? 'room' : 'rooms'} cleared in ${mmss(r.time)}` }),
+      el('div', { class: 'result-table', style: `grid-template-columns: 1fr repeat(${order.length}, auto)` },
+        el('span', { class: 'h' }), ...order.map((i) => el('b', { class: `h ally${i === this.side ? ' me' : ''}`, text: this.vessels[i].name })),
+        ...row('Damage dealt', (x) => Math.round(x.dealt)),
+        ...row('Monsters slain', (x) => x.kos),
+        ...row('Times fallen', (x) => x.downs),
+        ...row('Hearts picked up', (x) => x.hearts),
+      ),
+    );
+    const buttons = el('div', { class: 'row' });
+    const again = el('button', { type: 'button', class: 'btn btn-primary', text: 'Descend again' });
+    again.addEventListener('click', () => { this.endRunView(); this.descend(); });
+    const back = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Back to the circle' });
+    back.addEventListener('click', () => this.endRunView());
+    if (this.mode === 'local' || this.party?.leader) buttons.append(again);
+    buttons.append(back);
+    box.append(buttons);
+    const host = $('#dv-result');
+    host.innerHTML = '';
+    host.append(box);
+    host.hidden = false;
+  }
+
+  leaveRun() {
+    if (this.mode === 'online') this.send({ t: 'dleave' });
+    this.endRunView();
+  }
+
+  endRunView() {
+    this.run = null;
+    this.view = null;
+    this.mode = null;
+    this.result = null;
+    this.stopTargeting();
+    $('#dv-run').hidden = true;
+    $('#dv-result').hidden = true;
+    this.renderLobby();
+  }
+
+  // ---------------------------------------------------------------- frame
+
+  get fps() { return this.run && !$('#dv-run').hidden ? 60 : 30; }
+
+  frame(dt) {
+    if (!this.run) {
+      if (this.previewWorld) {
+        this.previewWorld.time += dt;
+        this.arena.frame(dt);
+      }
+      return;
+    }
+    if (this.mode === 'local') {
+      const before = this.run.roomIndex;
+      const events = this.run.update(dt, []);
+      if (this.run.roomIndex !== before) this.enterRoomView(this.run.world, this.run.layout());
+      this.arena.onEvents(events);
+      this.handleEvents(events);
+      this.autoTick(dt);
+    } else if (this.view) {
+      const k = Math.min(1, dt * 18);
+      for (const f of this.view.fighters) {
+        if (f.tx === undefined) continue;
+        f.x += (f.tx - f.x) * k;
+        f.y += (f.ty - f.y) * k;
+        f.aim = lerpAngle(f.aim, f.taim, k);
+      }
+    }
+    this.updateHud();
+    this.arena.frame(dt);
+  }
+
+  resize() { this.arena.resize(); }
+}
+
+// A dungeon's door card: an arch opening onto its boss's silhouette.
+function drawDoorArt(ctx, size, D, open) {
+  const w = size * 0.62, h = size * 0.9;
+  ctx.save();
+  ctx.translate(0, size * 0.08);
+  const arch = new Path2D();
+  arch.moveTo(-w / 2, h / 2); arch.lineTo(-w / 2, -h * 0.1); arch.quadraticCurveTo(0, -h * 0.75, w / 2, -h * 0.1); arch.lineTo(w / 2, h / 2); arch.closePath();
+  const g = ctx.createLinearGradient(0, -h * 0.5, 0, h * 0.5);
+  g.addColorStop(0, open ? D.flame : '#4a3a50');
+  g.addColorStop(1, '#120d17');
+  ctx.fillStyle = g;
+  ctx.fill(arch);
+  ctx.save();
+  ctx.clip(arch);
+  if (open) {
+    const boss = D.bosses[0];
+    const p = idleCreaturePose(0.6, -1);
+    ctx.translate(0, h * 0.5);
+    const k = size / 170;
+    ctx.scale(k, k);
+    ctx.globalAlpha = 0.95;
+    drawCreature(ctx, boss, p, 1.6);
+  }
+  ctx.restore();
+  ctx.strokeStyle = open ? BONE : '#6a5a70';
+  ctx.lineWidth = 2;
+  ctx.stroke(arch);
+  if (!open) {
+    ctx.strokeStyle = '#8a7a90'; ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.arc(0, h * 0.05, size * 0.09, Math.PI, 0); ctx.stroke();
+    ctx.fillStyle = '#8a7a90'; ctx.fillRect(-size * 0.12, h * 0.05, size * 0.24, size * 0.18);
+  }
+  ctx.restore();
+}

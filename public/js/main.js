@@ -12,6 +12,7 @@ import { unlockName } from './ui/names.js';
 import { DraftScreen } from './ui/draft.js';
 import { TrainScreen } from './ui/train.js';
 import { FightScreen } from './ui/fight.js';
+import { DelveScreen } from './ui/delve.js';
 import { $, $$, toast, fmt } from './ui/widgets.js';
 
 await initAccount();
@@ -83,6 +84,7 @@ const screens = {
   draft: new DraftScreen(app),
   train: new TrainScreen(app),
   fight: new FightScreen(app),
+  delve: new DelveScreen(app),
 };
 for (const s of Object.values(screens)) {
   if (s.arena && reduceMotion) s.arena.opts.shake = 0.25;
@@ -130,7 +132,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveS
 app.refreshChip();
 route();
 // Handy for poking at the game from the browser console.
-globalThis.relay = { app, screens };
+globalThis.skirry = { app, screens };
 
 // Each screen says how often it needs drawing; frames in between are skipped.
 let last = performance.now();

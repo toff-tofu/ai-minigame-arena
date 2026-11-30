@@ -5,6 +5,7 @@
 import { BODY_R, ARENA_R, SPIRIT_MAX, MAX_CARDS } from './constants.js';
 import { closestOnSegment, foeOf, spellCost } from './sim.js';
 import { applyRules } from './rules.js';
+import { makeRng } from './rng.js';
 
 export const SENSES = [
   { key: 'bias', label: 'Always on', group: 'self' },
@@ -17,13 +18,13 @@ export const SENSES = [
   { key: 'driftF', label: 'I drift ahead', group: 'self' },
   { key: 'driftR', label: 'I drift right', group: 'self' },
   { key: 'foeSwing', label: 'Foe is swinging at me', group: 'foe' },
-  { key: 'foeRoll', label: 'Foe is rolling', group: 'foe' },
+  { key: 'foeRoll', label: 'Foe is dashing', group: 'foe' },
   { key: 'foeCast', label: 'Foe is casting', group: 'foe' },
   { key: 'dangerF', label: 'Danger is ahead', group: 'world' },
   { key: 'dangerR', label: 'Danger is to the right', group: 'world' },
   { key: 'dangerNear', label: 'Danger is close', group: 'world' },
   { key: 'swingReady', label: 'I can swing', group: 'self' },
-  { key: 'rollReady', label: 'I can roll', group: 'self' },
+  { key: 'rollReady', label: 'I am staggered', group: 'self' },
   { key: 'spellReady', label: 'I can cast', group: 'self' },
   { key: 'spirit', label: 'My spirit', group: 'self' },
   { key: 'health', label: 'My health', group: 'self' },
@@ -66,29 +67,35 @@ export const ACTIONS = [
   { key: 'fwd', label: 'Step forward' },
   { key: 'side', label: 'Step right' },
   { key: 'swing', label: 'Swing' },
-  { key: 'roll', label: 'Roll' },
+  { key: 'roll', label: 'Unused' },
   { key: 'cast', label: 'Cast' },
 ];
 
 export const N_IN = SENSES.length;
 export const N_OUT = ACTIONS.length;
-export const HIDDEN = [32, 24];
+// A funnel: the first tier is widest and takes in every sense, each later
+// tier is narrower and boils that down further before the action heads.
+export const HIDDEN = [48, 32, 24];
 export const LAYERS = [N_IN, ...HIDDEN, N_OUT];
+// Tiers after the first also pass their input straight through (a residual
+// skip into the first nOut units), so a deeper tier starts out refining what
+// the tier below already thinks instead of scrambling it.
+const SKIP_FROM = 2;
 
-// Parameter layout: shared hidden layers (W1, b1, W2, b2), then one output head
+// Parameter layout: shared hidden layers (W, b per tier), then one output head
 // per command slot (no card, card 1..4), then the reflex grid R[sense][action].
 // Each strategy card gets its own head so learning a card cannot overwrite the
 // vessel's usual behavior; all heads share what the hidden layers perceive.
 export const HEADS = MAX_CARDS + 1;
-function computeLayout() {
+function computeLayout(layers_) {
   const layers = [];
   let off = 0;
-  for (let l = 0; l < LAYERS.length - 2; l++) {
-    const nIn = LAYERS[l], nOut = LAYERS[l + 1];
-    layers.push({ w: off, b: off + nIn * nOut, nIn, nOut });
+  for (let l = 0; l < layers_.length - 2; l++) {
+    const nIn = layers_[l], nOut = layers_[l + 1];
+    layers.push({ w: off, b: off + nIn * nOut, nIn, nOut, skip: l >= SKIP_FROM && nOut <= nIn });
     off += nIn * nOut + nOut;
   }
-  const nIn = LAYERS[LAYERS.length - 2];
+  const nIn = layers_[layers_.length - 2];
   const heads = [];
   for (let h = 0; h < HEADS; h++) {
     heads.push({ w: off, b: off + nIn * N_OUT, nIn, nOut: N_OUT, start: off, end: off + nIn * N_OUT + N_OUT });
@@ -98,8 +105,12 @@ function computeLayout() {
   off += N_IN * N_OUT;
   return { layers, heads, reflex, total: off };
 }
-export const LAYOUT = computeLayout();
+export const LAYOUT = computeLayout(LAYERS);
 export const PARAM_COUNT = LAYOUT.total;
+
+// The first mind format: two tiers of 32 and 24. Saved minds in that shape are
+// grown into the new one on load without changing what they do.
+const V1 = computeLayout([N_IN, 32, 24, N_OUT]);
 
 export const reflexIndex = (sense, action) => LAYOUT.reflex + sense * N_OUT + action;
 
@@ -119,18 +130,65 @@ export function unusedMask(usedHeads) {
   return m;
 }
 
+// Wider tiers get proportionally smaller starting weights so every tier starts
+// with a similar spread of activity; skip tiers start gentler still.
+function initLayer(p, L, rng, gain) {
+  const s = gain / Math.sqrt(L.nIn);
+  for (let i = 0; i < L.nIn * L.nOut; i++) p[L.w + i] = rng.gauss() * s;
+  for (let i = 0; i < L.nOut; i++) p[L.b + i] = rng.gauss() * 0.1;
+}
+
 export function createMind(rng) {
   const p = new Float32Array(PARAM_COUNT);
-  for (const L of LAYOUT.layers) {
-    const s = 1.1 / Math.sqrt(L.nIn);
-    for (let i = 0; i < L.nIn * L.nOut; i++) p[L.w + i] = rng.gauss() * s;
-    for (let i = 0; i < L.nOut; i++) p[L.b + i] = rng.gauss() * 0.1;
-  }
-  const H = LAYOUT.heads[0], s = 0.6 / Math.sqrt(H.nIn);
-  for (let i = 0; i < H.nIn * H.nOut; i++) p[H.w + i] = rng.gauss() * s;
-  for (let i = 0; i < H.nOut; i++) p[H.b + i] = rng.gauss() * 0.1;
+  for (const L of LAYOUT.layers) initLayer(p, L, rng, L.skip ? 0.5 : 1.1);
+  initLayer(p, LAYOUT.heads[0], rng, 0.6);
   for (let h = 1; h < HEADS; h++) copyHead(p, 0, h);
   for (let i = 0; i < N_IN * N_OUT; i++) p[LAYOUT.reflex + i] = rng.gauss() * 0.12;
+  return p;
+}
+
+// Where each first-format parameter lands in the current layout. Old tier 1
+// becomes the first 32 units of the new tier 1, old tier 2 the first 24 of the
+// new tier 2; heads and reflexes keep their shape.
+const V1_INDEX = (() => {
+  const map = new Int32Array(V1.total);
+  const [n1, n2] = LAYOUT.layers, [o1, o2] = V1.layers;
+  for (const [o, n] of [[o1, n1], [o2, n2]]) {
+    for (let j = 0; j < o.nOut; j++) {
+      for (let i = 0; i < o.nIn; i++) map[o.w + j * o.nIn + i] = n.w + j * n.nIn + i;
+      map[o.b + j] = n.b + j;
+    }
+  }
+  for (let k = V1.heads[0].start; k < V1.total; k++) map[k] = k - V1.heads[0].start + LAYOUT.heads[0].start;
+  return map;
+})();
+
+// Grow a first-format mind into the current one so it acts exactly as before:
+// old weights land in their new places, the new skip tier starts silent and
+// passes tier 2 through untouched, and new units get small random input
+// weights (seeded from the mind itself, so every machine grows it the same
+// way) but no outgoing weight, so they are free for further training to use.
+export function migrateV1(old) {
+  const p = new Float32Array(PARAM_COUNT);
+  let h = 2166136261;
+  for (let i = 0; i < old.length; i += 7) h = Math.imul(h ^ ((old[i] * 1e6) | 0), 16777619);
+  const rng = makeRng(h >>> 0);
+  const [n1, n2, n3] = LAYOUT.layers;
+  initLayer(p, n1, rng, 0.5);
+  initLayer(p, n2, rng, 0.5);
+  // New tier 1 units must not reach the old tier 2 units yet.
+  for (let j = 0; j < V1.layers[1].nOut; j++) p.fill(0, n2.w + j * n2.nIn + V1.layers[0].nOut, n2.w + (j + 1) * n2.nIn);
+  p.fill(0, n3.w, n3.b + n3.nOut);
+  for (let k = 0; k < old.length; k++) p[V1_INDEX[k]] = old[k];
+  return p;
+}
+
+// Grow the trainer's running averages the same way, so training carries on
+// smoothly instead of starting over with full-size jolts. New parameters get
+// `fill` (for the squared-step average, the typical old value).
+export function growMoments(old, fill = 0) {
+  const p = new Float32Array(PARAM_COUNT).fill(fill);
+  for (let k = 0; k < old.length; k++) p[V1_INDEX[k]] = old[k];
   return p;
 }
 
@@ -157,7 +215,7 @@ export function makeBrain(params) {
             // Reflexes add a direct sense-to-action path.
             for (let i = 0; i < N_IN; i++) s += p[LAYOUT.reflex + i * N_OUT + j] * input[i];
           }
-          y[j] = Math.tanh(s);
+          y[j] = L.skip ? x[j] + Math.tanh(s) : Math.tanh(s);
         }
       }
       return acts[acts.length - 1];
@@ -197,7 +255,7 @@ export function sense(world, side, mem, out) {
   // Is the foe's swing aimed at me?
   const facing = (-dx * Math.cos(o.aim) - dy * Math.sin(o.aim)) / d;
   out[9] = o.st === 'attack' && o.atk.phase < 2 ? clamp(facing * 1.5, 0, 1) * clamp(1.5 - d / 200, 0, 1) : 0;
-  out[10] = o.st === 'roll' || o.st === 'dash' ? 1 : 0;
+  out[10] = o.st === 'dash' ? 1 : 0;
   out[11] = o.st === 'cast' && o.cast.phase === 0 ? 1 : 0;
 
   // The most urgent danger: an enemy bloom mark or a charging beam's line.
@@ -214,6 +272,24 @@ export function sense(world, side, mem, out) {
     const p = clamp(1 - (ed - BODY_R) / 160, 0, 1);
     if (p > best) { best = p; hx = ex; hy = ey; }
   }
+  // Dungeon dangers: monster telegraphs, bolts and traps (circles or lines).
+  if (world.dangers) {
+    for (const h of world.dangers) {
+      if (h.team === f.team) continue;
+      let ex, ey, hr = h.r;
+      if (h.ring !== undefined) {
+        // An expanding ring: only its front matters, and only from outside it.
+        const cx = f.x - h.x, cy = f.y - h.y, cd = Math.hypot(cx, cy) || 1;
+        if (cd < h.ring) continue;
+        const rm = (h.r + h.ring) / 2;
+        ex = h.x + cx / cd * rm - f.x; ey = h.y + cy / cd * rm - f.y; hr = (h.r - h.ring) / 2;
+      } else if (h.x2 !== undefined) { closestOnSegment(f.x, f.y, h.x, h.y, h.x2, h.y2, tmp); ex = tmp.x - f.x; ey = tmp.y - f.y; }
+      else { ex = h.x - f.x; ey = h.y - f.y; }
+      const ed = Math.hypot(ex, ey);
+      const p = clamp(1 - (ed - hr) / 140, 0, 1) * h.k;
+      if (p > best) { best = p; hx = ex || 0.01; hy = ey; }
+    }
+  }
   if (o.st === 'cast' && o.cast.phase === 0 && (o.loadout.spell === 'blast' || o.loadout.spell === 'grasp')) {
     const ax = Math.cos(o.aim), ay = Math.sin(o.aim);
     const t = clamp((f.x - o.x) * ax + (f.y - o.y) * ay, 0, o.spell.length + 30);
@@ -228,7 +304,7 @@ export function sense(world, side, mem, out) {
   out[14] = best;
 
   out[15] = f.st === 'free' || (f.st === 'attack' && f.atk.phase === 2) ? 1 : 0;
-  out[16] = f.rollCd <= 0 && (f.st === 'free' || f.st === 'attack') ? 1 : 0;
+  out[16] = f.st === 'hurt' ? 1 : 0;
   out[17] = f.spirit >= spellCost(f) && f.spellCd <= 0 ? 1 : 0;
   out[18] = f.spirit / SPIRIT_MAX;
   out[19] = f.hp / f.maxHp;
@@ -302,7 +378,7 @@ export function decode(outputs, act) {
   act.mf = outputs[1];
   act.mr = outputs[2];
   act.attack = outputs[3] > 0;
-  act.roll = outputs[4] > 0;
+  act.roll = false; // output 4 is kept so saved minds still load, but nothing rolls
   act.cast = outputs[5] > 0;
   act.mx = undefined;
   act.my = undefined;
@@ -345,7 +421,10 @@ export function encodeParams(p) {
   return btoa(s);
 }
 
-export function decodeParams(b64) {
+// A first-format mind is grown into the new shape. Pass grow = false for
+// arrays that are not weights (optimizer state): they come back in their old
+// shape for growMoments, so check the length.
+export function decodeParams(b64, grow = true) {
   let bytes;
   if (typeof Buffer !== 'undefined') bytes = new Uint8Array(Buffer.from(b64, 'base64'));
   else {
@@ -353,12 +432,14 @@ export function decodeParams(b64) {
     bytes = new Uint8Array(s.length);
     for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
   }
-  if (bytes.length !== PARAM_COUNT * 4) return null;
-  const p = new Float32Array(PARAM_COUNT);
+  const n = bytes.length / 4;
+  if (n !== PARAM_COUNT && n !== V1.total) return null;
+  let p = new Float32Array(n);
   new Uint8Array(p.buffer).set(bytes);
   for (let i = 0; i < p.length; i++) {
     if (!Number.isFinite(p[i])) return null;
     if (p[i] > 8) p[i] = 8; else if (p[i] < -8) p[i] = -8;
   }
+  if (n === V1.total && grow) p = migrateV1(p);
   return p;
 }

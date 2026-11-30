@@ -1,12 +1,13 @@
 // Saves the vessel slots and the progress shared by all of them.
 
 import { DEFAULT_LOOK, DEFAULT_LOADOUT, DEFAULT_PRAISE, CARD_TEMPLATES, MAX_CARDS, LOOK, WEAPONS, SPELLS, CLOAKS, ARENAS, cardTarget, cleanRules } from './sim/constants.js';
-import { createMind, encodeParams, decodeParams, PARAM_COUNT, copyHead } from './sim/brain.js';
+import { createMind, encodeParams, decodeParams, PARAM_COUNT, growMoments, copyHead } from './sim/brain.js';
 import { DEFAULT_SETTINGS, makeOptimizer } from './sim/es.js';
 import { PARTNER_ORDER } from './sim/partners.js';
 import { makeRng } from './sim/rng.js';
 
-export const SAVE_KEY = 'relay.save.v1';
+export const SAVE_KEY = 'skirry.save.v1';
+const OLD_KEY = 'relay.save.v1'; // saves from before the game was renamed
 export const MAX_VESSELS = 12;
 const NAMES = ['Mossy', 'Bramble', 'Wick', 'Thimble', 'Sorrel', 'Pip', 'Juniper', 'Nettle', 'Clove', 'Ember', 'Fennel', 'Tansy'];
 
@@ -40,14 +41,19 @@ function encodeOpt(o) {
   return { m: encodeParams(o.m), v: encodeParams(o.v), t: o.t };
 }
 function decodeOpt(o) {
-  const m = readParams(o?.m), v = readParams(o?.v);
-  if (!m || !v) return makeOptimizer(PARAM_COUNT);
+  let m = readParams(o?.m, false), v = readParams(o?.v, false);
+  if (!m || !v || m.length !== v.length) return makeOptimizer(PARAM_COUNT);
+  // Optimizer state from an older mind format grows with the mind it belongs to.
+  if (m.length !== PARAM_COUNT) {
+    const typical = Float32Array.from(v).sort()[v.length >> 1];
+    m = growMoments(m, 0); v = growMoments(v, typical);
+  }
   return { m, v, t: o.t || 0 };
 }
 
-function readParams(value) {
+function readParams(value, grow = true) {
   if (typeof value !== 'string') return null;
-  try { return decodeParams(value); } catch { return null; }
+  try { return decodeParams(value, grow); } catch { return null; }
 }
 
 function readVessel(raw, legacyArena) {
@@ -103,7 +109,7 @@ function readLegacyEcho(echo, arena) {
 
 export function loadState() {
   let raw = null;
-  try { raw = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch { raw = null; }
+  try { raw = JSON.parse(localStorage.getItem(SAVE_KEY) || localStorage.getItem(OLD_KEY) || 'null'); } catch { raw = null; }
   const { arena, ...settings } = raw?.settings || {};
   let activeSlot = 0;
   const slots = [];

@@ -2,7 +2,7 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "relay",
+      "name": "skirry",
       "runtimeExecutable": "node",
       "runtimeArgs": ["server/server.js"],
       "port": 4173

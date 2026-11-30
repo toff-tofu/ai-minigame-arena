@@ -6,7 +6,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeRng } from '../public/js/sim/rng.js';
-import { createMind, encodeParams, decodeParams, PARAM_COUNT, copyHead, LAYOUT } from '../public/js/sim/brain.js';
+import { createMind, encodeParams, decodeParams, PARAM_COUNT, copyHead, LAYOUT, makeBrain, N_IN, N_OUT, HEADS } from '../public/js/sim/brain.js';
 import { runEpisode, readSkills } from '../public/js/sim/episode.js';
 import { makeOptimizer, trainRound, DEFAULT_SETTINGS, centeredRanks } from '../public/js/sim/es.js';
 import { Match } from '../public/js/sim/match.js';
@@ -29,6 +29,42 @@ test('weights survive encoding for the network', () => {
   assert.equal(back.length, PARAM_COUNT);
   assert.deepEqual(Array.from(back), Array.from(p));
   assert.equal(decodeParams('AAAA'), null);
+});
+
+test('a mind saved in the first format grows into the new one and acts the same', () => {
+  // The first format: senses -> 32 -> 24 -> five heads of 6, plus reflexes.
+  const sizes = [N_IN, 32, 24], rng = makeRng(9);
+  const n = N_IN * 32 + 32 + 32 * 24 + 24 + HEADS * (24 * N_OUT + N_OUT) + N_IN * N_OUT;
+  const old = Float32Array.from({ length: n }, () => rng.gauss() * 0.4);
+  const oldForward = (x, head) => {
+    let off = 0, a = x;
+    for (let l = 0; l < 2; l++) {
+      const nIn = sizes[l], nOut = sizes[l + 1], y = new Float32Array(nOut);
+      for (let j = 0; j < nOut; j++) {
+        let s = old[off + nIn * nOut + j];
+        for (let i = 0; i < nIn; i++) s += old[off + j * nIn + i] * a[i];
+        y[j] = Math.tanh(s);
+      }
+      off += nIn * nOut + nOut; a = y;
+    }
+    const h = off + head * (24 * N_OUT + N_OUT), reflex = off + HEADS * (24 * N_OUT + N_OUT);
+    return Array.from({ length: N_OUT }, (_, j) => {
+      let s = old[h + 24 * N_OUT + j];
+      for (let i = 0; i < 24; i++) s += old[h + j * 24 + i] * a[i];
+      for (let i = 0; i < N_IN; i++) s += old[reflex + i * N_OUT + j] * x[i];
+      return Math.tanh(s);
+    });
+  };
+  const grown = decodeParams(encodeParams(old));
+  assert.equal(grown.length, PARAM_COUNT);
+  assert.deepEqual(Array.from(decodeParams(encodeParams(old))), Array.from(grown), 'grows the same way every time');
+  assert.equal(decodeParams(encodeParams(old), false).length, n, 'optimizer state is left for growMoments');
+  const brain = makeBrain(grown), x = new Float32Array(N_IN);
+  for (let t = 0; t < 200; t++) {
+    for (let i = 0; i < N_IN; i++) x[i] = rng.gauss();
+    const head = t % HEADS, want = oldForward(x, head), got = brain.forward(x, head);
+    for (let j = 0; j < N_OUT; j++) assert.ok(Math.abs(want[j] - got[j]) < 1e-5, `output ${j} matches`);
+  }
 });
 
 test('a new card head starts as a copy of the usual head', () => {
@@ -69,7 +105,7 @@ test('a deathmatch always ends', () => {
 
 test('two players can find each other and fight online', async () => {
   const port = 4300 + Math.floor(Math.random() * 500);
-  const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', RELAY_DATA: mkdtempSync(join(tmpdir(), 'relay-')) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', SKIRRY_DATA: mkdtempSync(join(tmpdir(), 'skirry-')) }, stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     await new Promise((resolve, reject) => {
       server.stdout.on('data', (d) => { if (String(d).includes('running')) resolve(); });
@@ -163,7 +199,7 @@ test('cloaks change the numbers they promise', () => {
 
 test('a party of two finds another pair online', async () => {
   const port = 4900 + Math.floor(Math.random() * 400);
-  const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', RELAY_DATA: mkdtempSync(join(tmpdir(), 'relay-')) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', SKIRRY_DATA: mkdtempSync(join(tmpdir(), 'skirry-')) }, stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     await new Promise((resolve, reject) => {
       server.stdout.on('data', (d) => { if (String(d).includes('running')) resolve(); });
@@ -215,7 +251,7 @@ test('autoplay picks one of its own cards by imagining ahead', () => {
 
 test('nobody fights themselves, and house rivals fill in unrated', async () => {
   const port = 5400 + Math.floor(Math.random() * 400);
-  const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', RELAY_DATA: mkdtempSync(join(tmpdir(), 'relay-')), RELAY_BOT_AFTER: '3' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', SKIRRY_DATA: mkdtempSync(join(tmpdir(), 'skirry-')), SKIRRY_BOT_AFTER: '3' }, stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     await new Promise((resolve, reject) => {
       server.stdout.on('data', (d) => { if (String(d).includes('running')) resolve(); });
@@ -259,7 +295,7 @@ test('nobody fights themselves, and house rivals fill in unrated', async () => {
 
 test('beating the same player again is worth less', async () => {
   const port = 5800 + Math.floor(Math.random() * 400);
-  const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', RELAY_DATA: mkdtempSync(join(tmpdir(), 'relay-')), RELAY_BOT_AFTER: '600' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', SKIRRY_DATA: mkdtempSync(join(tmpdir(), 'skirry-')), SKIRRY_BOT_AFTER: '600' }, stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     await new Promise((resolve, reject) => {
       server.stdout.on('data', (d) => { if (String(d).includes('running')) resolve(); });
