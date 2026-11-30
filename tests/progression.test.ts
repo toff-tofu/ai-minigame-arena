@@ -70,3 +70,19 @@ test("benchmarks use distinct playable openings and test the bot in both seats",
   assert.equal(report.score, 0);
   assert.ok(report.first >= 0 && report.first <= 100 && report.second >= 0 && report.second <= 100);
 });
+
+test("higher tiers block a Four in a Row threat that one-ply search misses", async () => {
+  const { searchTier } = await import("../src/ai/game-policy.ts");
+  const rules = games.fourWide;
+  const position = [41, 35, 40, 36, 34, 37].reduce(
+    (state, move) => rules.apply(state, move), rules.start(0));
+  function choose(points: number) {
+    const search = searchTier("fourWide", position, [3, 1], points, 1, 0);
+    let step = search.next();
+    while (!step.done) step = search.next();
+    return step.value;
+  }
+  assert.notEqual(choose(0), 38);
+  assert.equal(choose(100), 38);
+  assert.equal(choose(900), 38);
+});

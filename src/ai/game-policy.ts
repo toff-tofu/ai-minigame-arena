@@ -97,32 +97,56 @@ export function* searchTier(game: GameId, position: Position, weights: Weights, 
     yield* legal;
     return legal[Math.floor(sample * legal.length)];
   }
+  if (!legal.length) return -1;
   const player = position.active;
-  let budget = 0;
-  function evaluateNode(state: Position, depth: number, alpha: number, beta: number): number {
+  const candidates = legal.map((move) => ({ move, state: rules.apply(position, move), rating: 0 }));
+  let budget = Math.max(legal.length, tier * tier * 24 * legal.length);
+  const cache = new Map<string, { value: number; bound: "exact" | "lower" | "upper" }>();
+  function evaluateNode(state: Position, depth: number, alpha: number, beta: number): number | undefined {
+    if (budget-- <= 0) return;
     if (state.outcome !== "playing") return state.outcome === "draw" ? 0 :
       state.outcome === player ? 1000 + depth : -1000 - depth;
-    if (!depth || --budget < 0) {
+    if (!depth) {
       return tierFeatures(game, state, player).slice(0, tier)
         .reduce((total, feature, i) => total + feature * (weights[i] ?? 0), 0);
     }
+    const key = `${depth}:${state.active}:${state.cells.join(",")}`;
+    const saved = cache.get(key);
+    const lower = alpha;
+    const upper = beta;
+    if (saved) {
+      if (saved.bound === "exact" || (saved.bound === "lower" && saved.value >= beta) ||
+          (saved.bound === "upper" && saved.value <= alpha)) return saved.value;
+    }
+
     const maximizing = state.active === player;
     let best = maximizing ? -Infinity : Infinity;
     for (const move of rules.legal(state)) {
       const value = evaluateNode(rules.apply(state, move), depth - 1, alpha, beta);
+      if (value === undefined) return;
       if (maximizing) { best = Math.max(best, value); alpha = Math.max(alpha, best); }
       else { best = Math.min(best, value); beta = Math.min(beta, best); }
-      if (alpha >= beta || budget < 0) break;
+      if (alpha >= beta) break;
     }
+    cache.set(key, { value: best, bound: best <= lower ? "upper" : best >= upper ? "lower" : "exact" });
     return best;
   }
-  let best = -1;
-  let high = -Infinity;
-  for (const move of legal) {
-    budget = tier * tier * 24;
-    const rating = evaluateNode(rules.apply(position, move), tier - 1, -Infinity, Infinity);
-    if (rating > high) { best = move; high = rating; }
-    yield move;
+
+  let best = legal[0];
+  for (let depth = 0; depth < tier; depth++) {
+    let high = -Infinity;
+    let roundBest = best;
+    for (const candidate of candidates) {
+      const rating = evaluateNode(candidate.state, depth, high, Infinity);
+      // Discard this whole depth if any candidate could not finish.
+      if (rating === undefined) return best;
+      candidate.rating = rating;
+      if (rating > high) { roundBest = candidate.move; high = rating; }
+      if (depth === 0) yield candidate.move;
+    }
+    best = roundBest;
+    if (high >= 1000) break;
+    candidates.sort((left, right) => right.rating - left.rating);
   }
   return best;
 }
