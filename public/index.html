@@ -247,6 +247,7 @@
               </button>
             </div>
             <p class="gate-line" id="gate-line" role="status"></p>
+            <label class="toggle auto-toggle"><input type="checkbox" id="opt-autoplay"><span>Auto cards: let its mind pick the cards</span></label>
           </section>
 
           <section class="party frame" aria-labelledby="party-title">
@@ -298,6 +299,7 @@
         <div class="callout" id="callout" aria-live="polite"></div>
         <p class="target-hint" id="target-hint" role="status"></p>
         <div class="commands" id="commands" aria-label="Strategy cards"></div>
+        <button class="autoplay-btn" id="autoplay-toggle" type="button" aria-pressed="true" title="When on, the vessel imagines each card a few seconds ahead and calls the best one. Picking a card yourself pauses it for 8 seconds."><span>Auto cards <b>on</b></span><small>It calls the cards</small></button>
         <button class="btn btn-quiet leave" id="leave-match" type="button">Leave</button>
         <div class="result" id="result" hidden></div>
       </div>

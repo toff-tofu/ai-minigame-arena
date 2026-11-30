@@ -7,6 +7,7 @@ import { Match, viewFromSnapshot } from '../sim/match.js';
 import { createWorld, step } from '../sim/sim.js';
 import { decodeParams, encodeParams } from '../sim/brain.js';
 import { headRules } from '../sim/rules.js';
+import { Autopilot } from '../sim/planner.js';
 import { Arena } from '../render/arena.js';
 import { portrait, drawSigil, tarotCanvas, iconCanvas, idlePose, drawVessel, WISP, BLOOD, CANDLE, BONE } from '../render/art.js';
 import { $, el, heartsHTML, tarotButton, toast, fmt } from './widgets.js';
@@ -60,6 +61,10 @@ export class FightScreen {
         this.paintGate();
       });
     }
+    const autoPlay = $('#opt-autoplay');
+    autoPlay.checked = this.s.settings.autoPlay !== false;
+    autoPlay.addEventListener('change', () => this.setAutoPlay(autoPlay.checked));
+    $('#autoplay-toggle').addEventListener('click', () => this.setAutoPlay(this.s.settings.autoPlay === false));
     const ticks = $('#seal-ticks');
     for (let i = 0; i < 48; i++) {
       const a = (i / 48) * Math.PI * 2, r0 = i % 4 ? 86 : 80, r1 = 94;
@@ -98,6 +103,7 @@ export class FightScreen {
   onGroundClick(e) {
     if (!this.match || this.match.result || $('#match').hidden) return;
     const at = this.groundAt(e);
+    this.manualUntil = performance.now() + 8000;
     if (this.targeting) {
       const card = this.targeting.card;
       this.stopTargeting();
@@ -124,6 +130,44 @@ export class FightScreen {
   }
 
   get s() { return this.app.state; }
+
+  // ---------------------------------------------------------------- auto cards
+
+  setAutoPlay(on) {
+    this.s.settings.autoPlay = on;
+    this.app.save(true);
+    $('#opt-autoplay').checked = on;
+    this.manualUntil = 0;
+    this.paintAutoPlay();
+  }
+
+  paintAutoPlay(note) {
+    const b = $('#autoplay-toggle'), on = this.s.settings.autoPlay !== false;
+    b.setAttribute('aria-pressed', String(on));
+    b.querySelector('b').textContent = on ? 'on' : 'off';
+    const held = on && performance.now() < (this.manualUntil || 0);
+    b.querySelector('small').textContent = !on ? 'You call the cards' : held ? 'Paused while you play' : note || 'It calls the cards';
+  }
+
+  // Lets the vessel's own mind imagine each card a few seconds ahead and call the best one.
+  autoplayTick(dt) {
+    if (this.s.settings.autoPlay === false || !this.match || this.match.result || !this.pilot) return;
+    if (this.match.phase !== 'fight' && this.match.phase !== 'sudden') return;
+    if (performance.now() < (this.manualUntil || 0)) return;
+    let src, ring = null;
+    if (this.mode === 'local') { src = this.match.world; ring = src.ring; }
+    else {
+      const v = this.view;
+      if (!v) return;
+      src = { ...v, burnDps: FIGHT.burnDps, fighters: v.fighters.map((f) => ({ ...f, x: f.tx ?? f.x, y: f.ty ?? f.y, aim: f.taim ?? f.aim })) };
+      if (this.match.phase === 'fight') ring = { from: ARENA_R, to: FIGHT.ringTo, start: FIGHT.intro + FIGHT.ringStart, end: FIGHT.intro + FIGHT.ringEnd };
+    }
+    const d = this.pilot.tick(dt, { src, vessels: this.planVessels, side: this.side, ring });
+    if (!d) return;
+    const name = d.card < 0 ? 'Usual' : this.vessels[this.side].cards?.[d.card]?.name;
+    this.command(d.card, d.x !== undefined ? { x: d.x, y: d.y } : null);
+    this.paintAutoPlay(`Called ${name}`);
+  }
 
 
   // ---------------------------------------------------------------- lobby
@@ -480,6 +524,9 @@ export class FightScreen {
     this.buildCommands();
     this.callout('');
     this.introBeats = [3, 2, 1];
+    this.pilot = new Autopilot();
+    this.manualUntil = 0;
+    this.paintAutoPlay();
   }
 
   endMatchView() {
@@ -506,6 +553,7 @@ export class FightScreen {
     this.side = 0;
     this.rival = rival;
     this.vessels = [me, foe];
+    this.planVessels = this.vessels;
     this.rated = false;
     this.match = new Match({ vessels: [me, foe], seed: (Math.random() * 1e9) | 0 });
     this.view = this.match.world;
@@ -525,6 +573,8 @@ export class FightScreen {
     this.side = m.side;
     this.matchMode = m.mode;
     this.vessels = m.vessels;
+    this.planVessels = m.vessels.map((v) => ({ ...v, params: decodeParams(v.params) }));
+    this.lastSnapK = m.snap.k;
     this.rated = m.rated !== false && m.mode !== 'friendly';
     this.vsBots = !!m.vsBots;
     this.view = viewFromSnapshot(m.snap, m.vessels);
@@ -559,6 +609,10 @@ export class FightScreen {
       if (!jump) { f.x = prev[i].x; f.y = prev[i].y; f.aim = prev[i].aim; }
     });
     this.match.phase = m.s.ph;
+    // Snapshots keep arriving on other screens and in hidden tabs, so online auto cards run from here.
+    const dt = Math.max(0, m.s.k - (this.lastSnapK ?? m.s.k)) / 60;
+    this.lastSnapK = m.s.k;
+    if (dt) this.autoplayTick(dt);
     if (m.e.length) {
       // Events refer to current positions, so place fighters first.
       const saved = v.fighters.map((f) => [f.x, f.y]);
@@ -651,6 +705,8 @@ export class FightScreen {
   // cursor (keyboard) or wait for a click on the ground.
   pick(i, fromKey) {
     if (!this.match || this.match.result) return;
+    this.manualUntil = performance.now() + 8000;
+    this.paintAutoPlay();
     const card = this.vessels[this.side].cards?.[i];
     if (i >= 0 && needsSpot(card)) {
       if (fromKey && this.pointer) { this.stopTargeting(); this.command(i, this.pointer); return; }
@@ -914,6 +970,7 @@ export class FightScreen {
       this.arena.onEvents(events);
       this.handleEvents(events);
       this.coachRival(dt);
+      this.autoplayTick(dt);
       if (this.pendingEnd) {
         this.pendingEnd.at -= dt;
         if (this.pendingEnd.at <= 0) { const r = this.pendingEnd.result; this.pendingEnd = null; this.showResult(r); }
