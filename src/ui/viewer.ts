@@ -140,6 +140,8 @@ let requestPending = false;
 const battleNote = element("battle-note");
 const quickMatch = element<HTMLButtonElement>("quick-match");
 let matchSearch: AbortController | undefined;
+const widenSearch = element<HTMLButtonElement>("widen-search");
+let searchTicket: string | undefined;
 const createBattle = element<HTMLButtonElement>("create-battle");
 const joinBattle = element<HTMLFormElement>("join-battle");
 const battleCode = element<HTMLInputElement>("battle-code");
@@ -150,13 +152,18 @@ async function enterBattle(code?: string, random = false) {
   createBattle.disabled = true;
   const search = random ? new AbortController() : undefined;
   matchSearch = search;
+  const ticket = random ? crypto.randomUUID() : undefined;
+  searchTicket = ticket;
+  const offerWiden = random ? window.setTimeout(() => {
+    widenSearch.hidden = false;
+  }, 8500) : undefined;
   quickMatch.textContent = random ? "Cancel search" : "Find opponent";
   quickMatch.disabled = !random;
-  battleNote.textContent = random ? "Looking for another player…" : "Connecting…";
+  battleNote.textContent = random ? "Looking for an opponent within one tier…" : "Connecting…";
   try {
     const response = await fetch(random ? "/api/matchmaking" : code ? `/api/battles/${code}/join` : "/api/battles", {
       signal: search?.signal,
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ weights, points, game: gameSelect.value }),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ weights, points, game: gameSelect.value, ticket }),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error);
@@ -209,11 +216,34 @@ async function enterBattle(code?: string, random = false) {
     requestPending = false;
     createBattle.disabled = false;
     matchSearch = undefined;
+    searchTicket = undefined;
+    window.clearTimeout(offerWiden);
+    widenSearch.hidden = true;
+    widenSearch.disabled = false;
     quickMatch.textContent = "Find opponent";
     quickMatch.disabled = false;
   }
 }
 
+widenSearch.onclick = async () => {
+  const ticket = searchTicket;
+  if (!ticket) return;
+  widenSearch.disabled = true;
+  try {
+    const response = await fetch(`/api/matchmaking/${ticket}/widen`, { method: "POST" });
+    if (searchTicket !== ticket) return;
+    if (!response.ok) throw new Error((await response.json()).error);
+    if (searchTicket === ticket) {
+      widenSearch.hidden = true;
+      battleNote.textContent = "Looking within three tiers. Wider matches require both players to opt in.";
+    }
+  } catch (error) {
+    if (searchTicket === ticket) {
+      widenSearch.disabled = false;
+      battleNote.textContent = error instanceof Error ? error.message : "Couldn’t widen the search.";
+    }
+  }
+};
 quickMatch.onclick = () => matchSearch ? matchSearch.abort() : void enterBattle(undefined, true);
 createBattle.onclick = () => void enterBattle();
 joinBattle.onsubmit = (event) => {
@@ -830,4 +860,22 @@ void loadAccount().catch(() => {});
 gameSelect.onchange = () => {
   if (!online && !sparring && !requestPending) startLocalMatch("preview");
 };
+async function refreshPresence() {
+  let id = presenceId;
+  try {
+    id = localStorage.getItem("arena-presence") ?? id;
+    localStorage.setItem("arena-presence", id);
+  } catch {}
+  try {
+    const response = await fetch(`/api/presence/${id}`, { method: "POST" });
+    if (!response.ok) return;
+    const { online: count } = await response.json();
+    element("online-count").textContent = `${count} online · includes you`;
+  } catch {
+    element("online-count").textContent = "Online count unavailable";
+  }
+}
+const presenceId = crypto.randomUUID();
+void refreshPresence();
+window.setInterval(() => void refreshPresence(), 15000);
 render();

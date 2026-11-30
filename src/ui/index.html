@@ -10,7 +10,8 @@
 <body>
   <main>
     <header>
-      <h1>AI Minigame Arena</h1>
+      <div><h1>AI Minigame Arena</h1>
+        <p id="online-count">Online count unavailable</p></div>
       <form id="match">
         <label>Game <select id="game"></select></label>
         <button type="submit" name="mode" value="watch">Watch self-play</button>
@@ -23,6 +24,7 @@
       <h2 id="online-title">Play online</h2>
       <div class="match-actions">
         <button id="quick-match" type="button" class="primary">Find opponent</button>
+        <button id="widen-search" type="button" hidden>Widen search</button>
       <button id="create-battle" type="button">Invite a friend</button>
       </div>
       <form id="join-battle">

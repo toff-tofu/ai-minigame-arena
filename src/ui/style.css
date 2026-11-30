@@ -90,3 +90,5 @@ dialog::backdrop { background: #080c16cf; }
 
 #weight-changes { color: var(--muted); font-size: .88rem; margin: 6px 0 0; padding-left: 1.2rem; }
 #weight-changes:empty { display: none; }
+
+#online-count { color: var(--muted); font-size: .85rem; margin: 4px 0 0; }

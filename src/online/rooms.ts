@@ -1,7 +1,7 @@
 import { isTrainingPoints } from "../ai/progression.ts";
 import type { Replay } from "../game/replays.ts";
 import { games, isGameId, type GameId, type Position } from "../game/catalog.ts";
-import { searchTier } from "../ai/game-policy.ts";
+import { searchTier, tierFor } from "../ai/game-policy.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { searchMoves, type Move } from "../ai/baselines.ts";
@@ -18,6 +18,7 @@ type Room = {
   catalog?: { id: GameId; position: Position; moves: number[]; candidate?: number };
   models: [Weights, Weights?];
   points: [number, number];
+  matchmaking?: boolean;
   duel: Duel;
   moves: PlayedMove[];
   pose?: Pose;
@@ -31,7 +32,17 @@ function send(response: ServerResponse, status: number, data: unknown) {
   response.end(JSON.stringify(data));
 }
 
-async function readEntry(request: IncomingMessage): Promise<{ weights: Weights; points?: number; game?: GameId } | undefined> {
+type Entry = { weights: Weights; points?: number; game?: GameId; ticket?: string };
+type QueueEntry = Entry & { owner?: string; joinedAt: number; widened: boolean };
+const widenAfter = 8000;
+const ticketPattern = /^[a-f0-9-]{36}$/;
+
+export function canPair(first: QueueEntry, second: QueueEntry) {
+  const gap = Math.abs(tierFor(first.points ?? 0) - tierFor(second.points ?? 0));
+  return first.game === second.game && (gap <= 1 || (gap <= 3 && first.widened && second.widened));
+}
+
+async function readEntry(request: IncomingMessage): Promise<Entry | undefined> {
   let body = "";
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     body += chunk.toString();
@@ -41,7 +52,7 @@ async function readEntry(request: IncomingMessage): Promise<{ weights: Weights; 
     const value: unknown = JSON.parse(body);
     if (isWeights(value)) return { weights: value };
     if (value && typeof value === "object" && "weights" in value && isWeights(value.weights) &&
-        "game" in value && isGameId(value.game)) return { weights: value.weights, game: value.game, points: "points" in value && isTrainingPoints(value.points) ? value.points : 0 };
+        "game" in value && isGameId(value.game)) return { weights: value.weights, game: value.game, ticket: "ticket" in value && typeof value.ticket === "string" && ticketPattern.test(value.ticket) ? value.ticket : undefined, points: "points" in value && isTrainingPoints(value.points) ? value.points : 0 };
   } catch {
     return;
   }
@@ -72,6 +83,12 @@ function broadcast(room: Room) {
 type SaveReplay = (owner: string, replay: Replay, outcome: "draw" | 0 | 1) => Promise<void>;
 
 function saveCompletedRoom(room: Room, outcome: "draw" | 0 | 1) {
+  if (room.matchmaking) {
+    const [first, second] = room.points.map(tierFor);
+    const lowerTierWon = outcome !== "draw" && first !== second && outcome === (first < second ? 0 : 1);
+    console.info(JSON.stringify({ event: "matchmaking_result", game: room.catalog?.id,
+      tierGap: Math.abs(first - second), draw: outcome === "draw", lowerTierWon }));
+  }
   if (!room.saveReplay) return;
   for (const seat of [0, 1] as const) {
     const owner = room.owners[seat];
@@ -146,10 +163,11 @@ function runCatalogTurn(room: Room, delay: number) {
   examine();
 }
 
-export function createRooms(delay = 38, saveReplay?: SaveReplay) {
+export function createRooms(delay = 38, saveReplay?: SaveReplay, widenDelay = widenAfter) {
   const rooms = new Map<string, Room>();
   let closed = false;
-  const waiting = new Map<ServerResponse, { weights: Weights; points?: number; game?: GameId; owner?: string }>();
+  const waiting = new Map<ServerResponse, QueueEntry>();
+  const presence = new Map<string, number>();
   function createRoom(weights: Weights, game?: GameId, owner?: string, points = 0) {
     let code: string;
     do { code = randomBytes(6).toString("hex").toUpperCase(); } while (rooms.has(code));
@@ -172,26 +190,42 @@ export function createRooms(delay = 38, saveReplay?: SaveReplay) {
     room.timer = setTimeout(() => room.catalog ? runCatalogTurn(room, delay) : runTurn(room, delay), delay * 10);
     broadcast(room);
   }
+  function pair(response: ServerResponse, entry: QueueEntry) {
+    if (rooms.size >= 100 || response.destroyed) return;
+    for (const [partner, queued] of waiting) {
+      if (partner.destroyed) { waiting.delete(partner); continue; }
+      if (partner === response || !canPair(entry, queued)) continue;
+      if (entry.owner && entry.owner === queued.owner) continue;
+      waiting.delete(partner);
+      waiting.delete(response);
+      const firstIsQueued = queued.joinedAt <= entry.joinedAt;
+      const first = firstIsQueued ? queued : entry;
+      const second = firstIsQueued ? entry : queued;
+      const { code, room } = createRoom(first.weights, first.game, first.owner, first.points);
+      room.matchmaking = true;
+      const details = { code, seed: room.seed, game: room.catalog?.id };
+      send(partner, 200, { ...details, seat: firstIsQueued ? 0 : 1 });
+      send(response, 200, { ...details, seat: firstIsQueued ? 1 : 0 });
+      console.info(JSON.stringify({ event: "matchmaking_paired", game: first.game,
+        tierGap: Math.abs(tierFor(first.points ?? 0) - tierFor(second.points ?? 0)),
+        waitMs: [Date.now() - first.joinedAt, Date.now() - second.joinedAt] }));
+      start(room, second.weights, second.owner, second.points);
+      return true;
+    }
+  }
+
   async function matchmake(request: IncomingMessage, response: ServerResponse, owner?: string) {
     const entry = await readEntry(request);
     if (!entry?.game || entry.game === "four") return send(response, 400, { error: "Choose an available game." });
     if (response.destroyed) return;
     if (closed || rooms.size >= 100) return send(response, 503, { error: "Arena is busy. Try again shortly." });
-
-    for (const [partner, queued] of waiting) {
-      if (queued.game !== entry.game) continue;
-      waiting.delete(partner);
-      if (partner.destroyed) continue;
-      const { code, room } = createRoom(queued.weights, queued.game, queued.owner, queued.points);
-      send(partner, 200, { code, seed: room.seed, seat: 0, game: room.catalog?.id });
-      send(response, 200, { code, seed: room.seed, seat: 1, game: room.catalog?.id });
-      start(room, entry.weights, owner, entry.points);
-      return;
-    }
+    const queued = { ...entry, owner, joinedAt: Date.now(), widened: false };
+    if (pair(response, queued)) return;
     if (waiting.size >= 100) return send(response, 503, { error: "Queue is full." });
-    waiting.set(response, { ...entry, owner });
+    waiting.set(response, queued);
     const expires = setTimeout(() => {
       waiting.delete(response);
+      console.info(JSON.stringify({ event: "matchmaking_timeout", game: entry.game, waitMs: Date.now() - queued.joinedAt }));
       send(response, 408, { error: "Nobody joined yet. Try again or invite a friend." });
     }, 25_000);
     response.once("close", () => {
@@ -204,6 +238,7 @@ export function createRooms(delay = 38, saveReplay?: SaveReplay) {
       closed = true;
       for (const response of waiting.keys()) send(response, 503, { error: "Server is closing." });
       waiting.clear();
+      presence.clear();
       for (const room of rooms.values()) {
         clearTimeout(room.timer);
         clearTimeout(room.expiry);
@@ -214,6 +249,27 @@ export function createRooms(delay = 38, saveReplay?: SaveReplay) {
     async handle(request: IncomingMessage, response: ServerResponse, path: string, owner?: string) {
       if (closed) return send(response, 503, { error: "Server is closing." });
       if (request.method === "POST" && path === "/api/matchmaking") return matchmake(request, response, owner);
+      const widen = /^\/api\/matchmaking\/([a-f0-9-]{36})\/widen$/.exec(path);
+      if (request.method === "POST" && widen) {
+        const entry = [...waiting].find(([, queued]) => queued.ticket === widen[1] && queued.owner === owner);
+        if (!entry) return send(response, 404, { error: "Search is no longer active." });
+        const [partner, queued] = entry;
+        if (Date.now() - queued.joinedAt < widenDelay) {
+          return send(response, 409, { error: "Wait a little longer before widening the search." });
+        }
+        queued.widened = true;
+        pair(partner, queued);
+        return send(response, 200, { widened: true });
+      }
+      const ping = /^\/api\/presence\/([a-f0-9-]{36})$/.exec(path);
+      if (request.method === "POST" && ping) {
+        const now = Date.now();
+        for (const [key, expires] of presence) if (expires <= now) presence.delete(key);
+        const key = owner ? "account:" + owner : ping[1];
+        if (presence.size < 10000 || presence.has(key)) presence.set(key, now + 45000);
+        return send(response, 200, { online: presence.size });
+      }
+
       if (request.method === "POST" && path === "/api/battles") {
         const entry = await readEntry(request);
         if (!entry?.game || entry.game === "four") return send(response, 400, { error: "Choose an available game." });
