@@ -641,12 +641,14 @@ export class TrainScreen {
   // test bouts (top), and damage it deals and takes a minute (bottom).
   drawCurve() {
     if (this.tab !== 'progress') return;
-    const { ctx, W, H } = this.sizeCanvas($('#curve'));
-    ctx.clearRect(0, 0, W, H);
     const h = this.s.history;
+    const canvas = $('#curve');
+    canvas.hidden = h.length < 2;
+    $('#curve-placeholder').hidden = !canvas.hidden;
+    if (canvas.hidden) return;
+    const { ctx, W, H } = this.sizeCanvas(canvas);
+    ctx.clearRect(0, 0, W, H);
     ctx.font = '12px "Alegreya Sans", sans-serif';
-    ctx.fillStyle = '#9d8fa6';
-    if (h.length < 2) { ctx.fillText('The curve appears after a couple of rounds.', 6, 18); return; }
     const L = 38, R = 8, gap = 14, xb = 16;
     const top = { y: 4, h: (H - xb - gap - 4) * 0.56 };
     const bot = { y: top.y + top.h + gap, h: (H - xb - gap - 4) * 0.44 };
@@ -842,6 +844,7 @@ export class TrainScreen {
         cell.addEventListener('pointerdown', (e) => { dragging = true; startY = e.clientY; startV = this.s.mind.params[idx]; cell.setPointerCapture(e.pointerId); });
         cell.addEventListener('pointermove', (e) => { if (dragging) set(startV + (startY - e.clientY) * 0.03); });
         cell.addEventListener('pointerup', () => { dragging = false; this.app.save(true); });
+        cell.addEventListener('pointercancel', () => { dragging = false; this.app.save(true); });
         cell.addEventListener('wheel', (e) => { e.preventDefault(); set(this.s.mind.params[idx] - Math.sign(e.deltaY) * 0.1); this.app.save(true); }, { passive: false });
         cell.addEventListener('keydown', (e) => {
           const d = e.key === 'ArrowUp' ? 0.1 : e.key === 'ArrowDown' ? -0.1 : 0;
