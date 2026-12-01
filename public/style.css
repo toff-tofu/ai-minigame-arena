@@ -1042,3 +1042,20 @@ details > * + * { margin-top: 10px; }
 @media (prefers-reduced-motion: reduce) {
   .title-card.show, .bossbar.hit .bar, .dv-unit.low .dv-hp i { animation: none; }
 }
+
+/* Friendly free-for-all: a circle of up to six vessels. */
+.friendly-seg { margin: 2px 0 6px; }
+.ffa-room { display: grid; gap: 10px; }
+.ffa-slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.ffa-slots .party-slot { padding: 8px 6px; }
+.ffa-slots .party-slot b { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.ffa-slots .party-slot.empty { opacity: 0.55; min-height: 92px; }
+.ffa-room .code { font: 700 22px/1 var(--display); letter-spacing: 0.16em; color: var(--wisp); }
+@media (max-width: 520px) { .ffa-slots { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Five foes at once: compact cards in two columns. */
+.hud-side.crowd { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
+.hud-side.crowd .hud-portrait { width: 38px; height: 38px; }
+.hud-side.crowd .hud-name { font-size: 15px; }
+.hud-side.crowd .hearts svg { width: 12px; height: 11px; }
+.hud-side.crowd .hud-card { display: none; }

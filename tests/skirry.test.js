@@ -337,3 +337,84 @@ test('beating the same player again is worth less', async () => {
     server.kill();
   }
 });
+
+test('a free-for-all keeps going until one vessel is left', () => {
+  const v = (s) => ({ name: `V${s}`, look: {}, loadout: { weapon: 'sword', spell: 'seeker', cloak: 'tide' }, cards: [], params: createMind(makeRng(s)) });
+  const m = new Match({ vessels: [v(1), v(2), v(3), v(4)], seed: 7 });
+  // Everyone stands around the ring, apart from each other.
+  const fs = m.world.fighters;
+  for (let i = 0; i < fs.length; i++) for (let j = i + 1; j < fs.length; j++) assert.ok(Math.hypot(fs[i].x - fs[j].x, fs[i].y - fs[j].y) > 150);
+  // The first knockout does not end it.
+  fs[0].hp = 0.01;
+  let guard = 0;
+  while (!m.result && fs[0].st !== 'dead' && guard++ < 60 * 150) m.update(1 / 60);
+  if (fs[0].st === 'dead') assert.equal(m.result, null, 'three still stand');
+  while (!m.result && guard++ < 60 * 200) m.update(1 / 60);
+  assert.ok(m.result);
+  assert.ok([-1, 0, 1, 2, 3].includes(m.result.winner));
+  if (m.result.reason === 'ko' && m.result.winner >= 0) assert.equal(fs.filter((f) => f.st !== 'dead').length, 1);
+});
+
+test('friends gather in a free-for-all circle and fight unrated', async () => {
+  const port = 6200 + Math.floor(Math.random() * 400);
+  const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', SKIRRY_DATA: mkdtempSync(join(tmpdir(), 'skirry-')), SKIRRY_BOT_AFTER: '600' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    await new Promise((resolve, reject) => {
+      server.stdout.on('data', (d) => { if (String(d).includes('running')) resolve(); });
+      setTimeout(() => reject(new Error('server did not start')), 5000);
+    });
+    const client = (name, seed) => new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+      const seen = [];
+      ws.onmessage = (e) => seen.push(JSON.parse(e.data));
+      ws.onopen = () => { ws.send(JSON.stringify({ t: 'hello', vessel: { name, look: {}, loadout: {}, cards: [], params: encodeParams(createMind(makeRng(seed))), rounds: 10 } })); resolve({ ws, seen }); };
+      ws.onerror = reject;
+    });
+    const waitFor = (c, t, ok = () => true) => new Promise((resolve, reject) => {
+      const iv = setInterval(() => { const m = c.seen.find((x) => x.t === t && ok(x)); if (m) { clearInterval(iv); resolve(m); } }, 20);
+      setTimeout(() => { clearInterval(iv); reject(new Error(`no ${t}`)); }, 8000);
+    });
+    const cs = [await client('Ash', 1), await client('Birch', 2), await client('Cedar', 3)];
+    await Promise.all(cs.map((c) => waitFor(c, 'welcome')));
+    cs[0].ws.send(JSON.stringify({ t: 'host', mode: 'ffa' }));
+    const room = await waitFor(cs[0], 'ffaRoom');
+    assert.ok(room.host && room.max === 6);
+    cs[1].ws.send(JSON.stringify({ t: 'join', code: room.code }));
+    cs[2].ws.send(JSON.stringify({ t: 'join', code: room.code }));
+    await waitFor(cs[0], 'ffaRoom', (m) => m.members?.length === 3);
+    // Only the host can start.
+    cs[1].ws.send(JSON.stringify({ t: 'ffaStart' }));
+    await new Promise((r) => setTimeout(r, 200));
+    assert.ok(!cs[1].seen.some((m) => m.t === 'start'));
+    cs[0].ws.send(JSON.stringify({ t: 'ffaStart' }));
+    const starts = await Promise.all(cs.map((c) => waitFor(c, 'start')));
+    assert.ok(starts.every((s) => s.mode === 'ffa' && s.rated === false && s.vessels.length === 3));
+    assert.deepEqual(new Set(starts.map((s) => s.team)).size, 3, 'everyone fights on their own');
+    for (const c of cs) c.ws.send(JSON.stringify({ t: 'leave' }));
+    await new Promise((r) => setTimeout(r, 1500));
+    cs[0].ws.send(JSON.stringify({ t: 'ladder' }));
+    const ladder = await waitFor(cs[0], 'ladder', (m) => m.me);
+    assert.equal(ladder.me.fights, 0, 'friendly fights leave the record alone');
+    for (const c of cs) c.ws.close();
+  } finally {
+    server.kill();
+  }
+});
+
+test('a swing lands on a foe pressed against the vessel, even off to the side', () => {
+  // Bodies are pushed apart to exactly two radii, so "too close" means touching.
+  // A foe there at 60 degrees off the aim is outside the dagger's arc but must
+  // still be caught, and the "only in reach" rule must let the swing happen.
+  const a = Math.PI / 3;
+  for (const weapon of ['dagger', 'sword', 'spear']) {
+    const w = createWorld({ fighters: [{ x: 0, y: 0, aim: 0, loadout: { weapon } }, { x: Math.cos(a) * 40, y: Math.sin(a) * 40, aim: Math.PI }], hitstop: false });
+    const rules = { swing: 'reach', cast: 'free', aim: 'free', step: 'free', ring: 'free' };
+    let hit = false;
+    for (let t = 0; t < 60 && !hit; t++) {
+      const act = applyRules(w, 0, { turn: 0, mf: 0, mr: 0, attack: true, cast: false }, rules);
+      if (t === 0) assert.ok(act.attack, `${weapon}: rule blocked a swing at contact range`);
+      hit = step(w, [act, {}]).some((e) => e.type === 'hit' && e.by === 0);
+    }
+    assert.ok(hit, `${weapon}: swing at contact range whiffed`);
+  }
+});

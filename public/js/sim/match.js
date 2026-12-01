@@ -22,13 +22,21 @@ export class Match {
   constructor({ vessels, seed = 1 }) {
     this.vessels = vessels;
     const teams = vessels.map((v, i) => (v.team ?? i));
-    const count = [0, 0];
+    const teamIds = [...new Set(teams)];
+    const count = {};
+    // Two teams face each other across the ring; more than two (a free-for-all)
+    // stand evenly around a circle, each facing the middle.
     const spawn = teams.map((t) => {
-      const k = count[t]++, n = teams.filter((x) => x === t).length;
+      const k = (count[t] = (count[t] || 0) + 1) - 1, n = teams.filter((x) => x === t).length;
+      if (teamIds.length > 2) {
+        const a = Math.PI + (teamIds.indexOf(t) / teamIds.length) * Math.PI * 2 + (k - (n - 1) / 2) * 0.35;
+        return { x: Math.cos(a) * 230, y: Math.sin(a) * 230, aim: a + Math.PI, team: t };
+      }
       const y = (k - (n - 1) / 2) * 130 + (t ? -30 : 30);
       return { x: t ? 220 : -220, y, aim: t ? Math.PI : 0, team: t };
     });
     this.teams = teams;
+    this.teamIds = teamIds;
     this.world = createWorld({
       fighters: vessels.map((v, i) => ({ name: v.name, look: v.look, loadout: v.loadout, ...spawn[i] })),
       seed,
@@ -133,17 +141,18 @@ export class Match {
       if (Math.abs(w.time - (FIGHT.intro + FIGHT.ringStart)) < DT / 2) out.push({ type: 'ringMoves' });
       if (this.fightTime >= FIGHT.limit) {
         // Compare each team's share of its health left.
-        const share = [0, 1].map((t) => {
+        // Teams already knocked out cannot win on time.
+        const share = this.teamIds.map((t) => {
           const fs = w.fighters.filter((f) => f.team === t);
-          return fs.reduce((x, f) => x + f.hp, 0) / Math.max(1, fs.reduce((x, f) => x + f.maxHp, 0));
-        });
-        if (Math.abs(share[0] - share[1]) < 0.003) {
+          return { t, s: fs.reduce((x, f) => x + Math.max(0, f.hp), 0) / Math.max(1, fs.reduce((x, f) => x + f.maxHp, 0)) };
+        }).filter((x) => x.s > 0).sort((a, b) => b.s - a.s);
+        if (share.length > 1 && share[0].s - share[1].s < 0.003) {
           this.phase = 'sudden';
           w.ring = { from: w.borderR, to: 0, start: w.time, end: w.time + FIGHT.suddenDur };
           out.push({ type: 'sudden' });
         } else {
           w.over = true;
-          w.winner = share[0] > share[1] ? 0 : 1;
+          w.winner = share.length ? share[0].t : -1;
           this.finish('time', out);
         }
       }

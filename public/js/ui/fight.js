@@ -52,6 +52,15 @@ export class FightScreen {
     $('#host-room').addEventListener('click', () => this.host());
     $('#join-form').addEventListener('submit', (e) => { e.preventDefault(); this.join($('#join-code').value); });
     $('#leave-match').addEventListener('click', () => this.leave());
+    for (const b of document.querySelectorAll('#friendly-seg [data-friendly]')) {
+      b.addEventListener('click', () => {
+        if (this.net.ffa) { toast('Leave the circle first to switch.'); return; }
+        this.s.settings.friendlyMode = b.dataset.friendly;
+        this.app.save(true);
+        if (this.roomCode) { this.roomCode = null; this.send({ t: 'cancel' }); this.status(''); }
+        this.renderFriendly();
+      });
+    }
     for (const b of document.querySelectorAll('#mode-seg [data-mode]')) {
       b.addEventListener('click', () => {
         if (this.net.party?.members.length > 1 && b.dataset.mode === 'duel') { toast('A party of two always fights as a pair. Leave the party to duel alone.'); return; }
@@ -228,6 +237,48 @@ export class FightScreen {
     this.renderStanding();
     this.renderLadder();
     this.renderRivals();
+    this.renderFriendly();
+  }
+
+  // Friendly fights: a one-on-one code, or a free-for-all circle of up to six.
+  renderFriendly() {
+    const ffa = this.net.ffa, mode = ffa ? 'ffa' : (this.s.settings.friendlyMode || 'duel');
+    for (const b of document.querySelectorAll('#friendly-seg [data-friendly]')) {
+      const on = b.dataset.friendly === mode;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(on));
+    }
+    $('#friendly-line').textContent = ffa
+      ? (ffa.host ? `Share code ${ffa.code}. Start when everyone is in; the last vessel standing wins.` : `In circle ${ffa.code}. Waiting for ${ffa.members[0]?.name || 'the host'} to start.`)
+      : mode === 'ffa'
+        ? 'Make a code and up to five friends can join. Everyone fights everyone; the last vessel standing wins.'
+        : 'Share a four-letter code to fight one friend directly.';
+    $('#host-room').textContent = mode === 'ffa' ? 'Open a circle' : 'Make a code';
+    $('#friendly-make').hidden = !!ffa;
+    const room = $('#ffa-room');
+    room.hidden = !ffa;
+    if (!ffa) return;
+    const slots = $('#ffa-slots'), actions = $('#ffa-actions');
+    slots.innerHTML = '';
+    actions.innerHTML = '';
+    for (let i = 0; i < ffa.max; i++) {
+      const m = ffa.members[i];
+      slots.append(m
+        ? el('div', { class: `party-slot${m.you ? ' you' : ''}` },
+          portrait(m.look, m.loadout, 48, 48, { scale: 0.75, feet: -5 }),
+          el('b', { text: m.name }), el('small', { text: i === 0 ? 'Host' : m.you ? 'You' : 'Joined' }))
+        : el('div', { class: 'party-slot empty' }, el('span', { class: 'plus', 'aria-hidden': 'true' }), el('small', { text: 'Open seat' })));
+    }
+    actions.append(el('span', { class: 'code', text: ffa.code }));
+    if (ffa.host) {
+      const start = el('button', { type: 'button', class: 'btn btn-primary', text: ffa.members.length < 2 ? 'Waiting for friends' : `Start: ${ffa.members.length} vessels` });
+      start.disabled = ffa.members.length < 2;
+      start.addEventListener('click', () => this.send({ t: 'ffaStart' }));
+      actions.append(start);
+    }
+    const leave = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Leave the circle' });
+    leave.addEventListener('click', () => { this.send({ t: 'cancel' }); this.net.ffa = null; this.renderFriendly(); });
+    actions.append(leave);
   }
 
   // The seal in the middle of the gate shows what matchmaking is doing.
@@ -414,6 +465,7 @@ export class FightScreen {
       if (this.mode === 'online' && this.match) { toast('Lost the connection to the server.'); this.endMatchView(); }
       this.net.state = 'offline';
       this.net.party = null;
+      this.net.ffa = null;
       this.ws = null;
       if (this.app.active === 'fight') this.renderLobby();
       // Try again later; the server may simply have restarted.
@@ -468,7 +520,8 @@ export class FightScreen {
 
 
   host() {
-    this.withServer(() => { this.hello(); this.send({ t: 'host' }); });
+    const mode = this.s.settings.friendlyMode === 'ffa' ? 'ffa' : 'duel';
+    this.withServer(() => { this.hello(); this.send({ t: 'host', mode }); });
   }
 
 
@@ -498,6 +551,11 @@ export class FightScreen {
         lobby();
         break;
       case 'room': this.roomCode = m.code; this.status(`Your code is ${m.code}. Your friend types it under Join.`); break;
+      case 'ffaRoom':
+        n.ffa = m.code ? { code: m.code, host: m.host, max: m.max, members: m.members } : null;
+        if (n.ffa) { this.roomCode = null; this.status(''); }
+        if (this.app.active === 'fight') this.renderFriendly();
+        break;
       case 'party':
         n.party = m.code ? { code: m.code, leader: m.leader, members: m.members } : null;
         if (n.party?.members.length > 1) this.s.settings.queueMode = 'team';
@@ -506,13 +564,18 @@ export class FightScreen {
       case 'note': toast(m.text); break;
       case 'ladder': n.ladder = m.top; if (m.me) n.profile = m.me; lobby(); break;
       case 'error': this.status(m.text, true); toast(m.text); break;
-      case 'start': this.roomCode = null; n.state = 'fighting'; this.startOnline(m); break;
+      case 'start': this.roomCode = null; n.ffa = null; n.state = 'fighting'; this.startOnline(m); break;
       case 'snap': this.onSnap(m); break;
       case 'over': this.onOver(m); break;
       case 'opponentLeft': toast(m.ally ? `${m.name || 'Your partner'} left. Their vessel keeps fighting on its usual habits.` : `${m.name || 'Your opponent'} left. Their vessel keeps fighting on its usual habits.`); break;
-      case 'rematchAsked': toast('Your opponent wants a rematch.'); break;
-      case 'rematchWaiting': toast('Waiting for your opponent to accept.'); break;
-      case 'opponentGone': this.rematchGone = true; break;
+      case 'rematchAsked': toast(m.ffa ? `${m.name} wants to fight again.` : 'Your opponent wants a rematch.'); break;
+      case 'rematchWaiting': toast(m.ffa ? `Waiting for ${m.waiting} more to accept.` : 'Waiting for your opponent to accept.'); break;
+      case 'opponentGone': {
+        this.rematchGone = true;
+        const b = $('#rematch-btn');
+        if (b) { b.disabled = true; b.textContent = this.matchMode === 'ffa' ? 'Everyone else has left' : 'Your opponent has left'; }
+        break;
+      }
     }
   }
 
@@ -538,6 +601,7 @@ export class FightScreen {
   }
 
   endMatchView() {
+    if (this.mode === 'online') this.send({ t: 'leave' });
     this.match = null;
     this.view = null;
     this.mode = null;
@@ -583,8 +647,9 @@ export class FightScreen {
     this.vessels = m.vessels;
     this.planVessels = m.vessels.map((v) => ({ ...v, params: decodeParams(v.params) }));
     this.lastSnapK = m.snap.k;
-    this.rated = m.rated !== false && m.mode !== 'friendly';
+    this.rated = m.rated !== false && m.mode !== 'friendly' && m.mode !== 'ffa';
     this.vsBots = !!m.vsBots;
+    this.rematchGone = false;
     this.view = viewFromSnapshot(m.snap, m.vessels);
     this.view.fighters.forEach((f) => { f.tx = f.x; f.ty = f.y; f.taim = f.aim; });
     this.match = { online: true, phase: m.snap.ph, result: null };
@@ -666,7 +731,8 @@ export class FightScreen {
       const host = $(cls);
       host.innerHTML = '';
       const ids = v.map((_, i) => i).filter((i) => (team(i) === myTeam) === mine).sort((a, b) => (a === this.side ? -1 : b === this.side ? 1 : a - b));
-      host.classList.toggle('pair', ids.length > 1);
+      host.classList.toggle('pair', ids.length === 2);
+      host.classList.toggle('crowd', ids.length > 2);
       for (const i of ids) {
         const unit = el('div', { class: `hud-unit${i === this.side ? ' self' : ''}` },
           el('div', { class: 'hud-portrait' }, portrait(v[i].look, v[i].loadout, 64, 64, { scale: 0.95, feet: -8, weapon: false })),
@@ -889,18 +955,25 @@ export class FightScreen {
     const team = (i) => v[i].team ?? i;
     const order = v.map((_, i) => i).sort((a, b) => (team(a) === myTeam ? 0 : 1) - (team(b) === myTeam ? 0 : 1) || a - b);
     const foes = order.filter((i) => team(i) !== myTeam);
-    const why = result.reason === 'ko'
+    const ffa = this.matchMode === 'ffa';
+    const champ = v.findIndex((_, i) => team(i) === result.winner);
+    const why = ffa
+      ? draw ? 'Nobody was left standing.'
+        : result.reason === 'ko'
+          ? `${won ? 'Your vessel was' : `${v[champ]?.name} was`} the last one standing, at ${result.time} seconds.`
+          : `Time ran out. ${won ? 'Your vessel' : v[champ]?.name} had the most health left.`
+      : result.reason === 'ko'
       ? `${won ? foes.map((i) => v[i].name).join(' and ') : 'Your side'} went down at ${result.time} seconds.`
       : `Time ran out. ${won ? 'Your side' : 'Their side'} had more health left.`;
     const st = result.stats;
     const cols = order.length;
     const row = (label, f) => [el('span', { text: label }), ...order.map((i) => el('b', { text: String(f(st[i])) }))];
     const box = el('div', { class: 'result-box frame' },
-      el('h2', { class: draw ? '' : won ? 'win' : 'lose', text: draw ? 'Draw' : won ? 'Victory' : 'Defeat' }),
+      el('h2', { class: draw ? '' : won ? 'win' : 'lose', text: draw ? 'Draw' : won ? (ffa ? 'Last one standing' : 'Victory') : 'Defeat' }),
       el('p', { class: 'why', text: why }),
       this.mode === 'online' && !this.rated
         ? el('p', { class: 'delta', text: this.vsBots ? 'Unrated: fights with house rivals do not change your rating or record.' : 'Friendly: no rating change and nothing added to your record.' })
-        : extra.delta !== undefined && this.mode === 'online' && this.matchMode !== 'friendly'
+        : extra.delta !== undefined && this.mode === 'online' && this.rated
         ? el('p', { class: `delta ${extra.delta >= 0 ? 'up' : 'down'}`, html: `Rating <b>${extra.delta >= 0 ? '+' : '−'}${Math.abs(extra.delta)}</b> to ${this.net.profile?.rating ?? ''}, ${tierOf(this.net.profile?.rating ?? 1000).name}${extra.repeat ? `<br><small>Worth ${Math.round(Math.max(0.1, 0.6 ** extra.repeat) * 100)}%: fight ${extra.repeat + 1} against them in a day. Repeat fights count for less.</small>` : ''}` })
         : null,
       el('p', { class: 'xp-gain', html: `<b>+${this.lastXp || 0} XP</b> toward level ${this.app.level + 1}` }),
@@ -920,11 +993,13 @@ export class FightScreen {
       again.addEventListener('click', () => this.startLocal(this.rival));
       buttons.append(again);
     } else {
-      const find = el('button', { type: 'button', class: 'btn btn-primary', text: 'Find another fight' });
-      find.addEventListener('click', () => { this.endMatchView(); this.queue(); });
-      buttons.append(find);
-      if (v.length === 2 && !this.rematchGone) {
-        const again = el('button', { type: 'button', class: 'btn', text: 'Ask for a rematch' });
+      if (!ffa) {
+        const find = el('button', { type: 'button', class: 'btn btn-primary', text: 'Find another fight' });
+        find.addEventListener('click', () => { this.endMatchView(); this.queue(); });
+        buttons.append(find);
+      }
+      if ((v.length === 2 || ffa) && !this.rematchGone) {
+        const again = el('button', { type: 'button', id: 'rematch-btn', class: ffa ? 'btn btn-primary' : 'btn', text: ffa ? 'Fight again, everyone' : 'Ask for a rematch' });
         again.addEventListener('click', () => { this.send({ t: 'rematch' }); again.disabled = true; });
         buttons.append(again);
       }
