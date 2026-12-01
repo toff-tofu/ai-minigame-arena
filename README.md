@@ -37,11 +37,11 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 
 **Fight.** One life each, a ring of darkness that starts closing at 30 seconds, and a 120-second limit with sudden death on a tie.
 
-- **The gate** queues you for a **duel** or a **pair fight** (two against two). With automatic queueing on, Skirry looks for a fight whenever it is open. When one starts, a banner lets you jump in and call cards.
+- **The gate** queues you for a **duel**, a **pair fight** (two against two), or a rated **Free-for-All**. Free-for-All starts with at least three players, and invite circles hold up to six. Your Elo changes with the result, and your vessel can learn combat lessons. Select **Friendly Fight** at the gate to share a code for an unrated duel.
 - **Vs. your bot.** Select this at the gate to fight your active vessel with the same weapon, spell, and cloak. Review or rebind the controls before starting. Use **WASD** or **arrow keys** to move, aim with the pointer, click to attack, and hold **Shift** while attacking to cast your spell. With **Auto cards** enabled, your bot chooses among its practiced cards. Your vessel can learn from these bouts. They award no XP or record changes.
 - **Parties.** Start a party and share its code so a friend can fight beside you.
 - **Ladder.** Rated fights move an Elo rating with tiers from Ash to Eclipse. Your record, win rate, knockouts, damage per fight and recent fights sit beside the top 25.
-- **Practice and friendly duels.** Six house rivals and unrated invite codes. Pick an unlocked arena for practice and training: Moss grove, Bone crypt, Frost hollow, Ember shrine or Witch bog.
+- **Practice.** Fight one of six house rivals. Pick an unlocked arena for practice and training from Moss grove, Bone crypt, Frost hollow, Ember shrine and Witch bog.
 - Press **1** to **4** to call a card and **0** to fight as usual. Cards with a picked spot wait for a click on the ground.
 
 **Delve.** Gather a party of up to six on the summoning circle and descend into a dungeon. Share the circle's code with friends, or fill empty seats with house rivals. As in fights, the minds do the fighting and you call cards for your own vessel.
@@ -60,7 +60,7 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 - `public/js/sim/bestiary.js` lists every dungeon, monster and boss as data built from shared attack primitives. `monsters.js` runs them (movement, attacks, projectiles, marked strikes, shockwaves, beams, pools, traps) through a hook in the fight simulation. `dungeon.js` plans and runs a whole descent. `server/delve.js` hosts parties of up to six.
 - `public/js/sim/arcana.js` runs what the higher-level weapons and spells leave in the world (arrows, ring blades, witchfire, echoes, voids, totems, wells, cages, tethers) and the conditions they cause (slowed, rooted, silenced, bleeding, chained). `public/js/render/arcana-art.js` draws them.
 - `public/js/render/` draws everything procedurally on a 2D canvas: the 3/4 camera, depth-sorted vessels and props, ink splatters that stay on the floor, hitstop, trauma-based screen shake and particles.
-- `server/` serves the game, runs matchmaking (duels, pair fights, parties) and referees online fights with a small built-in WebSocket implementation. It runs every mind and streams state to the players, who only send card calls and marker spots. Ratings live in `server/data/ladder.json`; set `SKIRRY_DATA` to keep them elsewhere.
+- `server/` serves the game, runs matchmaking (duels, pair fights, parties) and referees online fights with a small built-in WebSocket implementation. It runs every mind and streams state to the players, who only send card calls and marker spots.
 - The mind sees 52 senses, including the foe's aim, reach, spirit and stagger, its own last steps, the ring's progress, and allies and a second foe in pair fights. It thinks in three tiers that narrow like a funnel: 48, then 32, then 24, where the last tier refines the one before it through a skip path. Minds saved with the older two-tier shape (32 and 24) are grown into the new one on load and act exactly as they did.
 - `npm test` checks determinism, learning, strict rules, card markers, cloaks, one-on-one and two-on-two matches, and real online duels and party fights.
 - `npm run pretrain` retrains the house rivals in `public/rivals/`.
@@ -75,10 +75,26 @@ client can be reused if its authorized redirect URI matches
 `APP_ORIGIN` followed by `/auth/google/callback`. For local testing, set the
 origin to the exact loopback URL you open and register its callback separately.
 
-Google sign-in gives each account its own Relay ladder profile. These profiles
-are stored with the rest of the ladder in `RELAY_DATA`. Vessel and training progress
-is saved locally and synced through `RELAY_DATA/progress` while signed in. Open
+Google sign-in gives each account its own ladder profile. Vessel and training
+progress is saved locally and synced to the server while signed in. Open
 Skirry with the same account on another device to pick up your synced progress.
 If the device and account saves have diverged, choose which copy to keep in the
-save dialog. Use a persistent volume for `RELAY_DATA` on Railway. Earlier minigame accounts and replays used a
-separate database.
+save dialog. Earlier minigame accounts and replays used a separate database.
+
+## Keep leaderboard data across deployments
+
+The server stores Elo, profiles, and match history in `ladder.json`, alongside
+the `progress/` directory for account saves. Local development defaults to
+`server/data`. Set `SKIRRY_DATA` to use a different directory on persistent
+storage. The older variable `RELAY_DATA` also works.
+
+On Railway, attach a [persistent volume](https://docs.railway.com/volumes) to
+the game service before deploying this version. The server uses the mounted
+directory automatically. If `SKIRRY_DATA` or `RELAY_DATA` is set, it must point
+to the mount or to a subdirectory inside it. The server refuses to start on
+Railway without a volume to avoid accepting rankings that would be lost.
+
+If the current leaderboard is outside a volume, back up `ladder.json` and
+`progress/` from the running service before redeploying. Restore them to the
+directory the updated service will use. If the current data is already on a
+volume, keep the same volume and data path.

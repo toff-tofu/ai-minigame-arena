@@ -279,6 +279,8 @@
               <div class="seg mode-seg" role="radiogroup" aria-label="Kind of fight" id="mode-seg">
                 <button type="button" role="radio" data-mode="duel">Duel</button>
                 <button type="button" role="radio" data-mode="team">Pair fight</button>
+                <button type="button" role="radio" data-mode="ffa">Free-for-All</button>
+                <button type="button" role="radio" data-mode="friendly">Friendly Fight</button>
                 <button type="button" role="radio" data-mode="self">Vs. your bot</button>
               </div>
             </div>
@@ -296,6 +298,21 @@
               </button>
             </div>
             <p class="gate-line" id="gate-line" role="status"></p>
+            <div class="gate-invite" id="gate-invite" hidden>
+              <div class="ffa-room" id="ffa-room" hidden>
+                <div class="ffa-slots" id="ffa-slots"></div>
+                <div class="row" id="ffa-actions"></div>
+              </div>
+              <div class="row" id="invite-actions">
+                <button class="btn btn-quiet" id="host-room" type="button">Open a circle</button>
+                <form class="row join" id="join-form">
+                  <label class="sr" for="join-code">Invite code</label>
+                  <input id="join-code" placeholder="Code" maxlength="4" autocomplete="off" spellcheck="false">
+                  <button class="btn btn-quiet" type="submit">Join</button>
+                </form>
+              </div>
+              <p class="status" id="net-status" role="status" hidden></p>
+            </div>
             <label class="toggle auto-toggle"><input type="checkbox" id="opt-autoplay"><span id="gate-auto-label">Auto cards: let its mind pick the cards</span></label>
           </section>
 
@@ -314,34 +331,11 @@
           </section>
         </div>
 
-        <div class="lobby-bottom">
-          <section class="practice frame" aria-labelledby="practice-title">
-            <div class="panel-head"><h3 id="practice-title">Practice against a rival</h3><span>On this device, not rated</span></div>
-            <div class="seg arena-pick" id="arena-pick" role="group" aria-label="Arena for practice and training"></div>
-            <div class="cards cards-small" id="rivals"></div>
-          </section>
-          <section class="friendly frame" aria-labelledby="friendly-title">
-            <div class="panel-head"><h3 id="friendly-title">Friendly fight</h3><span>Not rated</span></div>
-            <div class="seg friendly-seg" role="radiogroup" aria-label="Kind of friendly fight" id="friendly-seg">
-              <button type="button" role="radio" data-friendly="duel">Duel</button>
-              <button type="button" role="radio" data-friendly="ffa">Free-for-all</button>
-            </div>
-            <p class="fine" id="friendly-line">Share a four-letter code to fight one friend directly.</p>
-            <div class="ffa-room" id="ffa-room" hidden>
-              <div class="ffa-slots" id="ffa-slots"></div>
-              <div class="row" id="ffa-actions"></div>
-            </div>
-            <div class="row" id="friendly-make">
-              <button class="btn btn-quiet" id="host-room" type="button">Make a code</button>
-              <form class="row join" id="join-form">
-                <label class="sr" for="join-code">Invite code</label>
-                <input id="join-code" placeholder="Code" maxlength="4" autocomplete="off" spellcheck="false">
-                <button class="btn btn-quiet" type="submit">Join</button>
-              </form>
-            </div>
-            <p class="status" id="net-status" role="status"></p>
-          </section>
-        </div>
+        <section class="practice frame" aria-labelledby="practice-title">
+          <div class="panel-head"><h3 id="practice-title">Practice against a rival</h3><span>On this device, not rated</span></div>
+          <div class="seg arena-pick" id="arena-pick" role="group" aria-label="Arena for practice and training"></div>
+          <div class="cards cards-small" id="rivals"></div>
+        </section>
       </div>
 
       <div class="match" id="match" hidden>

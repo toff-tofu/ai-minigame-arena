@@ -583,7 +583,7 @@ details > * + * { margin-top: 10px; }
 }
 .lobby-left { grid-column: 1; display: grid; gap: 14px; align-content: start; }
 .lobby-right { grid-column: 3; display: grid; gap: 14px; align-content: start; grid-template-rows: auto minmax(0, 1fr); min-height: 0; }
-.lobby-bottom { grid-column: 1 / -1; grid-row: 2; display: grid; grid-template-columns: 1fr minmax(280px, 380px); gap: 14px; align-items: stretch; }
+.lobby > .practice { grid-column: 1 / -1; grid-row: 2; }
 .lobby section { padding: 22px 24px; background: linear-gradient(rgba(38, 28, 47, 0.95), rgba(28, 21, 35, 0.95)); display: grid; gap: 12px; align-content: start; }
 .lobby .panel-head { margin: 0; }
 
@@ -661,7 +661,8 @@ details > * + * { margin-top: 10px; }
 .ladder-list canvas { border-radius: 50%; background: radial-gradient(circle at 50% 40%, #3b5246, #1b1321); }
 
 .practice .cards { gap: 12px; }
-.friendly .row { gap: 8px; }
+.gate-invite { display: grid; gap: 8px; width: 100%; }
+.gate-invite .row { justify-content: center; gap: 8px; }
 .join input { width: 92px; text-transform: uppercase; letter-spacing: 0.16em; font-size: 18px; }
 .status { min-height: 1.4em; color: var(--wisp); font-size: 14.5px; }
 .status.err { color: #ef8a99; }
@@ -814,7 +815,7 @@ details > * + * { margin-top: 10px; }
   .lobby { grid-template-columns: 1fr 1fr; grid-template-rows: auto; background: rgba(25, 18, 31, 0.88); }
   .lobby-left { grid-column: 1; }
   .lobby-right { grid-column: 2; }
-  .lobby-bottom { grid-column: 1 / -1; grid-row: auto; grid-template-columns: 1fr; }
+  .lobby > .practice { grid-row: auto; }
   .path small { display: none; }
 }
 /* Below this the Train sidebar stacks under the sandbox and the page scrolls. */
@@ -1092,8 +1093,7 @@ details > * + * { margin-top: 10px; }
   .title-card.show, .bossbar.hit .bar, .dv-unit.low .dv-hp i { animation: none; }
 }
 
-/* Friendly free-for-all: a circle of up to six vessels. */
-.friendly-seg { margin: 2px 0 6px; }
+/* A free-for-all invite circle seats up to six vessels. */
 .ffa-room { display: grid; gap: 10px; }
 .ffa-slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .ffa-slots .party-slot { padding: 8px 6px; }

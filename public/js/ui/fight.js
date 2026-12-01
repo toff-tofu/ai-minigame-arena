@@ -1,6 +1,6 @@
 // Fight: matchmaking, invite codes, house rivals, and direct play against your bot.
 
-import { MAX_HP, HEARTS, SPIRIT_MAX, FIGHT, MAX_CARDS, ARENA_R, CARD_TARGETS, ARENAS, XP, cardTarget, unlockLevel } from '../sim/constants.js';
+import { MAX_HP, HEARTS, SPIRIT_MAX, FIGHT, FFA_MIN, FFA_MAX, MAX_CARDS, ARENA_R, CARD_TARGETS, ARENAS, XP, cardTarget, unlockLevel } from '../sim/constants.js';
 import { Match, viewFromSnapshot } from '../sim/match.js';
 import { createWorld, spellCost, step } from '../sim/sim.js';
 import { decodeParams } from '../sim/brain.js';
@@ -30,6 +30,7 @@ const OLD_ID_KEY = 'relay.id.v1'; // identity from before the game was renamed
 const loadId = () => { try { return JSON.parse(localStorage.getItem(ID_KEY) || localStorage.getItem(OLD_ID_KEY) || 'null') || {}; } catch { return {}; } };
 const saveId = (v) => { try { localStorage.setItem(ID_KEY, JSON.stringify(v)); } catch { /* private mode */ } };
 const clock = (ms) => { const t = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+const MODE_NAME = { duel: 'duel', team: 'pair fight', ffa: 'free-for-all' };
 
 const lerpAngle = (a, b, k) => {
   let d = (b - a) % (Math.PI * 2);
@@ -49,39 +50,35 @@ export class FightScreen {
       () => this.match?.phase === 'fight' || this.match?.phase === 'sudden',
       () => this.endMatchView());
     this.rivals = [];
-    this.net = { state: 'idle', since: 0, waiting: { duel: 0, team: 0 }, online: 0, fights: 0, party: null, profile: null, ladder: [] };
+    this.net = { state: 'idle', since: 0, waiting: { duel: 0, team: 0, ffa: 0 }, online: 0, fights: 0, party: null, profile: null, ladder: [] };
     this.loadRivals();
     $('#seal-core').addEventListener('click', () => {
-      if (this.selfSelected) this.startSelf();
-      else if (this.net.state === 'searching') this.cancel();
+      if (this.gateMode === 'self') this.startSelf();
+      else if (this.net.state === 'searching' || this.roomCode) this.cancel();
+      else if (this.gateMode === 'friendly') this.host();
       else this.queue();
     });
     $('#host-room').addEventListener('click', () => this.host());
     $('#join-form').addEventListener('submit', (e) => { e.preventDefault(); this.join($('#join-code').value); });
     $('#leave-match').addEventListener('click', () => this.leave());
-    for (const b of document.querySelectorAll('#friendly-seg [data-friendly]')) {
-      b.addEventListener('click', () => {
-        if (this.net.ffa) { toast('Leave the circle first to switch.'); return; }
-        this.s.settings.friendlyMode = b.dataset.friendly;
-        this.app.save(true);
-        if (this.roomCode) { this.roomCode = null; this.send({ t: 'cancel' }); this.status(''); }
-        this.renderFriendly();
-      });
-    }
     for (const b of document.querySelectorAll('#mode-seg [data-mode]')) {
       b.addEventListener('click', () => {
-        if (b.dataset.mode === 'self') {
-          this.selfSelected = true;
-          if (this.net.state === 'searching') this.cancel();
-          this.paintGate();
-          return;
+        const mode = b.dataset.mode;
+        if (mode === this.gateMode) return;
+        if (this.inPair && mode === 'duel') { toast('A party of two always fights as a pair. Leave the party to duel alone.'); return; }
+        this.gateOverride = MODE_NAME[mode] ? null : mode;
+        if (!this.gateOverride) {
+          this.s.settings.queueMode = mode;
+          this.app.save(true);
         }
-        if (this.net.party?.members.length > 1 && b.dataset.mode === 'duel') { toast('A party of two always fights as a pair. Leave the party to duel alone.'); return; }
-        this.selfSelected = false;
-        this.s.settings.queueMode = b.dataset.mode;
-        this.app.save(true);
-        if (this.net.state === 'searching') this.queue();
+        if (this.roomCode || this.net.ffa) this.cancel();
+        else if (this.net.state === 'searching') {
+          if (this.gateOverride) this.cancel();
+          else this.queue();
+        }
+        this.status('');
         this.paintGate();
+        this.renderInvite();
       });
     }
     const autoPlay = $('#opt-autoplay');
@@ -212,6 +209,7 @@ export class FightScreen {
     if (this.pendingResult && this.vessels) {
       const r = this.pendingResult;
       this.pendingResult = null;
+      this.mode = 'online';
       $('#lobby').hidden = true; $('#match').hidden = false; $('#result').hidden = true;
       this.resultShown = false;
       this.pendingRecorded = true;
@@ -258,26 +256,23 @@ export class FightScreen {
     this.renderStanding();
     this.renderLadder();
     this.renderRivals();
-    this.renderFriendly();
+    this.renderInvite();
   }
 
-  // Friendly fights: a one-on-one code, or a free-for-all circle of up to six.
-  renderFriendly() {
-    const ffa = this.net.ffa, mode = ffa ? 'ffa' : (this.s.settings.friendlyMode || 'duel');
-    for (const b of document.querySelectorAll('#friendly-seg [data-friendly]')) {
-      const on = b.dataset.friendly === mode;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-checked', String(on));
-    }
-    $('#friendly-line').textContent = ffa
-      ? (ffa.host ? `Share code ${ffa.code}. Start when everyone is in; the last vessel standing wins.` : `In circle ${ffa.code}. Waiting for ${ffa.members[0]?.name || 'the host'} to start.`)
-      : mode === 'ffa'
-        ? 'Make a code and up to five friends can join. Everyone fights everyone; the last vessel standing wins.'
-        : 'Share a four-letter code to fight one friend directly.';
-    $('#host-room').textContent = mode === 'ffa' ? 'Open a circle' : 'Make a code';
-    $('#friendly-make').hidden = !!ffa;
-    const room = $('#ffa-room');
-    room.hidden = !ffa;
+  get inPair() { return this.net.party?.members.length > 1; }
+
+  get gateMode() {
+    const mode = this.s.settings.queueMode || 'duel';
+    return this.gateOverride || (this.inPair && mode !== 'ffa' ? 'team' : mode);
+  }
+
+  renderInvite() {
+    const mode = this.gateMode;
+    const ffa = mode === 'ffa' ? this.net.ffa : null;
+    $('#gate-invite').hidden = mode !== 'ffa' && mode !== 'friendly';
+    $('#host-room').hidden = mode !== 'ffa';
+    $('#invite-actions').hidden = !!ffa;
+    $('#ffa-room').hidden = !ffa;
     if (!ffa) return;
     const slots = $('#ffa-slots'), actions = $('#ffa-actions');
     slots.innerHTML = '';
@@ -292,20 +287,20 @@ export class FightScreen {
     }
     actions.append(el('span', { class: 'code', text: ffa.code }));
     if (ffa.host) {
-      const start = el('button', { type: 'button', class: 'btn btn-primary', text: ffa.members.length < 2 ? 'Waiting for friends' : `Start: ${ffa.members.length} vessels` });
-      start.disabled = ffa.members.length < 2;
+      const start = el('button', { type: 'button', class: 'btn btn-primary', text: ffa.members.length < FFA_MIN ? `Waiting for ${FFA_MIN} players` : `Start with ${ffa.members.length} players` });
+      start.disabled = ffa.members.length < FFA_MIN;
       start.addEventListener('click', () => this.send({ t: 'ffaStart' }));
       actions.append(start);
     }
     const leave = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Leave the circle' });
-    leave.addEventListener('click', () => { this.send({ t: 'cancel' }); this.net.ffa = null; this.renderFriendly(); });
+    leave.addEventListener('click', () => this.cancel());
     actions.append(leave);
   }
 
   // The seal in the middle of the gate shows what matchmaking is doing.
   paintGate() {
-    const n = this.net, s = this.s;
-    const mode = this.selfSelected ? 'self' : n.party?.members.length > 1 ? 'team' : (s.settings.queueMode || 'duel');
+    const n = this.net;
+    const mode = this.gateMode;
     for (const b of document.querySelectorAll('#mode-seg [data-mode]')) {
       const on = b.dataset.mode === mode;
       b.classList.toggle('on', on);
@@ -313,9 +308,12 @@ export class FightScreen {
     }
     const seal = $('#seal');
     const big = $('#seal-big'), small = $('#seal-small'), line = $('#gate-line');
-    const leaderBlocked = mode !== 'self' && n.party && !n.party.leader;
+    const leaderBlocked = mode === 'team' && n.party && !n.party.leader;
     const live = this.mode === 'online' && this.match && !this.match.result;
-    seal.dataset.state = mode === 'self' && !live ? 'idle' : n.state;
+    const searching = n.state === 'searching' && n.queueMode === mode;
+    const circle = mode === 'ffa' ? n.ffa : null;
+    seal.hidden = !!circle;
+    seal.dataset.state = live ? 'fighting' : mode === 'self' ? 'idle' : searching ? 'searching' : n.state === 'offline' ? 'offline' : 'idle';
     $('#gate-auto-label').textContent = mode === 'self' ? 'Auto cards: let your bot pick its cards' : 'Auto cards: let its mind pick the cards';
     if (live) {
       big.textContent = 'Fighting';
@@ -329,15 +327,32 @@ export class FightScreen {
       big.textContent = 'Offline';
       small.textContent = 'Try again';
       line.textContent = 'Not connected to the server. Practice fights still work.';
-    } else if (n.state === 'searching') {
+    } else if (circle) {
+      line.textContent = circle.host
+        ? `Share the code below. ${circle.members.length} of ${circle.max} players joined.`
+        : `Waiting for ${circle.members[0]?.name || 'the host'} to start.`;
+    } else if (mode === 'friendly') {
+      big.textContent = this.roomCode || 'Make a code';
+      small.textContent = this.roomCode ? 'Cancel invite' : 'Invite a friend';
+      line.textContent = 'Unrated duel. Share a four-letter code or join a friend.';
+    } else if (searching) {
       big.textContent = clock(Date.now() - n.since);
       small.textContent = 'Stop looking';
-      const others = Math.max(0, (n.waiting[mode] || 0) - (n.party?.members.length || 1));
-      line.textContent = `Looking for a ${mode === 'team' ? 'pair fight' : 'duel'}. ${others ? `${others} other${others === 1 ? '' : 's'} looking too.` : 'Nobody else is looking yet.'}${Date.now() - n.since > 6000 ? ' If nobody turns up within 20 seconds, a house rival steps in for an unrated fight.' : ''}`;
+      if (mode === 'ffa') {
+        const waiting = n.waiting.ffa || 1;
+        line.textContent = `Looking for a rated free-for-all. ${waiting} waiting. At least ${FFA_MIN} players needed.`;
+      } else {
+        const others = Math.max(0, (n.waiting[mode] || 0) - (n.party?.members.length || 1));
+        line.textContent = `Looking for a ${MODE_NAME[mode]}. ${others ? `${others} other${others === 1 ? '' : 's'} looking too.` : 'Nobody else is looking yet.'}${Date.now() - n.since > 6000 ? ' If nobody turns up within 20 seconds, a house rival steps in for an unrated fight.' : ''}`;
+      }
+    } else if (mode === 'ffa') {
+      big.textContent = 'Find a fight';
+      small.textContent = 'Everyone for themselves';
+      line.textContent = `Rated. At least ${FFA_MIN} players to start, up to ${FFA_MAX} in an invite circle.`;
     } else {
       big.textContent = leaderBlocked ? 'Ready' : 'Find a fight';
       small.textContent = leaderBlocked ? 'Your leader starts' : mode === 'team' ? 'Two against two' : 'One against one';
-      const looking = (n.waiting.duel || 0) + (n.waiting.team || 0);
+      const looking = Object.values(n.waiting).reduce((sum, count) => sum + count, 0);
       const { mind } = this.app.character;
       line.textContent = !mind.rounds && !mind.combat
         ? 'Its mind is fresh. It can learn here or in Train.'
@@ -410,7 +425,7 @@ export class FightScreen {
     );
     const hist = p?.history || [];
     if (hist.length) {
-      host.append(el('ol', { class: 'recent', 'aria-label': 'Recent fights' }, ...hist.slice(0, 8).map((h) => el('li', { class: h.score === 1 ? 'w' : h.score === 0 ? 'l' : 'd', title: `${h.score === 1 ? 'Won' : h.score === 0 ? 'Lost' : 'Drew'} against ${h.vs.join(' and ')} (${h.mode === 'team' ? 'pair fight' : 'duel'}, ${h.reason === 'ko' ? 'knockout' : 'time'})` },
+      host.append(el('ol', { class: 'recent', 'aria-label': 'Recent fights' }, ...hist.slice(0, 8).map((h) => el('li', { class: h.score === 1 ? 'w' : h.score === 0 ? 'l' : 'd', title: `${h.score === 1 ? 'Won' : h.score === 0 ? 'Lost' : 'Drew'} against ${h.vs.join(' and ')} (${MODE_NAME[h.mode] || 'duel'}, ${h.reason === 'ko' ? 'knockout' : 'time'})` },
         el('b', { text: h.score === 1 ? 'W' : h.score === 0 ? 'L' : 'D' }),
         el('span', { text: h.vs.join(' & ') }),
         el('small', { text: `${h.delta >= 0 ? '+' : '−'}${Math.abs(h.delta)}` })))));
@@ -493,6 +508,8 @@ export class FightScreen {
       this.net.state = 'offline';
       this.net.party = null;
       this.net.ffa = null;
+      this.roomCode = null;
+      this.status('');
       this.ws = null;
       if (this.app.active === 'fight') this.renderLobby();
       // Try again later; the server may simply have restarted.
@@ -524,6 +541,7 @@ export class FightScreen {
 
   status(text, err = false) {
     const st = $('#net-status');
+    st.hidden = !text;
     st.textContent = text;
     st.classList.toggle('err', err);
   }
@@ -531,9 +549,10 @@ export class FightScreen {
 
   queue(auto = false) {
     if (this.mode === 'local' && this.match && !this.match.result) return;
-    const mode = this.net.party?.members.length > 1 ? 'team' : (this.s.settings.queueMode || 'duel');
+    const mode = this.gateMode;
+    if (!MODE_NAME[mode]) return;
     this.withServer(() => {
-      if (this.selfSelected || (this.mode === 'local' && this.match && !this.match.result)) return;
+      if (this.gateMode !== mode || (this.mode === 'local' && this.match && !this.match.result)) return;
       this.hello();
       this.send({ t: 'queue', mode });
       this.net.auto = auto;
@@ -548,14 +567,25 @@ export class FightScreen {
 
 
   host() {
-    const mode = this.s.settings.friendlyMode === 'ffa' ? 'ffa' : 'duel';
-    this.withServer(() => { this.hello(); this.send({ t: 'host', mode }); });
+    const choice = this.gateMode;
+    this.withServer(() => {
+      if (this.gateMode !== choice) return;
+      this.status('');
+      this.hello();
+      this.send({ t: 'host', mode: choice === 'ffa' ? 'ffa' : 'duel' });
+    });
   }
 
 
   join(code) {
     if (!code.trim()) { this.status('Type the four-letter code your friend sees.', true); return; }
-    this.withServer(() => { this.hello(); this.send({ t: 'join', code }); });
+    const choice = this.gateMode;
+    this.withServer(() => {
+      if (this.gateMode !== choice) return;
+      this.status('');
+      this.hello();
+      this.send({ t: 'join', code, mode: choice === 'ffa' ? 'ffa' : 'duel' });
+    });
   }
 
 
@@ -572,21 +602,33 @@ export class FightScreen {
         n.online = m.count; n.waiting = m.waiting || n.waiting; n.fights = m.fights || 0;
         if (this.app.active === 'fight') this.paintGate();
         break;
-      case 'queued': n.state = 'searching'; n.since = m.since || Date.now(); lobby(); break;
+      case 'queued':
+        n.state = 'searching';
+        n.queueMode = m.mode;
+        n.since = m.since || Date.now();
+        if (m.mode === 'team' && m.mode !== this.gateMode && this.inPair && !n.party.leader) {
+          this.gateOverride = null;
+          this.s.settings.queueMode = 'team';
+        }
+        lobby();
+        break;
       case 'cancelled':
         n.state = 'idle';
         if (m.why) toast(m.why);
         lobby();
         break;
-      case 'room': this.roomCode = m.code; this.status(`Your code is ${m.code}. Your friend types it under Join.`); break;
+      case 'room':
+        this.roomCode = m.code;
+        if (this.roomCode) n.state = 'idle';
+        lobby();
+        break;
       case 'ffaRoom':
         n.ffa = m.code ? { code: m.code, host: m.host, max: m.max, members: m.members } : null;
-        if (n.ffa) { this.roomCode = null; this.status(''); }
-        if (this.app.active === 'fight') this.renderFriendly();
+        if (n.ffa) { n.state = 'idle'; this.status(''); }
+        lobby();
         break;
       case 'party':
         n.party = m.code ? { code: m.code, leader: m.leader, members: m.members } : null;
-        if (n.party?.members.length > 1) this.s.settings.queueMode = 'team';
         lobby();
         break;
       case 'note': toast(m.text); break;
@@ -601,7 +643,7 @@ export class FightScreen {
       case 'opponentGone': {
         this.rematchGone = true;
         const b = $('#rematch-btn');
-        if (b) { b.disabled = true; b.textContent = this.matchMode === 'ffa' ? 'Everyone else has left' : 'Your opponent has left'; }
+        if (b) { b.disabled = true; b.textContent = this.matchMode === 'ffa' ? `Rematch needs ${FFA_MIN} players` : 'Your opponent has left'; }
         break;
       }
     }
@@ -670,7 +712,7 @@ export class FightScreen {
 
   startLocal(rival) {
     const s = this.app.character;
-    if (this.net.state === 'searching') this.cancel();
+    if (this.net.state === 'searching' || this.roomCode || this.net.ffa) this.cancel();
     const me = { ...vesselForFight(s, this.app.username), params: s.mind.params.slice() };
     const foe = { name: rival.name, look: rival.look, loadout: rival.loadout, cards: rival.cards, rules: rival.rules, params: decodeParams(rival.params), rounds: rival.rounds };
     if (!foe.params) { toast(`${rival.name} could not be loaded.`); return; }
@@ -700,14 +742,16 @@ export class FightScreen {
 
   startOnline(m) {
     if (this.mode === 'local' && this.match) this.endMatchView();
-    this.selfSelected = false;
+    this.pendingResult = null;
+    this.gateOverride = m.mode === 'friendly' ? 'friendly' : null;
+    if (m.mode === 'ffa') this.s.settings.queueMode = 'ffa';
     this.mode = 'online';
     this.side = m.side;
     this.matchMode = m.mode;
     this.vessels = m.vessels;
     this.planVessels = m.vessels.map((v) => ({ ...v, params: decodeParams(v.params) }));
     this.lastSnapK = m.snap.k;
-    this.rated = m.rated !== false && m.mode !== 'friendly' && m.mode !== 'ffa';
+    this.rated = m.rated !== false && m.mode !== 'friendly';
     this.vsBots = !!m.vsBots;
     this.rematchGone = false;
     this.view = viewFromSnapshot(m.snap, m.vessels);
@@ -1091,13 +1135,13 @@ export class FightScreen {
       again.addEventListener('click', () => self ? this.startSelf() : this.startLocal(this.rival));
       buttons.append(again);
     } else {
-      if (!ffa) {
+      if (this.matchMode !== 'friendly') {
         const find = el('button', { type: 'button', class: 'btn btn-primary', text: 'Find another fight' });
         find.addEventListener('click', () => { this.endMatchView(); this.queue(); });
         buttons.append(find);
       }
       if ((v.length === 2 || ffa) && !this.rematchGone) {
-        const again = el('button', { type: 'button', id: 'rematch-btn', class: ffa ? 'btn btn-primary' : 'btn', text: ffa ? 'Fight again, everyone' : 'Ask for a rematch' });
+        const again = el('button', { type: 'button', id: 'rematch-btn', class: 'btn', text: ffa ? 'Fight again with this group' : 'Ask for a rematch' });
         again.addEventListener('click', () => { this.send({ t: 'rematch' }); again.disabled = true; });
         buttons.append(again);
       }

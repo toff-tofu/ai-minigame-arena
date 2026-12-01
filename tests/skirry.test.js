@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeRng } from '../public/js/sim/rng.js';
@@ -162,6 +162,91 @@ test('two players can find each other and fight online', async () => {
   } finally {
     server.kill();
   }
+});
+
+test('a Railway redeploy keeps the latest Elo and match history on its volume', { timeout: 10_000 }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'skirry-redeploy-'));
+  const volume = join(root, 'volume');
+  const releases = ['old', 'new'].map((name) => join(root, name));
+  for (const path of [volume, ...releases]) mkdirSync(path);
+  const port = 7400 + Math.floor(Math.random() * 300);
+  const entry = fileURLToPath(new URL('../server/server.js', import.meta.url));
+  const startServer = (cwd) => spawn(process.execPath, [entry], {
+    cwd,
+    env: {
+      ...process.env, PORT: String(port), HOST: '127.0.0.1', SKIRRY_BOT_AFTER: '600',
+      SKIRRY_DATA: '', RELAY_DATA: '', RAILWAY_ENVIRONMENT_ID: 'test', RAILWAY_VOLUME_MOUNT_PATH: volume,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let server = startServer(releases[0]);
+  const sockets = [];
+  async function stopServer() {
+    if (server.exitCode !== null || server.signalCode !== null) return;
+    const exit = once(server, 'exit');
+    server.kill('SIGKILL');
+    await exit;
+  }
+  t.after(async () => {
+    for (const ws of sockets) ws.close();
+    await stopServer();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const send = (ws, message) => ws.send(JSON.stringify(message));
+  const waitFor = (ws, pick) => new Promise((resolve, reject) => {
+    const signal = AbortSignal.timeout(3000);
+    const receive = ({ data }) => {
+      const message = JSON.parse(data);
+      if (!pick(message)) return;
+      ws.removeEventListener('message', receive);
+      resolve(message);
+    };
+    ws.addEventListener('message', receive, { signal });
+    signal.addEventListener('abort', () => reject(new Error('Timed out waiting for the server')), { once: true });
+  });
+  async function connect(name, seed, identity) {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    sockets.push(ws);
+    await once(ws, 'open', { signal: AbortSignal.timeout(3000) });
+    const welcome = waitFor(ws, (m) => m.t === 'welcome');
+    send(ws, { t: 'hello', ...identity, vessel: { name, params: encodeParams(createMind(makeRng(seed))) } });
+    const { id, key } = await welcome;
+    return { ws, id, key };
+  }
+  await once(server.stdout, 'data', { signal: AbortSignal.timeout(3000) });
+  const [a, b] = await Promise.all([connect('Ash', 1), connect('Birch', 2)]);
+  const starts = [a, b].map(({ ws }) => waitFor(ws, (m) => m.t === 'start'));
+  for (const { ws } of [a, b]) send(ws, { t: 'queue' });
+  assert.ok((await Promise.all(starts)).every((m) => m.rated));
+  const finished = waitFor(a.ws, (m) => m.t === 'online' && m.fights === 0);
+  for (const { ws } of [a, b]) send(ws, { t: 'leave' });
+  await finished;
+  // Replace the server immediately, before a deferred ladder write could run.
+  await stopServer();
+  const file = join(volume, 'ladder.json');
+  const stored = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(stored[a.id].fights, 1);
+  assert.equal(stored[b.id].fights, 1);
+  server = startServer(releases[1]);
+  await once(server.stdout, 'data', { signal: AbortSignal.timeout(3000) });
+  const returning = await connect('Ash', 1, { id: a.id, key: a.key });
+  assert.equal(returning.id, a.id);
+  const loaded = waitFor(returning.ws, (m) => m.t === 'ladder');
+  send(returning.ws, { t: 'ladder' });
+  const { me, top } = await loaded;
+  assert.equal(me.rating, stored[a.id].rating);
+  assert.deepEqual(me.history, stored[a.id].history);
+  assert.deepEqual(new Set(top.map((p) => p.id)), new Set([a.id, b.id]));
+
+  await stopServer();
+  writeFileSync(file, 'corrupt data');
+  server = startServer(releases[1]);
+  const stderr = [];
+  server.stderr.on('data', (chunk) => stderr.push(chunk));
+  const [code] = await once(server, 'close', { signal: AbortSignal.timeout(3000) });
+  assert.notEqual(code, 0);
+  assert.match(Buffer.concat(stderr).toString(), /Could not load the leaderboard/);
+  assert.equal(readFileSync(file, 'utf8'), 'corrupt data');
 });
 
 test('an account username stays public when changing private vessel slots', { timeout: 10_000 }, async (t) => {
@@ -458,7 +543,7 @@ test('a free-for-all keeps going until one vessel is left', () => {
   if (m.result.reason === 'ko' && m.result.winner >= 0) assert.equal(fs.filter((f) => f.st !== 'dead').length, 1);
 });
 
-test('friends gather in a free-for-all circle and fight unrated', async () => {
+test('the Gate hosts rated free-for-all circles and queues three distinct players', async () => {
   const port = 6200 + Math.floor(Math.random() * 400);
   const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', SKIRRY_DATA: mkdtempSync(join(tmpdir(), 'skirry-')), SKIRRY_BOT_AFTER: '600' }, stdio: ['ignore', 'pipe', 'pipe'] });
   try {
@@ -466,24 +551,30 @@ test('friends gather in a free-for-all circle and fight unrated', async () => {
       server.stdout.on('data', (d) => { if (String(d).includes('running')) resolve(); });
       setTimeout(() => reject(new Error('server did not start')), 5000);
     });
-    const client = (name, seed) => new Promise((resolve, reject) => {
+    const client = (name, seed, identity) => new Promise((resolve, reject) => {
       const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
       const seen = [];
       ws.onmessage = (e) => seen.push(JSON.parse(e.data));
-      ws.onopen = () => { ws.send(JSON.stringify({ t: 'hello', vessel: { name, look: {}, loadout: {}, cards: [], params: encodeParams(createMind(makeRng(seed))), rounds: 10 } })); resolve({ ws, seen }); };
+      ws.onopen = () => { ws.send(JSON.stringify({ t: 'hello', ...identity, vessel: { name, look: {}, loadout: {}, cards: [], params: encodeParams(createMind(makeRng(seed))), rounds: 10, study: seed } })); resolve({ ws, seen }); };
       ws.onerror = reject;
     });
     const waitFor = (c, t, ok = () => true) => new Promise((resolve, reject) => {
-      const iv = setInterval(() => { const m = c.seen.find((x) => x.t === t && ok(x)); if (m) { clearInterval(iv); resolve(m); } }, 20);
-      setTimeout(() => { clearInterval(iv); reject(new Error(`no ${t}`)); }, 8000);
+      const iv = setInterval(() => {
+        const m = c.seen.find((x) => x.t === t && ok(x));
+        if (m) { clearInterval(iv); clearTimeout(timer); resolve(m); }
+      }, 20);
+      const timer = setTimeout(() => { clearInterval(iv); reject(new Error(`no ${t}`)); }, 8000);
     });
     const cs = [await client('Ash', 1), await client('Birch', 2), await client('Cedar', 3)];
     await Promise.all(cs.map((c) => waitFor(c, 'welcome')));
     cs[0].ws.send(JSON.stringify({ t: 'host', mode: 'ffa' }));
     const room = await waitFor(cs[0], 'ffaRoom');
     assert.ok(room.host && room.max === 6);
-    cs[1].ws.send(JSON.stringify({ t: 'join', code: room.code }));
-    cs[2].ws.send(JSON.stringify({ t: 'join', code: room.code }));
+    cs[1].ws.send(JSON.stringify({ t: 'join', code: room.code, mode: 'ffa' }));
+    await waitFor(cs[0], 'ffaRoom', (m) => m.members?.length === 2);
+    cs[0].ws.send(JSON.stringify({ t: 'ffaStart' }));
+    await waitFor(cs[0], 'error', (m) => m.text.includes('at least three'));
+    cs[2].ws.send(JSON.stringify({ t: 'join', code: room.code, mode: 'ffa' }));
     await waitFor(cs[0], 'ffaRoom', (m) => m.members?.length === 3);
     // Only the host can start.
     cs[1].ws.send(JSON.stringify({ t: 'ffaStart' }));
@@ -491,13 +582,34 @@ test('friends gather in a free-for-all circle and fight unrated', async () => {
     assert.ok(!cs[1].seen.some((m) => m.t === 'start'));
     cs[0].ws.send(JSON.stringify({ t: 'ffaStart' }));
     const starts = await Promise.all(cs.map((c) => waitFor(c, 'start')));
-    assert.ok(starts.every((s) => s.mode === 'ffa' && s.rated === false && s.vessels.length === 3));
+    assert.ok(starts.every((s) => s.mode === 'ffa' && s.rated && !s.vsBots && s.vessels.length === 3));
     assert.deepEqual(new Set(starts.map((s) => s.team)).size, 3, 'everyone fights on their own');
+    assert.deepEqual(starts.map((s) => s.study), [1, 2, 3], 'each player gets its own study ID');
     for (const c of cs) c.ws.send(JSON.stringify({ t: 'leave' }));
-    await new Promise((r) => setTimeout(r, 1500));
-    cs[0].ws.send(JSON.stringify({ t: 'ladder' }));
-    const ladder = await waitFor(cs[0], 'ladder', (m) => m.me);
-    assert.equal(ladder.me.fights, 0, 'friendly fights leave the record alone');
+    await waitFor(cs[0], 'online', (m) => m.fights === 0 && cs[0].seen.indexOf(m) > cs[0].seen.indexOf(starts[0]));
+    for (const c of cs) c.ws.send(JSON.stringify({ t: 'ladder' }));
+    const profiles = await Promise.all(cs.map(async (c) => (await waitFor(c, 'ladder')).me));
+    assert.ok(profiles.every((p) => p.fights === 1 && p.history[0].mode === 'ffa' && p.history[0].vs.length === 2));
+    if (profiles[0].draws) {
+      assert.deepEqual(profiles.map((p) => p.rating), [1000, 1000, 1000]);
+    } else {
+      assert.deepEqual(profiles.map((p) => p.rating).sort((a, b) => a - b), [980, 980, 1080]);
+      assert.equal(profiles.filter((p) => p.wins === 1).length, 1);
+      assert.equal(profiles.filter((p) => p.losses === 1).length, 2);
+    }
+
+    const { id, key } = await waitFor(cs[0], 'welcome');
+    const tab = await client('Ash', 4, { id, key });
+    await waitFor(tab, 'welcome');
+    cs[0].ws.send(JSON.stringify({ t: 'queue', mode: 'ffa' }));
+    await waitFor(cs[0], 'queued', (m) => m.mode === 'ffa');
+    for (const c of [tab, cs[1]]) c.ws.send(JSON.stringify({ t: 'queue', mode: 'ffa' }));
+    await waitFor(tab, 'online', (m) => m.waiting.ffa === 3);
+    assert.ok(!tab.seen.some((m) => m.t === 'start'), 'two tabs on one profile cannot complete a group');
+    cs[2].ws.send(JSON.stringify({ t: 'queue', mode: 'ffa' }));
+    for (const [i, c] of cs.entries()) await waitFor(c, 'start', (m) => m !== starts[i] && m.mode === 'ffa' && m.rated);
+    assert.ok(!tab.seen.some((m) => m.t === 'start'));
+    tab.ws.close();
     for (const c of cs) c.ws.close();
   } finally {
     server.kill();

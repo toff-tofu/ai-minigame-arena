@@ -430,6 +430,8 @@ export const CARD_TEMPLATES = [
   { name: 'Hold center', sigil: 'knot', target: 'none', praise: P({ close: 0.5, spell: 0.5, inside: 2, center: 3 }) },
 ];
 export const MAX_CARDS = 4;
+export const FFA_MIN = 3;
+export const FFA_MAX = 6;
 
 // Online and practice fights: one life each, a closing ring, a time limit.
 export const FIGHT = {

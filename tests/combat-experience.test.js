@@ -7,15 +7,16 @@ import { CombatRoster, freshVessel, learnFromCombat, resetMind, vesselForFight }
 
 const playerAction = () => ({ attack: true, mf: 1, aimAt: 0 });
 
-for (const mode of ['Fight', 'Vs. You', 'Delve']) {
+for (const mode of ['Fight', 'Free-for-All', 'Vs. You', 'Delve']) {
   test(`${mode} teaches the active vessel without changing the live result`, () => {
     const slot = freshVessel();
     slot.mind.params.fill(0);
     const vessel = { ...vesselForFight(slot), params: new Float32Array(PARAM_COUNT) };
-    const side = mode === 'Vs. You' ? 1 : 0;
+    const side = mode === 'Free-for-All' ? 2 : mode === 'Vs. You' ? 1 : 0;
+    const vessels = mode === 'Free-for-All' ? [vessel, vessel, vessel] : [vessel, vessel];
     const make = (learn) => mode === 'Delve'
       ? new Dungeon({ vessels: [vessel], seed: 20, rooms: 1, learn })
-      : new Match({ vessels: [vessel, vessel], seed: 20, playerAction: side === 1 ? playerAction : null, learn });
+      : new Match({ vessels, seed: 20, playerAction: mode === 'Vs. You' ? playerAction : null, learn });
     const watched = make([side]), original = make([]);
     // Call the first card in both encounters so the lesson targets that head.
     watched.setCommand(side, 0);

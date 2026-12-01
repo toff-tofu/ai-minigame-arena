@@ -15,7 +15,7 @@ import { Match } from '../public/js/sim/match.js';
 import { combatPraise } from '../public/js/sim/combat-experience.js';
 import { decodeParams, encodeParams } from '../public/js/sim/brain.js';
 import { Autopilot } from '../public/js/sim/planner.js';
-import { WEAPONS, SPELLS, CLOAKS, LOOK, DEFAULT_LOOK, CARD_SIGILS, MAX_CARDS, ARENAS, cardTarget, cleanRules } from '../public/js/sim/constants.js';
+import { WEAPONS, SPELLS, CLOAKS, LOOK, DEFAULT_LOOK, CARD_SIGILS, MAX_CARDS, FFA_MIN, FFA_MAX, ARENAS, cardTarget, cleanRules } from '../public/js/sim/constants.js';
 
 const ROOT = resolve(fileURLToPath(new URL('../public', import.meta.url)));
 const PORT = Number(process.env.PORT) || 4173;
@@ -70,17 +70,41 @@ const server = createServer(async (req, res) => {
 
 // ---------------------------------------------------------------- ladder
 
-// Ratings and records live in a small JSON file next to the server.
-const DATA_ENV = process.env.SKIRRY_DATA ?? process.env.RELAY_DATA; // RELAY_* still works from before the rename
-const DATA_DIR = DATA_ENV ? resolve(DATA_ENV) : resolve(fileURLToPath(new URL('./data', import.meta.url)));
+function dataDirectory() {
+  const configured = process.env.SKIRRY_DATA || process.env.RELAY_DATA;
+  const mount = process.env.RAILWAY_VOLUME_MOUNT_PATH;
+  if (!mount && process.env.RAILWAY_ENVIRONMENT_ID) {
+    throw new Error('Attach a persistent Railway volume to store the leaderboard and account saves.');
+  }
+  if (!mount) return configured ? resolve(configured) : fileURLToPath(new URL('./data', import.meta.url));
+  const volume = resolve(mount);
+  const directory = configured ? resolve(configured) : volume;
+  if (directory !== volume && !directory.startsWith(join(volume, sep))) {
+    throw new Error('SKIRRY_DATA or RELAY_DATA must point inside the Railway volume. Move existing saves there before changing the path.');
+  }
+  return directory;
+}
+
+const DATA_DIR = dataDirectory();
 const LADDER_FILE = join(DATA_DIR, 'ladder.json');
 const START_RATING = 1000;
-let ladder = {};
-try { ladder = JSON.parse(readFileSync(LADDER_FILE, 'utf8')); } catch { ladder = {}; }
+
+function readLadder() {
+  try {
+    const data = JSON.parse(readFileSync(LADDER_FILE, 'utf8'));
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Expected a leaderboard object');
+    return data;
+  } catch (err) {
+    if (err.code === 'ENOENT') return {};
+    throw new Error('Could not load the leaderboard at ' + LADDER_FILE, { cause: err });
+  }
+}
+
+const ladder = readLadder();
 let ladderTimer = 0;
 function writeLadder(data) {
   mkdirSync(DATA_DIR, { recursive: true });
-  writeFileSync(LADDER_FILE + '.tmp', JSON.stringify(data));
+  writeFileSync(LADDER_FILE + '.tmp', JSON.stringify(data), { mode: 0o600 });
   renameSync(LADDER_FILE + '.tmp', LADDER_FILE);
 }
 
@@ -178,10 +202,8 @@ function ladderTop(n = 25) {
 // ---------------------------------------------------------------- players
 
 const clients = new Map(); // id -> client
-const queue = []; // entries: { unit: [clients], mode: 'duel' | 'team', since }
-const rooms = new Map(); // invite code -> { code, mode: 'duel' | 'ffa', members: [clients] } (friendly, unrated)
-const FFA_MAX = 6;
-const UNRATED = new Set(['friendly', 'ffa']);
+const queue = []; // entries: { unit: [clients], mode: 'duel' | 'team' | 'ffa', since }
+const rooms = new Map(); // invite code -> { code, mode: 'duel' | 'ffa', members: [clients] }
 const parties = new Map(); // party code -> { code, members: [clients] }
 const matches = new Set();
 let nextId = 1;
@@ -262,7 +284,7 @@ function leaveQueue(c) {
   leaveRoom(c);
 }
 
-// ---------------------------------------------------------------- friendly rooms
+// ---------------------------------------------------------------- invite rooms
 
 function roomState(r) {
   if (r.mode !== 'ffa') return;
@@ -279,14 +301,14 @@ function leaveRoom(c) {
   c.room = null;
   if (!r) return;
   r.members = r.members.filter((m) => m !== c);
-  if (r.mode === 'ffa') send(c, { t: 'ffaRoom', code: null });
+  send(c, { t: r.mode === 'ffa' ? 'ffaRoom' : 'room', code: null });
   if (!r.members.length) { rooms.delete(r.code); return; }
   for (const m of r.members) send(m, { t: 'note', text: `${c.vessel?.name || 'A vessel'} left the circle.` });
   roomState(r);
 }
 
 function waitingCounts() {
-  const w = { duel: 0, team: 0 };
+  const w = { duel: 0, team: 0, ffa: 0 };
   for (const e of queue) w[e.mode] += e.unit.length;
   return w;
 }
@@ -331,12 +353,13 @@ function leaveParty(c) {
 
 function enqueue(c, mode) {
   if (!c.vessel || c.match) return;
-  const unit = unitOf(c);
-  if (c.party && c.party.members[0] !== c) { send(c, { t: 'error', text: 'Only the party leader can start looking.' }); return; }
+  const unit = mode === 'ffa' ? [c] : unitOf(c);
+  if (mode !== 'ffa' && c.party && c.party.members[0] !== c) { send(c, { t: 'error', text: 'Only the party leader can start looking.' }); return; }
   if (unit.some((m) => !m.vessel || m.match)) { send(c, { t: 'error', text: 'Your partner is still in a fight. Wait for it to end.' }); return; }
   if (unit.length > 1) mode = 'team';
-  if (mode !== 'team') mode = 'duel';
-  leaveQueue(c);
+  if (mode !== 'team' && mode !== 'ffa') mode = 'duel';
+  leaveLastMatches(...unit);
+  for (const m of unit) leaveQueue(m);
   queue.push({ unit, mode, since: Date.now() });
   for (const m of unit) send(m, { t: 'queued', mode, since: Date.now() });
   tryMatch();
@@ -365,6 +388,21 @@ function tryMatch() {
     const [b] = duels.splice(best, 1);
     startMatch([a.unit, b.unit], 'duel', [a, b]);
   }
+  // Give each queued player their own team. A second tab on the same profile
+  // stays in the queue until it can face a different set of players.
+  const circles = queue.filter((e) => e.mode === 'ffa' && e.unit[0].ws.open);
+  while (circles.length >= FFA_MIN) {
+    const group = [], players = [];
+    for (const entry of circles) {
+      if (clash(players, entry.unit)) continue;
+      group.push(entry);
+      players.push(...entry.unit);
+      if (group.length === FFA_MIN) break;
+    }
+    if (group.length < FFA_MIN) break;
+    for (const entry of group) circles.splice(circles.indexOf(entry), 1);
+    startMatch(group.map((e) => e.unit), 'ffa', group);
+  }
   // Team fights: parties are teams; lone players are paired into teams.
   const teams = queue.filter((e) => e.mode === 'team' && e.unit.every((c) => c.ws.open));
   const units = teams.filter((e) => e.unit.length === 2).map((e) => ({ members: e.unit, entries: [e] }));
@@ -386,6 +424,7 @@ function tryMatch() {
   // Anyone left waiting too long gets house rivals instead.
   if (!rivals.length) return;
   for (const e of [...queue]) {
+    if (e.mode === 'ffa') continue;
     if (now - e.since < BOT_AFTER || !e.unit.every((c) => c.ws.open)) continue;
     const names = e.unit.map((c) => c.vessel.name);
     const bot = () => { const b = makeBot(names); names.push(b.vessel.name); return b; };
@@ -398,13 +437,13 @@ setInterval(tryMatch, 2000);
 function startMatch(sides, mode, entries = []) {
   for (const e of entries) { const i = queue.indexOf(e); if (i >= 0) queue.splice(i, 1); }
   const players = [];
-  sides.forEach((unit, team) => unit.forEach((c) => { leaveQueue(c); c.team = team; players.push(c); }));
+  sides.forEach((unit, team) => unit.forEach((c) => { leaveQueue(c); c.lastMatch = null; c.team = team; players.push(c); }));
   const seed = Math.floor(Math.random() * 2 ** 31);
   const vessels = players.map((c) => ({ ...c.vessel, team: c.team }));
   const learn = vessels.flatMap((v, i) => v.study !== null && !players[i].bot ? [i] : []);
   const match = new Match({ vessels, seed, learn });
   const vsBots = players.some((c) => c.bot);
-  const m = { match, players, mode, vsBots, rated: !UNRATED.has(mode) && !vsBots, last: performance.now(), sendAcc: 0, events: [], doneAt: 0, rematch: players.map(() => false), id: nextId++, settled: false };
+  const m = { match, players, profiles: players.map((c) => c.profile), mode, vsBots, rated: mode !== 'friendly' && !vsBots, last: performance.now(), sendAcc: 0, events: [], doneAt: 0, rematch: players.map(() => false), id: nextId++ };
   matches.add(m);
   const pub = players.map((c) => publicVessel(c, c.team));
   players.forEach((c, side) => {
@@ -436,30 +475,41 @@ function noteMeetings(p, oppIds, now) {
   for (const id of Object.keys(met)) if (!met[id].some((t) => now - t < REPEAT_WINDOW)) delete met[id];
 }
 
-function settle(m) {
-  if (m.settled) return;
-  m.settled = true;
+function settle(m, tickTime) {
+  if (m.settled) return true;
   const r = m.match.result;
-  if (!r) return;
-  // Only fights between real players found by the queue count. Friendly
-  // duels and fights with house rivals leave the ladder and record untouched.
-  if (!m.rated) { for (const c of m.players) c.lastDelta = 0; return; }
-  const avg = [0, 1].map((t) => { const ps = m.players.filter((c) => c.team === t); return ps.reduce((a, c) => a + (c.profile?.rating ?? START_RATING), 0) / Math.max(1, ps.length); });
+  if (!r || !m.rated) {
+    m.settled = true;
+    return true;
+  }
+  if (tickTime < (m.saveRetryAt ?? 0)) return false;
+  const { teamIds, teams, vessels } = m.match;
+  const ratings = teamIds.map((team) => {
+    const members = m.profiles.filter((_, side) => teams[side] === team);
+    return members.reduce((sum, p) => sum + (p?.rating ?? START_RATING), 0) / members.length;
+  });
+  // Normalize Elo strengths across all teams. For two teams this gives
+  // the usual duel expectation. A draw splits the outcome across the field.
+  const highest = Math.max(...ratings);
+  const strengths = ratings.map((rating) => 10 ** ((rating - highest) / 400));
+  const total = strengths.reduce((a, b) => a + b, 0);
+  const expected = strengths.map((strength) => strength / total);
   const now = Date.now();
-  const foesOf = (c) => m.players.filter((o) => o.team !== c.team && o.profile).map((o) => o.profile.id);
-  // Count past meetings before this fight is noted, so both sides agree.
-  const repeats = m.players.map((c) => (c.profile ? recentMeetings(c.profile, foesOf(c), now) : 0));
-  m.players.forEach((c, side) => {
-    const p = c.profile;
-    if (!p) return;
+  // Work on copies so a failed save can be retried without applying Elo twice.
+  const results = m.profiles.flatMap((profile, side) => {
+    if (!profile) return [];
+    const team = teams[side];
+    const p = { ...profile, met: { ...profile.met } };
+    const opponents = m.profiles.filter((o, i) => o && teams[i] !== team).map((o) => o.id);
+    const repeat = recentMeetings(p, opponents, now);
     const st = r.stats[side];
-    const score = r.winner < 0 ? 0.5 : r.winner === c.team ? 1 : 0;
-    const expect = 1 / (1 + 10 ** ((avg[1 - c.team] - avg[c.team]) / 400));
+    const score = r.winner < 0 ? 0.5 : r.winner === team ? 1 : 0;
+    const outcome = r.winner < 0 ? 1 / ratings.length : score;
     // Ranked swings are tripled: 120 while a player is new, then 72.
     const k = (p.fights < 10 ? 40 : 24) * RANK_SCALE;
     // Losses cost half as much as the same result would otherwise take.
-    const raw = k * (score - expect) * repeatFactor(repeats[side]);
-    const delta = m.rated ? Math.round(raw < 0 ? raw * LOSS_SHARE : raw) : 0;
+    const raw = k * (outcome - expected[team]) * repeatFactor(repeat);
+    const delta = Math.round(raw < 0 ? raw * LOSS_SHARE : raw);
     p.rating += delta;
     p.best = Math.max(p.best, p.rating);
     p.fights += 1;
@@ -467,28 +517,42 @@ function settle(m) {
     p.kos += st.kos || 0;
     p.dealt += Math.round(st.dealt);
     p.taken += Math.round(st.taken);
-    if (!c.account) p.name = c.vessel.name;
-    p.look = c.vessel.look;
-    const vs = m.match.vessels.filter((v) => v.team !== c.team).map((v) => v.name);
-    p.history.unshift({ at: now, mode: m.mode, score, vs, delta, repeat: repeats[side], rating: p.rating, reason: r.reason, time: r.time });
-    p.history = p.history.slice(0, 12);
-    c.lastDelta = delta;
-    c.lastRepeat = repeats[side];
+    if (!m.players[side].account) p.name = vessels[side].name;
+    p.look = vessels[side].look;
+    const vs = vessels.filter((v) => v.team !== team).map((v) => v.name);
+    p.history = [{ at: now, mode: m.mode, score, vs, delta, repeat, rating: p.rating, reason: r.reason, time: r.time }, ...p.history].slice(0, 12);
+    noteMeetings(p, opponents, now);
+    return [{ side, profile, updated: p, delta, repeat }];
   });
-  for (const c of m.players) if (c.profile) noteMeetings(c.profile, foesOf(c), now);
-  saveLadder();
+  const next = { ...ladder };
+  for (const { updated } of results) next[updated.id] = updated;
+  try {
+    writeLadder(next);
+  } catch (err) {
+    console.error(`Could not save ranked match ${m.id}: ${err.message}`);
+    m.saveRetryAt = tickTime + 1000;
+    return false;
+  }
+  for (const { profile, updated } of results) Object.assign(profile, updated);
+  m.ratingChanges = Object.fromEntries(results.map(({ side, delta, repeat }) => [side, { delta, repeat }]));
+  m.settled = true;
+  return true;
 }
 
 function endMatch(m) {
   matches.delete(m);
-  settle(m);
   for (const c of m.players) {
     if (c.match === m) {
       const lessons = m.match.experience?.lessonsFor(c.side);
-      send(c, { t: 'over', result: m.match.result, lessons, side: c.side, team: c.team, rated: m.rated, delta: c.lastDelta ?? 0, repeat: c.lastRepeat ?? 0, profile: c.profile ? publicProfile(c.profile) : null });
+      const { delta = 0, repeat = 0 } = m.ratingChanges?.[c.side] || {};
+      send(c, { t: 'over', result: m.match.result, lessons, side: c.side, team: c.team, rated: m.rated, delta, repeat, profile: c.profile ? publicProfile(c.profile) : null });
       c.match = null;
       c.lastMatch = m;
     }
+  }
+  if (m.mode === 'ffa') {
+    const here = stillHere(m);
+    if (here.length < FFA_MIN) for (const c of here) send(c, { t: 'opponentGone' });
   }
   const r = m.match.result;
   console.log(`[match ${m.id}] over: ${r ? (r.winner < 0 ? 'draw' : `team ${r.winner} wins`) : 'abandoned'} (${r?.reason ?? 'left'})`);
@@ -517,15 +581,18 @@ setInterval(() => {
       for (const c of m.players) if (c.match === m && c.ws.open) c.ws.send(msg);
     }
     if (m.match.phase === 'end') {
-      if (!m.doneAt) m.doneAt = now;
-      else if (now - m.doneAt > 3200) endMatch(m);
+      m.doneAt ||= now;
+      if (settle(m, now) && now - m.doneAt > 3200) {
+        endMatch(m);
+        continue;
+      }
     }
     // Nobody is watching any more: finish the fight instantly so it still counts.
     if (m.players.every((c) => c.match !== m || !c.ws.open)) {
       m.match.experience = null;
       let guard = 0;
       while (!m.match.result && guard++ < 60 * 200) m.match.update(1 / 60);
-      endMatch(m);
+      if (settle(m, now)) endMatch(m);
     }
   }
 }, STEP_MS);
@@ -538,7 +605,7 @@ const stillHere = (m) => m.players.filter((o) => !o.bot && o.ws.open && !o.match
 // A free-for-all starts again once everyone still on its result screen has asked.
 function ffaRematch(m, asker) {
   const here = stillHere(m);
-  if (here.length < 2) { if (asker) send(asker, { t: 'error', text: 'Everyone else has left.' }); return; }
+  if (here.length < FFA_MIN) { if (asker) send(asker, { t: 'error', text: 'A free-for-all rematch needs at least three players.' }); return; }
   if (here.every((o) => m.rematch[o.side])) {
     for (const o of here) o.lastMatch = null;
     startMatch(here.map((o) => [o]), 'ffa');
@@ -550,18 +617,21 @@ function ffaRematch(m, asker) {
   send(asker, { t: 'rematchWaiting', ffa: true, waiting: waiting.length });
 }
 
-// Leaving a result screen (or the server) tells the others a rematch with you is off.
-function leaveLastMatch(c) {
-  const m = c.lastMatch;
-  if (!m) return;
-  c.lastMatch = null;
-  if (m.mode === 'ffa') {
+// Clear the whole group before checking whether the remaining players can rematch.
+function leaveLastMatches(...group) {
+  const previous = group.map((c) => c.lastMatch);
+  for (const c of group) c.lastMatch = null;
+  for (const [i, c] of group.entries()) {
+    const m = previous[i];
+    if (!m) continue;
     const here = stillHere(m);
-    for (const o of here) send(o, here.length < 2 ? { t: 'opponentGone' } : { t: 'note', text: `${c.vessel?.name || 'A vessel'} left the circle.` });
-    ffaRematch(m, null);
-    return;
+    if (m.mode === 'ffa') {
+      for (const o of here) send(o, here.length < FFA_MIN ? { t: 'opponentGone' } : { t: 'note', text: `${c.vessel?.name || 'A vessel'} left the circle.` });
+      ffaRematch(m, null);
+    } else {
+      for (const o of here) send(o, { t: 'opponentGone' });
+    }
   }
-  for (const o of m.players) if (o !== c && !o.match && o.lastMatch === m) send(o, { t: 'opponentGone' });
 }
 
 // ---------------------------------------------------------------- messages
@@ -626,6 +696,7 @@ function onMessage(c, raw) {
     case 'partyLeave': leaveParty(c); break;
     case 'host': {
       if (!c.vessel || c.match) return;
+      leaveLastMatches(c);
       leaveQueue(c);
       const mode = msg.mode === 'ffa' ? 'ffa' : 'duel';
       const r = { code: makeCode(rooms), mode, members: [c] };
@@ -642,9 +713,11 @@ function onMessage(c, raw) {
       const host = r?.members[0];
       if (!host || !host.ws.open || r.members.includes(c)) { send(c, { t: 'error', text: `No one is waiting with code ${code || '(blank)'}. Check the code and try again.` }); return; }
       if (clash(r.members, [c])) { send(c, { t: 'error', text: 'You are already in that fight from another tab. Send the code to a friend instead.' }); return; }
-      if (r.mode === 'duel') { startMatch([[host], [c]], 'friendly'); break; }
-      if (r.members.length >= FFA_MAX) { send(c, { t: 'error', text: `That circle is full: ${FFA_MAX} vessels at most.` }); return; }
+      if (msg.mode && msg.mode !== r.mode) { send(c, { t: 'error', text: `That code is for ${r.mode === 'ffa' ? 'Free-for-All' : 'Friendly Fight'}.` }); return; }
+      if (r.mode === 'ffa' && r.members.length >= FFA_MAX) { send(c, { t: 'error', text: `That circle is full: ${FFA_MAX} vessels at most.` }); return; }
+      leaveLastMatches(c);
       leaveQueue(c);
+      if (r.mode === 'duel') { startMatch([[host], [c]], 'friendly'); break; }
       r.members.push(c);
       c.room = r.code;
       for (const m of r.members) if (m !== c) send(m, { t: 'note', text: `${c.vessel.name} joined the circle.` });
@@ -655,7 +728,7 @@ function onMessage(c, raw) {
       const r = c.room && rooms.get(c.room);
       if (!r || r.mode !== 'ffa' || r.members[0] !== c) return;
       const ready = r.members.filter((m) => m.ws.open && m.vessel && !m.match);
-      if (ready.length < 2) { send(c, { t: 'error', text: 'A free-for-all needs at least two vessels. Share the code first.' }); return; }
+      if (ready.length < FFA_MIN) { send(c, { t: 'error', text: 'A free-for-all needs at least three players. Share the code first.' }); return; }
       rooms.delete(r.code);
       for (const m of r.members) m.room = null;
       startMatch(ready.map((m) => [m]), 'ffa');
@@ -677,7 +750,7 @@ function onMessage(c, raw) {
       const other = m.players[1 - c.side];
       if (other.bot) { c.lastMatch = null; startMatch([[c], [makeBot([c.vessel.name])]], m.mode); return; }
       m.rematch[c.side] = true;
-      if (!other.ws.open || other.match) { send(c, { t: 'error', text: 'Your opponent has left.' }); return; }
+      if (!other.ws.open || other.match || other.lastMatch !== m) { send(c, { t: 'error', text: 'Your opponent has left.' }); return; }
       if (m.rematch[1 - c.side]) {
         c.lastMatch = other.lastMatch = null;
         startMatch([[m.players[0]], [m.players[1]]], m.mode);
@@ -691,9 +764,9 @@ function onMessage(c, raw) {
       if (c.match) {
         const m = c.match;
         c.match = null;
-        c.lastMatch = m;
+        c.lastMatch = null;
         for (const o of m.players) if (o !== c && o.match === m) send(o, { t: 'opponentLeft', name: c.vessel.name, ally: o.team === c.team });
-      } else leaveLastMatch(c);
+      } else leaveLastMatches(c);
       break;
   }
 }
@@ -712,7 +785,7 @@ server.on('upgrade', (req, socket) => {
       if (c.match) {
         for (const o of c.match.players) if (o !== c && o.match === c.match) send(o, { t: 'opponentLeft', name: c.vessel?.name, ally: o.team === c.team });
       }
-      leaveLastMatch(c);
+      leaveLastMatches(c);
       broadcastOnline();
     });
   });
