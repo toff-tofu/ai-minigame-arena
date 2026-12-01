@@ -4,7 +4,7 @@
 import { WEAPONS, SPELLS, CLOAKS, LOOK, MAX_HP, KIND_NAMES, UNLOCKS, levelXp, unlockLevel } from '../sim/constants.js';
 import { unlockName } from './names.js';
 import { drawVessel, idlePose, drawWeaponIcon, drawSpellIcon, portrait, INK, BONE, CANDLE, WISP, BLOOD, TILT, alpha } from '../render/art.js';
-import { $, el, tarotButton, heartsHTML, toast, fmt } from './widgets.js';
+import { $, $$, el, tarotButton, heartsHTML, toast, fmt } from './widgets.js';
 import { play } from '../audio.js';
 import { MAX_VESSELS } from '../store.js';
 

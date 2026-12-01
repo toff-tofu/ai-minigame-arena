@@ -911,9 +911,10 @@ export class FightScreen {
       else if (e.type === 'ringMoves') { this.callout('The ring closes', true); }
       else if (e.type === 'sudden') this.callout('Sudden death', true);
       else if (e.type === 'end' && this.mode === 'local') {
+        // Queue the result first so nothing in the learning step can keep it from showing.
+        this.pendingEnd = { result: e, at: 2.4 };
         const lessons = this.match.experience.lessonsFor(this.matchMode === 'self' ? 1 : 0);
         this.combatLearned = this.app.learnCombat(this.combatContext, lessons);
-        this.pendingEnd = { result: e, at: 2.4 };
       }
     }
   }
