@@ -33,7 +33,8 @@ export const DELVE = {
   reviveShare: 0.35, // health a fallen vessel gets back up with
   clearHeal: 30, // every living vessel mends a heart when a room is cleared
   darkDps: 12,
-  xpRoom: 12, xpBoss: 120, xpWin: 80,
+  // A full clear pays a big lump at the end: about two levels at level 40 (8,100 XP).
+  xpRoom: 12, xpBoss: 120, xpWin: 8000,
 };
 
 // How strong monsters are for a party of n.
