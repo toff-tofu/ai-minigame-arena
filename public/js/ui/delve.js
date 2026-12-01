@@ -15,7 +15,7 @@ import { DungeonArena } from '../render/dungeon.js';
 import { drawCreature, idleCreaturePose } from '../render/creatures.js';
 import { portrait, drawSigil, tarotCanvas, WISP, BLOOD, CANDLE, BONE } from '../render/art.js';
 import { $, el, heartsHTML, tarotButton, toast, fmt } from './widgets.js';
-import { vesselForFight } from '../store.js';
+import { CombatRoster, combatContext, vesselForFight } from '../store.js';
 import { play } from '../audio.js';
 
 const ID_KEY = 'relay.id.v1';
@@ -33,6 +33,7 @@ export class DelveScreen {
     this.ws = null;
     this.run = null;
     this.mode = null;
+    this.combatRoster = new CombatRoster();
     this.loadRivals();
     $('#dv-leave').addEventListener('click', () => this.leaveRun());
     $('#dv-auto').addEventListener('click', () => this.setAuto(this.s.settings.autoPlay === false));
@@ -126,7 +127,7 @@ export class DelveScreen {
     $('#dv-rivals-less').disabled = !leader || rivalsN <= 0;
     $('#dv-rivals-more').disabled = !leader || n >= MAX_PARTY;
     const line = $('#dv-line');
-    if (!this.c.mind.rounds) line.textContent = 'Its mind is untrained. It will only wander, so train it first.';
+    if (!this.c.mind.rounds && !this.c.mind.combat) line.textContent = 'Its mind is fresh. It can learn here or in Train.';
     else if (this.party?.members?.length > 1) line.textContent = `${this.party.members.length} players on the circle. ${leader ? 'You lead: choose the dungeon and descend.' : 'The leader chooses the dungeon.'}`;
     else line.textContent = 'Share the code to bring up to five friends, or fill the circle with house rivals.';
     // Party buttons.
@@ -268,7 +269,11 @@ export class DelveScreen {
     setTimeout(() => { if (this.ws?.readyState === 1) fn(); else toast('Cannot reach the server right now. You can still descend with house rivals.'); }, 700);
   }
   send(msg) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(msg)); }
-  hello() { this.send({ t: 'hello', vessel: vesselForFight(this.c), ...loadId(), delve: true }); }
+  hello() {
+    if (this.ws?.readyState !== 1) return;
+    this.send({ t: 'hello', vessel: this.combatRoster.prepare(this.c), ...loadId(), delve: true });
+  }
+  characterChanged() { if (this.mode !== 'online' || this.result) this.hello(); }
 
   onNet(m) {
     switch (m.t) {
@@ -290,7 +295,7 @@ export class DelveScreen {
   descend() {
     const D = DUNGEON_BY_ID[this.party?.dungeon || this.prefs.dungeon];
     if (!this.unlocked(D)) { toast(`${D.name} opens at level ${D.level}.`); return; }
-    if (this.party?.members?.length > 1) { this.send({ t: 'dpStart' }); return; }
+    if (this.party?.members?.length > 1) { this.hello(); this.send({ t: 'dpStart' }); return; }
     this.startLocal(D.id);
   }
 
@@ -306,7 +311,8 @@ export class DelveScreen {
     this.mode = 'local';
     this.dungeonId = dungeonId;
     this.seed = (Math.random() * 1e9) | 0;
-    this.run = new Dungeon({ vessels, dungeon: dungeonId, seed: this.seed });
+    this.combatContext = combatContext(s);
+    this.run = new Dungeon({ vessels, dungeon: dungeonId, seed: this.seed, learn: [0] });
     this.botPilots = vessels.map(() => ({ t: Math.random() * 1.5 }));
     this.beginRunView();
     this.enterRoomView(this.run.world, this.run.layout());
@@ -323,6 +329,7 @@ export class DelveScreen {
     this.view = dungeonView(m.snap, m.vessels, this.layoutNow, null);
     this.view.fighters.forEach((f) => { f.tx = f.x; f.ty = f.y; f.taim = f.aim; });
     this.run = { online: true, phase: m.snap.ph, roomIndex: m.snap.ri, roomCount: this.layoutNow.n };
+    this.combatContext = this.combatRoster.get(m.study);
     this.beginRunView();
     this.enterRoomView(this.view, this.layoutNow);
     if (this.app.active !== 'delve') toast('Your party has entered the dungeon. Open Delve to watch and call cards.', 5000);
@@ -331,7 +338,8 @@ export class DelveScreen {
   beginRunView() {
     this.result = null;
     this.resultShown = false;
-    this.xpGiven = false;
+    this.combatLearned = false;
+    this.lastXp = 0;
     this.manualUntil = 0;
     this.pilotT = 1;
     $('#dv-lobby').hidden = true;
@@ -396,13 +404,19 @@ export class DelveScreen {
   }
 
   onOver(m) {
-    if (!this.run) return;
-    this.result = m.result;
-    if (!this.xpGiven) { this.xpGiven = true; this.lastXp = this.app.gainXp(m.result.xp || 0, 'delve'); }
+    if (this.mode !== 'online' || !this.run || this.result) return;
+    this.finishRun(m.result, m.lessons, 1600);
     if (this.app.active !== 'delve') {
       toast(m.result.won ? `Your party cleared ${DUNGEON_BY_ID[m.result.dungeon].name}.` : `Your party fell in room ${m.result.rooms + 1}.`, 5000);
     }
-    setTimeout(() => this.showResult(m.result), 1600);
+  }
+
+  finishRun(result, lessons, delay) {
+    const run = this.run;
+    this.result = result;
+    this.combatLearned = this.app.learnCombat(this.combatContext, lessons);
+    this.lastXp = this.app.gainXp(result.xp || 0, 'delve');
+    setTimeout(() => { if (this.run === run) this.showResult(result); }, delay);
   }
 
   // ---------------------------------------------------------------- events
@@ -417,11 +431,7 @@ export class DelveScreen {
         case 'dark': this.callout('The candles gutter', true); break;
         case 'bossPhase': this.flashBossBar(); break;
         case 'end':
-          if (this.mode === 'local') {
-            this.result = e;
-            if (!this.xpGiven) { this.xpGiven = true; this.lastXp = this.app.gainXp(e.xp || 0, 'delve'); }
-            setTimeout(() => this.showResult(e), 1800);
-          }
+          if (this.mode === 'local' && !this.result) this.finishRun(e, this.run.experience.lessonsFor(this.side), 1800);
           break;
       }
     }
@@ -685,6 +695,7 @@ export class DelveScreen {
       el('h2', { class: r.won ? 'win' : 'lose', text: r.won ? 'Cleansed' : 'Fallen' }),
       el('p', { class: 'why', text: why }),
       el('p', { class: 'xp-gain', html: `<b>+${this.lastXp || r.xp || 0} XP</b>, ${r.rooms} ${r.rooms === 1 ? 'room' : 'rooms'} cleared in ${mmss(r.time)}` }),
+      this.combatLearned ? el('p', { class: 'xp-gain', text: 'Your vessel learned from this delve.' }) : null,
       el('div', { class: 'result-table', style: `grid-template-columns: 1fr repeat(${order.length}, auto)` },
         el('span', { class: 'h' }), ...order.map((i) => el('b', { class: `h ally${i === this.side ? ' me' : ''}`, text: this.vessels[i].name })),
         ...row('Damage dealt', (x) => Math.round(x.dealt)),

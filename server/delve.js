@@ -10,8 +10,6 @@ export function createDelve({ send, rivals, makeCode }) {
   const parties = new Map(); // code -> party
   const runs = new Set();
 
-  const humanVessel = (c) => ({ name: c.vessel.name, look: c.vessel.look, loadout: c.vessel.loadout, cards: c.vessel.cards, rules: c.vessel.rules, params: c.vessel.params });
-
   function partyState(p) {
     const taken = new Set(p.members.map((m) => m.vessel?.name));
     const bots = rivals.filter((r) => !taken.has(r.name)).slice(0, Math.max(0, Math.min(p.rivals, MAX_PARTY - p.members.length)));
@@ -39,16 +37,20 @@ export function createDelve({ send, rivals, makeCode }) {
     const humans = p.members.filter((c) => c.vessel);
     const taken = new Set(humans.map((c) => c.vessel.name));
     const bots = rivals.filter((r) => !taken.has(r.name)).slice(0, Math.max(0, Math.min(p.rivals, MAX_PARTY - humans.length)));
-    const vessels = [...humans.map(humanVessel), ...bots.map((b) => ({ name: b.name, look: b.look, loadout: b.loadout, cards: b.cards, rules: b.rules, params: b.params, bot: true }))];
+    const vessels = [...humans.map((c) => c.vessel), ...bots.map((b) => ({ ...b, bot: true }))];
     const seed = Math.floor(Math.random() * 2 ** 31);
-    const dungeon = new Dungeon({ vessels, dungeon: D.id, seed });
+    const learn = vessels.flatMap((v, i) => v.study !== null && !v.bot ? [i] : []);
+    const dungeon = new Dungeon({ vessels, dungeon: D.id, seed, learn });
     const run = { dungeon, watchers: humans.slice(), sides: new Map(), last: performance.now(), sendAcc: 0, events: [], lastRoom: -1, botT: vessels.map(() => Math.random() * 1.5), doneAt: 0, vessels };
     humans.forEach((c, i) => { run.sides.set(c, i); c.drun = run; });
     runs.add(run);
     const pub = vessels.map((v) => ({ name: v.name, look: v.look, loadout: v.loadout, cards: (v.cards || []).map((x) => ({ name: x.name, sigil: x.sigil, target: x.target })), bot: !!v.bot }));
     const snap = dungeon.snapshot(true);
     run.lastRoom = dungeon.roomIndex;
-    for (const c of humans) send(c, { t: 'dstart', side: run.sides.get(c), dungeon: D.id, seed, vessels: pub, snap });
+    for (const c of humans) {
+      const side = run.sides.get(c);
+      send(c, { t: 'dstart', side, study: vessels[side].study, dungeon: D.id, seed, vessels: pub, snap });
+    }
     console.log(`[delve] ${D.name}: ${vessels.map((v) => v.name).join(', ')}`);
   }
 
@@ -56,7 +58,8 @@ export function createDelve({ send, rivals, makeCode }) {
     runs.delete(run);
     for (const c of run.watchers) {
       if (c.drun === run) {
-        send(c, { t: 'dover', result: run.dungeon.result, side: run.sides.get(c) });
+        const side = run.sides.get(c);
+        send(c, { t: 'dover', result: run.dungeon.result, side, lessons: run.dungeon.experience?.lessonsFor(side) });
         c.drun = null;
       }
     }

@@ -10,6 +10,7 @@
 
 import { createWorld, step, rad } from './sim.js';
 import { mindController } from './brain.js';
+import { CombatExperience } from './combat-experience.js';
 import { markPoint, headRules } from './rules.js';
 import { DT, DECIDE_EVERY, MAX_CARDS, MAX_HP, WEAPONS, SPELLS, CLOAKS, cardTarget } from './constants.js';
 import { initDungeonWorld, spawnMonster, liveMonsters, dropHeart } from './monsters.js';
@@ -191,13 +192,14 @@ function emptyStats() { return { dealt: 0, taken: 0, kos: 0, downs: 0, hearts: 0
 
 export class Dungeon {
   /** vessels: [{ name, look, loadout, params, rules, cards, team? }] (max six) */
-  constructor({ vessels, dungeon = 'grove', seed = 1, rooms, boss }) {
+  constructor({ vessels, dungeon = 'grove', seed = 1, rooms, boss, learn = [] }) {
     this.vessels = vessels.slice(0, MAX_PARTY);
     this.plan = planRun(dungeon, seed, this.vessels.length, { rooms, boss });
     this.D = DUNGEON_BY_ID[this.plan.dungeon];
     this.seed = seed;
     this.scale = partyScale(this.vessels.length);
     this.controllers = this.vessels.map((v) => mindController(v.params, headRules(v.rules, v.cards || [])));
+    this.experience = learn.length ? new CombatExperience(this.vessels, learn, seed) : null;
     this.stats = this.vessels.map(() => emptyStats());
     this.marks = this.vessels.map(() => null);
     this.acts = this.vessels.map(() => ({}));
@@ -218,6 +220,7 @@ export class Dungeon {
 
   // Builds the world for room i. Vessels keep their health between rooms.
   enterRoom(i, out) {
+    this.experience?.endStretch(true);
     this.roomIndex = i;
     const R = this.room;
     const n = this.vessels.length;
@@ -330,7 +333,9 @@ export class Dungeon {
     } else if (!fighting) {
       for (let i = 0; i < n; i++) this.acts[i] = this.walkIn(i);
     }
+    if (this.phase === 'fight') this.experience?.beforeStep(w, this.acts, this.controllers, this.marks);
     const events = step(w, this.acts);
+    if (this.phase === 'fight') this.experience?.afterStep(w, events);
     for (const e of events) { this.tally(e); out.push(e); }
     if (w.stop > 0) this.freeze = Math.min(w.stop, 0.1);
     this.phaseT += DT;
@@ -346,10 +351,12 @@ export class Dungeon {
         const live = liveMonsters(w);
         // A second wave comes when the first is nearly gone.
         if (this.wave + 1 < this.room.waves.length && live.length <= Math.max(1, Math.floor(this.vessels.length / 3))) {
+          this.experience?.endStretch();
           this.wave += 1;
           this.spawnWave(this.wave, out);
         }
         if (!this.dark && this.roomTime >= this.room.limit) {
+          this.experience?.endStretch();
           // The candles gutter: darkness closes in from the walls.
           this.dark = true;
           const R = this.room;
@@ -390,6 +397,7 @@ export class Dungeon {
 
   roomClear(out) {
     const w = this.world;
+    this.experience?.endStretch();
     this.phase = 'clear';
     this.phaseT = 0;
     this.roomsCleared += 1;
@@ -410,6 +418,7 @@ export class Dungeon {
 
   finish(won, out) {
     if (this.result) return;
+    this.experience?.endStretch();
     this.saveVessels();
     this.phase = 'end';
     if (!won) this.xp += Math.round(this.roomsCleared * 2);

@@ -12,6 +12,7 @@ import { handleProgress } from './progress.js';
 import { handleUpgrade } from './ws.js';
 import { createDelve } from './delve.js';
 import { Match } from '../public/js/sim/match.js';
+import { combatPraise } from '../public/js/sim/combat-experience.js';
 import { decodeParams, encodeParams } from '../public/js/sim/brain.js';
 import { Autopilot } from '../public/js/sim/planner.js';
 import { WEAPONS, SPELLS, CLOAKS, LOOK, DEFAULT_LOOK, CARD_SIGILS, MAX_CARDS, ARENAS, cardTarget, cleanRules } from '../public/js/sim/constants.js';
@@ -157,6 +158,9 @@ function cleanVessel(v) {
   return {
     name: cleanText(v.name, 18, 'Vessel'),
     look, loadout, cards, params, rules: cleanRules(v.rules),
+    praise: combatPraise(v.praise),
+    cardPraise: cards.map((_, i) => combatPraise(v.cardPraise?.[i])),
+    study: Number.isSafeInteger(v.study) && v.study > 0 ? v.study : null,
     rounds: Math.max(0, Math.min(1e9, Math.floor(Number(v.rounds) || 0))),
     paramsB64: encodeParams(params), // re-encoded so older mind formats reach everyone already grown
   };
@@ -340,14 +344,15 @@ function startMatch(sides, mode, entries = []) {
   sides.forEach((unit, team) => unit.forEach((c) => { leaveQueue(c); c.team = team; players.push(c); }));
   const seed = Math.floor(Math.random() * 2 ** 31);
   const vessels = players.map((c) => ({ ...c.vessel, team: c.team }));
-  const match = new Match({ vessels, seed });
+  const learn = vessels.flatMap((v, i) => v.study !== null && !players[i].bot ? [i] : []);
+  const match = new Match({ vessels, seed, learn });
   const vsBots = players.some((c) => c.bot);
   const m = { match, players, mode, vsBots, rated: !UNRATED.has(mode) && !vsBots, last: performance.now(), sendAcc: 0, events: [], doneAt: 0, rematch: players.map(() => false), id: nextId++, settled: false };
   matches.add(m);
   const pub = players.map((c) => publicVessel(c, c.team));
   players.forEach((c, side) => {
     c.match = m; c.side = side;
-    send(c, { t: 'start', side, team: c.team, mode, rated: m.rated, vsBots, seed, arena: ARENAS[seed % ARENAS.length].id, vessels: pub, snap: match.snapshot() });
+    send(c, { t: 'start', side, study: vessels[side].study, team: c.team, mode, rated: m.rated, vsBots, seed, arena: ARENAS[seed % ARENAS.length].id, vessels: pub, snap: match.snapshot() });
   });
   console.log(`[match ${m.id}] ${mode}: ${sides.map((u) => u.map((c) => c.vessel.name).join(' + ')).join(' vs ')}`);
   broadcastOnline();
@@ -422,7 +427,8 @@ function endMatch(m) {
   settle(m);
   for (const c of m.players) {
     if (c.match === m) {
-      send(c, { t: 'over', result: m.match.result, side: c.side, team: c.team, rated: m.rated, delta: c.lastDelta ?? 0, repeat: c.lastRepeat ?? 0, profile: c.profile ? publicProfile(c.profile) : null });
+      const lessons = m.match.experience?.lessonsFor(c.side);
+      send(c, { t: 'over', result: m.match.result, lessons, side: c.side, team: c.team, rated: m.rated, delta: c.lastDelta ?? 0, repeat: c.lastRepeat ?? 0, profile: c.profile ? publicProfile(c.profile) : null });
       c.match = null;
       c.lastMatch = m;
     }
@@ -459,6 +465,7 @@ setInterval(() => {
     }
     // Nobody is watching any more: finish the fight instantly so it still counts.
     if (m.players.every((c) => c.match !== m || !c.ws.open)) {
+      m.match.experience = null;
       let guard = 0;
       while (!m.match.result && guard++ < 60 * 200) m.match.update(1 / 60);
       endMatch(m);

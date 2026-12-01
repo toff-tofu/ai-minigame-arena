@@ -37,6 +37,7 @@ test('each vessel slot round-trips its own build, mind and training', (t) => {
   first.training.arena = 'crypt';
   first.training.pace = 'watch';
   first.mind.rounds = 2;
+  first.mind.combat = 4;
   first.mind.boutsTried = 48;
   first.mind.params[0] = 0.125;
   first.mind.opt.m[0] = 0.25;

@@ -9,7 +9,7 @@ import { Arena } from '../render/arena.js';
 import { portrait, drawSigil, tarotCanvas, iconCanvas, idlePose, drawVessel, WISP, BLOOD, CANDLE, BONE } from '../render/art.js';
 import { $, el, heartsHTML, tarotButton, toast, fmt } from './widgets.js';
 import { SelfFightControls } from './self-fight-controls.js';
-import { vesselForFight } from '../store.js';
+import { CombatRoster, combatContext, vesselForFight } from '../store.js';
 import { play } from '../audio.js';
 
 const needsSpot = (c) => cardTarget(c) === 'spot';
@@ -44,6 +44,7 @@ export class FightScreen {
     this.arena = new Arena($('#ring'), { labels: false, aimLines: false, mine: 0, maxZoom: 1.6 });
     this.ws = null;
     this.mode = null; // 'local' | 'online'
+    this.combatRoster = new CombatRoster();
     this.selfControls = new SelfFightControls(app, this.arena,
       () => this.match?.phase === 'fight' || this.match?.phase === 'sudden',
       () => this.endMatchView());
@@ -337,8 +338,9 @@ export class FightScreen {
       big.textContent = leaderBlocked ? 'Ready' : 'Find a fight';
       small.textContent = leaderBlocked ? 'Your leader starts' : mode === 'team' ? 'Two against two' : 'One against one';
       const looking = (n.waiting.duel || 0) + (n.waiting.team || 0);
-      line.textContent = !this.app.character.mind.rounds
-        ? 'Its mind is untrained. It will only wander, so train it first.'
+      const { mind } = this.app.character;
+      line.textContent = !mind.rounds && !mind.combat
+        ? 'Its mind is fresh. It can learn here or in Train.'
         : `${n.online || 1} online, ${looking} looking, ${n.fights || 0} fight${n.fights === 1 ? '' : 's'} in the ring.`;
     }
     $('#seal-core').disabled = !!leaderBlocked || !!live;
@@ -511,7 +513,7 @@ export class FightScreen {
   hello() {
     if (this.ws?.readyState !== 1) return;
     this.sentCharacter = this.app.character;
-    this.send({ t: 'hello', vessel: vesselForFight(this.sentCharacter), ...loadId() });
+    this.send({ t: 'hello', vessel: this.combatRoster.prepare(this.sentCharacter), ...loadId() });
   }
 
   characterChanged() {
@@ -618,6 +620,7 @@ export class FightScreen {
     this.arena.opts.viewShift = 0;
     this.stopTargeting();
     this.resultShown = false;
+    this.combatLearned = false;
     this.pendingEnd = null;
     $('#lobby').hidden = true;
     $('#match').hidden = false;
@@ -661,7 +664,7 @@ export class FightScreen {
     const bot = structuredClone({ ...vesselForFight(s), params: s.mind.params });
     const player = { ...bot, name: 'You', cards: [] };
     this.matchMode = 'self';
-    this.startPractice([player, bot], (fighter, time) => this.selfControls.action(fighter, time));
+    this.startPractice([player, bot], s, (fighter, time) => this.selfControls.action(fighter, time));
     this.selfControls.start(bot.loadout);
   }
 
@@ -673,16 +676,17 @@ export class FightScreen {
     if (!foe.params) { toast(`${rival.name} could not be loaded.`); return; }
     this.matchMode = 'duel';
     this.rival = rival;
-    this.startPractice([me, foe]);
+    this.startPractice([me, foe], s);
   }
 
-  startPractice(vessels, playerAction = null) {
+  startPractice(vessels, slot, playerAction = null) {
     this.mode = 'local';
     this.side = 0;
     this.vessels = vessels;
     this.planVessels = this.vessels;
     this.rated = false;
-    this.match = new Match({ vessels, seed: (Math.random() * 1e9) | 0, playerAction });
+    this.combatContext = combatContext(slot);
+    this.match = new Match({ vessels, seed: (Math.random() * 1e9) | 0, playerAction, learn: [playerAction ? 1 : 0] });
     this.view = this.match.world;
     this.coach = playerAction ? null : { t: 2 + Math.random() * 2 };
     this.arena.opts.mine = 0;
@@ -709,6 +713,7 @@ export class FightScreen {
     this.view = viewFromSnapshot(m.snap, m.vessels);
     this.view.fighters.forEach((f) => { f.tx = f.x; f.ty = f.y; f.taim = f.aim; });
     this.match = { online: true, phase: m.snap.ph, result: null };
+    this.combatContext = this.combatRoster.get(m.study);
     this.arena.opts.mine = m.side;
     this.arena.setArena(m.arena || 'grove');
     this.setCardArt();
@@ -753,15 +758,16 @@ export class FightScreen {
   }
 
   onOver(m) {
-    if (!this.match) return;
+    if (this.mode !== 'online' || !this.match || this.match.result) return;
     this.net.state = 'idle';
     if (m.profile) this.net.profile = m.profile;
+    this.combatLearned = this.app.learnCombat(this.combatContext, m.lessons);
     if (this.sentCharacter !== this.app.character) this.hello();
     if (this.app.active !== 'fight') {
       // It fought while you were elsewhere: tell you, and keep the result for later.
       const won = m.result.winner === m.team, draw = m.result.winner < 0;
       toast(`${draw ? 'A draw' : won ? 'Victory' : 'Defeat'} in the ring${m.delta ? ` (${m.delta > 0 ? '+' : '−'}${Math.abs(m.delta)} rating)` : ''}.`, 5000);
-      this.pendingResult = { result: m.result, delta: m.delta, repeat: m.repeat, team: m.team };
+      this.pendingResult = { result: m.result, delta: m.delta, repeat: m.repeat, team: m.team, learned: this.combatLearned };
       this.recordResult(m.result, m.team, true);
       this.match = null; this.view = null; this.mode = null;
       $('#fight-banner').hidden = true;
@@ -904,7 +910,11 @@ export class FightScreen {
       if (e.type === 'begin') this.callout('Begin');
       else if (e.type === 'ringMoves') { this.callout('The ring closes', true); }
       else if (e.type === 'sudden') this.callout('Sudden death', true);
-      else if (e.type === 'end' && this.mode === 'local') this.pendingEnd = { result: e, at: 2.4 };
+      else if (e.type === 'end' && this.mode === 'local') {
+        const lessons = this.match.experience.lessonsFor(this.matchMode === 'self' ? 1 : 0);
+        this.combatLearned = this.app.learnCombat(this.combatContext, lessons);
+        this.pendingEnd = { result: e, at: 2.4 };
+      }
     }
   }
 
@@ -1060,8 +1070,9 @@ export class FightScreen {
         : extra.delta !== undefined && this.mode === 'online' && this.rated
         ? el('p', { class: `delta ${extra.delta >= 0 ? 'up' : 'down'}`, html: `Rating <b>${extra.delta >= 0 ? '+' : '−'}${Math.abs(extra.delta)}</b> to ${this.net.profile?.rating ?? ''}, ${tierOf(this.net.profile?.rating ?? 1000).name}${extra.repeat ? `<br><small>Worth ${Math.round(Math.max(0.1, 0.6 ** extra.repeat) * 100)}%: fight ${extra.repeat + 1} against them in a day. Repeat fights count for less.</small>` : ''}` })
         : null,
-      self ? el('p', { class: 'delta', text: 'Practice only' })
+      self ? null
         : el('p', { class: 'xp-gain', html: `<b>+${this.lastXp || 0} XP</b> toward level ${this.app.level + 1}` }),
+      (extra.learned ?? this.combatLearned) ? el('p', { class: 'xp-gain', text: 'Your vessel learned from this fight.' }) : null,
       el('div', { class: 'result-table', style: `grid-template-columns: 1fr repeat(${cols}, auto)` },
         el('span', { class: 'h' }), ...order.map((i) => el('b', { class: `h${team(i) === myTeam ? ' ally' : ' foe'}`, text: v[i].name })),
         ...row('Damage dealt', (x) => Math.round(x.dealt)),

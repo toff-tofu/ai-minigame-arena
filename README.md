@@ -23,6 +23,8 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 
 **Progress.** Training rounds, practice fights and online fights earn XP, and winning earns more. Each level unlocks weapons, spells, cloaks, animals, cosmetics or arenas. The path of unlocks sits at the bottom of the Look panel, and your level shows by your name in the top bar.
 
+**Combat experience.** Your vessel can learn from completed Fights, Delves, and bouts where you fight your own bot. It compares moves from the encounter with short simulations of alternative moves, using the usual or active card's praise settings. When it finds a better move, it makes a small adjustment to that mindset and saves the result to your vessel slot for the next encounter. Wins and losses can both teach it.
+
 **Train.** A fresh mind knows nothing. Press **Start training** and it begins to experiment: each round it tries dozens of slightly different copies of itself against sparring partners, and the copies that earn more praise pull the mind toward them.
 
 - **Goals and praise.** One-click goals (Brawl, Close in, Run, Kite, Duel, Hold ground), then fine-tune grouped sliders. Weapon hits and spell hits are separate, so you can switch either off. A ribbon shows what the mind chases most.
@@ -34,7 +36,7 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 **Fight.** One life each, a ring of darkness that starts closing at 30 seconds, and a 120-second limit with sudden death on a tie.
 
 - **The gate** queues you for a **duel** or a **pair fight** (two against two). With automatic queueing on, Skirry looks for a fight whenever it is open. When one starts, a banner lets you jump in and call cards.
-- **Vs. your bot.** Select this at the gate to fight your active vessel with the same weapon, spell, and cloak. Review or rebind the controls before starting. Use **WASD** or **arrow keys** to move, aim with the pointer, click to attack, and hold **Shift** while attacking to cast your spell. With **Auto cards** enabled, your bot chooses among its practiced cards. These fights are practice only and award no XP or record changes.
+- **Vs. your bot.** Select this at the gate to fight your active vessel with the same weapon, spell, and cloak. Review or rebind the controls before starting. Use **WASD** or **arrow keys** to move, aim with the pointer, click to attack, and hold **Shift** while attacking to cast your spell. With **Auto cards** enabled, your bot chooses among its practiced cards. Your vessel can learn from these bouts. They award no XP or record changes.
 - **Parties.** Start a party and share its code so a friend can fight beside you.
 - **Ladder.** Rated fights move an Elo rating with tiers from Ash to Eclipse. Your record, win rate, knockouts, damage per fight and recent fights sit beside the top 25.
 - **Practice and friendly duels.** Six house rivals and unrated invite codes. Pick an unlocked arena for practice and training: Moss grove, Bone crypt, Frost hollow, Ember shrine or Witch bog.

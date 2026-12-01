@@ -10,7 +10,7 @@ import { scriptedController, PARTNERS } from './partners.js';
 import { makeRng } from './rng.js';
 
 // Reward scale per praise point. Rates are per second; others per event.
-const UNIT = {
+export const UNIT = {
   hit: 0.1, // per weapon damage dealt
   hurt: -0.1, // per damage taken
   face: 0.35, // per second, times how squarely it faces the foe
@@ -29,6 +29,17 @@ const UNIT = {
 const MARK_FALLOFF = 320;
 
 export const PRAISE_KEYS = PRAISE.map((p) => p.key);
+
+export function positionPraise(pr, d, facing, reach, cd, outside, markDist = Infinity, herdDist = Infinity) {
+  return pr.face * UNIT.face * Math.max(0, facing) +
+    pr.close * UNIT.close * Math.max(0, Math.min(1, 1 - (d - reach) / 380)) +
+    pr.far * UNIT.far * Math.max(0, 1 - Math.abs(d - reach - 220) / 220) +
+    pr.run * UNIT.run * Math.min(1, d / 640) +
+    (outside ? pr.inside * UNIT.inside : 0) +
+    pr.center * UNIT.center * Math.max(0, 1 - cd / ARENA_R) +
+    (pr.mark * UNIT.mark * Math.max(0, 1 - markDist / MARK_FALLOFF) +
+      pr.herd * UNIT.herd * Math.max(0, 1 - herdDist / MARK_FALLOFF));
+}
 
 export function emptyStats() {
   return {
@@ -196,27 +207,17 @@ export function runEpisode(cfg) {
       const dx = o.x - f.x, dy = o.y - f.y, d = Math.hypot(dx, dy) || 1;
       const facing = (dx * Math.cos(f.aim) + dy * Math.sin(f.aim)) / d;
       const reach = f.weapon.reach + BODY_R;
-      const closeness = Math.max(0, Math.min(1, 1 - (d - reach) / 380));
       const cd = Math.hypot(f.x, f.y);
       const outside = cd > world.borderR;
-      let markTerm = 0;
+      let md = Infinity, hd = Infinity;
       if (point) {
-        const md = Math.hypot(f.x - point.x, f.y - point.y);
-        const hd = Math.hypot(o.x - point.x, o.y - point.y);
-        if (!seg.ghost) markTerm = pr.mark * UNIT.mark * Math.max(0, 1 - md / MARK_FALLOFF) + pr.herd * UNIT.herd * Math.max(0, 1 - hd / MARK_FALLOFF);
+        md = Math.hypot(f.x - point.x, f.y - point.y);
+        hd = Math.hypot(o.x - point.x, o.y - point.y);
         stats.markTicks += DECIDE_EVERY;
         stats.markDist += md * DECIDE_EVERY;
         stats.herdDist += hd * DECIDE_EVERY;
       }
-      fitness += decideDt * (
-        pr.face * UNIT.face * Math.max(0, facing) +
-        pr.close * UNIT.close * closeness +
-        pr.far * UNIT.far * Math.max(0, 1 - Math.abs(d - reach - 220) / 220) +
-        pr.run * UNIT.run * Math.min(1, d / 640) +
-        (outside ? pr.inside * UNIT.inside : 0) +
-        pr.center * UNIT.center * Math.max(0, 1 - cd / ARENA_R) +
-        markTerm
-      );
+      fitness += decideDt * positionPraise(pr, d, facing, reach, cd, outside, seg.ghost ? Infinity : md, seg.ghost ? Infinity : hd);
       const n = DECIDE_EVERY;
       stats.ticks += n;
       stats.distSum += d * n;

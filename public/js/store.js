@@ -5,6 +5,7 @@ import { createMind, encodeParams, decodeParams, PARAM_COUNT, growMoments, copyH
 import { DEFAULT_SETTINGS, makeOptimizer } from './sim/es.js';
 import { PARTNER_ORDER } from './sim/partners.js';
 import { makeRng } from './sim/rng.js';
+import { applyCombatLessons } from './sim/combat-experience.js';
 
 export const SAVE_KEY = 'skirry.save.v1';
 let activeSaveKey = SAVE_KEY;
@@ -22,7 +23,7 @@ function freshCards() {
 }
 
 function freshMind(params = createMind(makeRng((Math.random() * 2 ** 31) | 0))) {
-  return { params, opt: makeOptimizer(PARAM_COUNT), rounds: 0, boutsTried: 0, born: Date.now(), trainedWith: {} };
+  return { params, opt: makeOptimizer(PARAM_COUNT), rounds: 0, combat: 0, boutsTried: 0, born: Date.now(), trainedWith: {} };
 }
 
 export function freshVessel(slots = []) {
@@ -73,8 +74,12 @@ function readVessel(raw, legacyArena) {
 
   const params = readParams(raw.mind?.params);
   if (params) {
-    const { opt, rounds, boutsTried, born, trainedWith } = raw.mind;
-    slot.mind = { ...freshMind(params), opt: decodeOpt(opt), rounds: rounds || 0, boutsTried: boutsTried || 0, born: born || Date.now(), trainedWith: trainedWith || {} };
+    const { opt, rounds, combat, boutsTried, born, trainedWith } = raw.mind;
+    slot.mind = {
+      ...freshMind(params), opt: decodeOpt(opt), rounds: rounds || 0,
+      combat: Number.isSafeInteger(combat) && combat > 0 ? combat : 0,
+      boutsTried: boutsTried || 0, born: born || Date.now(), trainedWith: trainedWith || {},
+    };
     if (Array.isArray(raw.history)) slot.history = raw.history;
   }
   slot.praise = { ...DEFAULT_PRAISE, ...raw.praise };
@@ -238,7 +243,47 @@ export function vesselForFight(s) {
     loadout: s.vessel.loadout,
     rules: s.rules,
     cards: s.cards.map((c) => ({ name: c.name, sigil: c.sigil, target: c.target, rules: c.rules, practice: c.practice })),
+    praise: { ...s.praise },
+    cardPraise: s.cards.map((c) => ({ ...c.praise })),
     params: encodeParams(s.mind.params),
     rounds: s.mind.rounds,
   };
+}
+
+const headProfile = (p) => JSON.stringify([p.praise, p.rules, p.target]);
+
+export function combatContext(slot) {
+  return {
+    slot, mind: slot.mind, loadout: { ...slot.vessel.loadout },
+    cards: slot.cards.slice(), profiles: [slot, ...slot.cards].map(headProfile),
+  };
+}
+
+// The server echoes the version it started with, even if another vessel was
+// selected or uploaded before its start message arrived.
+export class CombatRoster {
+  entries = new Map();
+  version = 0;
+
+  prepare(slot) {
+    const study = ++this.version;
+    this.entries.set(study, combatContext(slot));
+    if (this.entries.size > 32) this.entries.delete(study - 32);
+    return { ...vesselForFight(slot), study };
+  }
+
+  get(study) { return this.entries.get(study); }
+}
+
+export function learnFromCombat(state, context, lessons) {
+  if (!context || !Array.isArray(lessons) || !lessons.length) return false;
+  const { slot, mind, loadout, cards, profiles } = context;
+  if (!state.slots.includes(slot) || slot.mind !== mind ||
+      Object.keys(loadout).some((key) => loadout[key] !== slot.vessel.loadout[key])) return false;
+  const sameHead = (head) => head === 0 ? profiles[0] === headProfile(slot)
+    : !!cards[head - 1] && cards[head - 1] === slot.cards[head - 1] && profiles[head] === headProfile(cards[head - 1]);
+  if (!applyCombatLessons(mind.params, lessons, sameHead)) return false;
+  mind.combat += 1;
+  mind.trainedWith = { weapon: loadout.weapon, spell: loadout.spell };
+  return true;
 }

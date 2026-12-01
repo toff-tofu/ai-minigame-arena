@@ -16,7 +16,9 @@ function describeSave(save) {
   const vessel = slots[save.activeSlot ?? 0]?.vessel?.name || 'Vessel';
   const xp = Number(save.progress?.xp) || 0;
   const rounds = slots.reduce((total, slot) => total + (Number(slot?.mind?.rounds) || 0), 0);
-  return `${vessel} · ${slots.length} ${slots.length === 1 ? 'vessel' : 'vessels'} · ${xp.toLocaleString()} XP · ${rounds.toLocaleString()} training rounds`;
+  const combat = slots.reduce((total, slot) => total + (Number(slot?.mind?.combat) || 0), 0);
+  const lessons = combat ? ` · ${combat.toLocaleString()} combat ${combat === 1 ? 'lesson' : 'lessons'}` : '';
+  return `${vessel} · ${slots.length} ${slots.length === 1 ? 'vessel' : 'vessels'} · ${xp.toLocaleString()} XP · ${rounds.toLocaleString()} training rounds${lessons}`;
 }
 
 function chooseSave(local, remote) {

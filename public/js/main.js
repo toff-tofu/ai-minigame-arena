@@ -2,7 +2,7 @@
 // drives the shared animation loop.
 
 import { initAccount } from './account.js';
-import { freshVessel, loadState, MAX_VESSELS, saveState } from './store.js';
+import { freshVessel, learnFromCombat, loadState, MAX_VESSELS, saveState } from './store.js';
 import { initAudio, setSound } from './audio.js';
 import { portrait } from './render/art.js';
 import { Trainer } from './train/trainer.js';
@@ -33,6 +33,7 @@ const app = {
     app.refreshChip();
     screens.draft.characterChanged();
     screens.fight.characterChanged();
+    screens.delve.characterChanged();
   },
   createSlot() {
     if (state.slots.length >= MAX_VESSELS) return;
@@ -47,6 +48,17 @@ const app = {
   },
   get level() { return levelFor(state.progress.xp); },
   unlocked(kind, id) { return unlockLevel(kind, id) <= levelFor(state.progress.xp); },
+  learnCombat(context, lessons) {
+    if (!learnFromCombat(state, context, lessons)) return false;
+    app.refreshChip();
+    screens.draft.refreshMind(context.slot);
+    app.save();
+    if (context.slot === app.character) {
+      screens.fight.characterChanged();
+      screens.delve.characterChanged();
+    }
+    return true;
+  },
   // Adds XP and announces anything a new level unlocks.
   gainXp(amount, source) {
     const p = state.progress;
@@ -70,7 +82,12 @@ const app = {
     host.innerHTML = '';
     host.append(portrait(vessel.look, vessel.loadout, 42, 42, { scale: 0.62, feet: -6, weapon: false }));
     $('#chip-name').textContent = vessel.name;
-    $('#chip-mind').textContent = mind.rounds ? `Mind: ${fmt(mind.rounds)} ${mind.rounds === 1 ? 'round' : 'rounds'}` : 'A fresh mind';
+    const experience = [];
+    if (mind.rounds) experience.push(`${fmt(mind.rounds)} ${mind.rounds === 1 ? 'round' : 'rounds'}`);
+    if (mind.combat) experience.push(`${fmt(mind.combat)} ${mind.combat === 1 ? 'lesson' : 'lessons'}`);
+    const mindChip = $('#chip-mind');
+    mindChip.textContent = experience.length ? experience.join(' · ') : 'A fresh mind';
+    mindChip.title = experience.join(' · ');
     const xp = state.progress.xp, lv = levelFor(xp);
     const k = (xp - levelXp(lv)) / Math.max(1, levelXp(lv + 1) - levelXp(lv));
     $('#chip-lv').textContent = lv;

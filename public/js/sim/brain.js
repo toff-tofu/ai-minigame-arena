@@ -394,6 +394,7 @@ export function mindController(params, rules = null) {
   const act = { turn: 0, mf: 0, mr: 0, attack: false, roll: false, cast: false };
   return {
     brain,
+    rules,
     input,
     act,
     think(world, side) {

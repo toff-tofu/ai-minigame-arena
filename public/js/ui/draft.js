@@ -73,10 +73,17 @@ export class DraftScreen {
     const title = $('b', button);
     title.textContent = vessel.name;
     button.title = vessel.name;
-    $('small', button).textContent = mind.rounds ? `${fmt(mind.rounds)} ${mind.rounds === 1 ? 'round' : 'rounds'}` : 'Fresh mind';
+    $('small', button).textContent = mind.rounds ? `${fmt(mind.rounds)} ${mind.rounds === 1 ? 'round' : 'rounds'}`
+      : mind.combat ? `${fmt(mind.combat)} ${mind.combat === 1 ? 'lesson' : 'lessons'}` : 'Fresh mind';
     if (redrawPortrait) {
       $('.slot-portrait', button).replaceChildren(portrait(vessel.look, vessel.loadout, 38, 38, { scale: 0.56, feet: -5, weapon: false }));
     }
+  }
+
+  refreshMind(slot) {
+    const button = $$('.vessel-slot')[this.app.state.slots.indexOf(slot)];
+    if (button) this.paintSlot(button, slot, false);
+    if (slot === this.s) this.caption();
   }
 
   characterChanged() {
@@ -216,11 +223,14 @@ export class DraftScreen {
     $('#stage-name').textContent = s.vessel.name;
     $('#stage-line').textContent = `${WEAPONS[lo.weapon].name}, ${SPELLS[lo.spell].name.toLowerCase()} spell, ${CLOAKS[lo.cloak].name.toLowerCase()}. Every vessel has eight hearts.`;
     const tw = s.mind.trainedWith || {};
-    const rounds = s.mind.rounds;
-    let mind = rounds ? `Its mind has trained for ${fmt(rounds)} ${rounds === 1 ? 'round' : 'rounds'}.` : 'Its mind is fresh. It cannot even walk toward a foe yet.';
+    const { rounds, combat } = s.mind;
+    const experience = [];
+    if (rounds) experience.push(`${fmt(rounds)} training ${rounds === 1 ? 'round' : 'rounds'}`);
+    if (combat) experience.push(`${fmt(combat)} combat ${combat === 1 ? 'lesson' : 'lessons'}`);
+    let mind = experience.length ? `Its mind has learned through ${experience.join(' and ')}.` : 'Its mind is fresh. It can learn in training and combat.';
     const changedWeapon = tw.weapon && tw.weapon !== lo.weapon;
     const changedSpell = tw.spell && tw.spell !== lo.spell;
-    if (s.mind.rounds && (changedWeapon || changedSpell)) {
+    if (experience.length && (changedWeapon || changedSpell)) {
       const what = [changedWeapon && `the ${WEAPONS[tw.weapon].name.toLowerCase()}`, changedSpell && `${SPELLS[tw.spell].name.toLowerCase()}`].filter(Boolean).join(' and ');
       mind += ` It learned with ${what}, so it will need practice with the new choice.`;
     }

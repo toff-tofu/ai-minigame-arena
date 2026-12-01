@@ -4,6 +4,7 @@
 
 import { createWorld, step } from './sim.js';
 import { mindController } from './brain.js';
+import { CombatExperience } from './combat-experience.js';
 import { markPoint, headRules } from './rules.js';
 import { FIGHT, ARENA_R, EDGE_R, DT, DECIDE_EVERY, MAX_CARDS, MAX_HP, WEAPONS, SPELLS, CLOAKS, cardTarget } from './constants.js';
 
@@ -19,7 +20,7 @@ function emptySide() {
 export class Match {
   /** vessels: [{ name, look, loadout, params: Float32Array, rules, cards: [{name, sigil, target, rules}] }, ...] */
   // Each vessel may carry a `team` (0 or 1); without one, vessel i is team i.
-  constructor({ vessels, seed = 1, playerAction = null }) {
+  constructor({ vessels, seed = 1, playerAction = null, learn = [] }) {
     this.vessels = vessels;
     const teams = vessels.map((v, i) => (v.team ?? i));
     const teamIds = [...new Set(teams)];
@@ -46,6 +47,7 @@ export class Match {
     this.world.burnDps = FIGHT.burnDps;
     this.playerAction = playerAction;
     this.controllers = vessels.map((v, i) => i === 0 && playerAction ? null : mindController(v.params, headRules(v.rules, v.cards || [])));
+    this.experience = learn.length ? new CombatExperience(vessels, learn, seed) : null;
     this.marks = vessels.map(() => null); // { target, spot, anchor } for the active card, per fighter
     this.phase = 'intro';
     this.freeze = 0;
@@ -128,7 +130,9 @@ export class Match {
       this.acts = this.acts.map(() => ({}));
     }
     if (live && this.playerAction && w.fighters[0].st !== 'dead') this.acts[0] = this.playerAction(w.fighters[0], w.time);
+    if (live) this.experience?.beforeStep(w, this.acts, this.controllers, this.marks);
     const events = step(w, this.acts);
+    if (live) this.experience?.afterStep(w, events);
     for (const e of events) {
       this.tally(e);
       out.push(e);
@@ -150,6 +154,7 @@ export class Match {
         }).filter((x) => x.s > 0).sort((a, b) => b.s - a.s);
         if (share.length > 1 && share[0].s - share[1].s < 0.003) {
           this.phase = 'sudden';
+          this.experience?.endStretch();
           w.ring = { from: w.borderR, to: 0, start: w.time, end: w.time + FIGHT.suddenDur };
           out.push({ type: 'sudden' });
         } else {
@@ -168,6 +173,7 @@ export class Match {
 
   finish(reason, out) {
     const w = this.world;
+    this.experience?.endStretch();
     this.phase = 'end';
     this.endedAt = w.time;
     w.ring = null; // the ring stops where it is
