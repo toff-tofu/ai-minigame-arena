@@ -3,7 +3,7 @@
 // still has to learn everything it is allowed to do.
 
 import { BODY_R, DT, DECIDE_EVERY, TURN_RATE, EDGE_R, MAX_CARDS, cleanRules, hasRules } from './constants.js';
-import { angleDiff, isThreatening, foeOf, closestOnSegment, clampToBounds } from './sim.js';
+import { angleDiff, isThreatening, foeOf, closestOnSegment, clampToBounds, swingReaches } from './sim.js';
 
 const seg = { x: 0, y: 0, t: 0 };
 function dangerDist(h, x, y) {
@@ -58,8 +58,8 @@ export function applyRules(world, side, act, r) {
   if (r.swing === 'never') act.attack = false;
   else if (r.swing === 'reach' && act.attack) {
     const step = f.weapon.combo[f.st === 'attack' ? Math.min(f.atk.i + 1, f.weapon.combo.length - 1) : 0];
-    const off = Math.abs(angleDiff(toFoe, f.aim));
-    act.attack = d <= f.weapon.reach + BODY_R + 6 && (step.spin || off <= f.weapon.arc / 2 + 0.25);
+    // Same test the swing itself uses, with a little slack for the windup.
+    act.attack = swingReaches(f, o, step.spin, d, Math.abs(angleDiff(toFoe, f.aim)), 6);
   }
   if (r.cast === 'never') act.cast = false;
   else if (r.cast === 'aimed' && act.cast) act.cast = castWouldLand(world, f, o);

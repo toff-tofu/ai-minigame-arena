@@ -455,15 +455,24 @@ function meleeCheck(world, f, step) {
   }
 }
 
+// Bodies pushed together sit exactly rad(a) + rad(b) apart, and at that range
+// the angle to the foe swings wildly with every sideways shuffle. A swing made
+// while hugging the foe catches anything in the front half (plus a little),
+// whatever the weapon's own arc.
+const HUG_GAP = 14;
+const HUG_ARC = Math.PI / 2 + 0.35;
+export function swingReaches(f, t, spin, d, off, slack = 0) {
+  if (d > f.weapon.reach + rad(t) + slack) return false;
+  if (spin || off <= f.weapon.arc / 2 + slack / 24) return true;
+  return d < rad(f) + rad(t) + HUG_GAP + slack && off <= HUG_ARC;
+}
+
 function meleeOne(world, f, step, t) {
   const w = f.weapon;
   const dx = t.x - f.x, dy = t.y - f.y;
   const d = Math.hypot(dx, dy);
-  let inArc = false;
-  if (d <= w.reach + rad(t)) {
-    const off = Math.abs(angleDiff(Math.atan2(dy, dx), f.aim));
-    inArc = step.spin || off <= w.arc / 2 || d < rad(t) + BODY_R * 0.6;
-  }
+  const off = Math.abs(angleDiff(Math.atan2(dy, dx), f.aim));
+  let inArc = swingReaches(f, t, step.spin, d, off);
   let dmg = step.dmg;
   if (!inArc && step.quake) {
     // The hammer finisher's shockwave catches anyone near the impact point.
