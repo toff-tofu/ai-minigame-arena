@@ -2,6 +2,7 @@ import { readSave, setProgressBackup, suspendSaves, useAccountSave } from './sto
 
 const signIn = document.getElementById('google-signin');
 const signOut = document.getElementById('google-signout');
+const summary = document.getElementById('account-summary');
 const status = document.getElementById('account-status');
 const dialog = document.getElementById('save-conflict');
 const PROGRESS_URL = '/api/account/progress';
@@ -172,16 +173,29 @@ export async function initAccount() {
     history.replaceState(history.state, '', page);
   }
 
+  let session;
   try {
     const response = await fetch('/api/account', { signal: AbortSignal.timeout(2000) });
-    if (!response.ok) return;
-    const { enabled, signedIn, account } = await response.json();
-    signIn.hidden = !enabled || signedIn;
-    signOut.hidden = !signedIn;
-    if (signedIn && account) await restoreProgress(account);
+    if (!response.ok) throw new Error('Could not check account status');
+    session = await response.json();
   } catch {
-    showStatus('Could not connect to your account. You can still play on this device.');
+    summary.textContent = 'Could not check sign-in. Reload to try again.';
+    return false;
   }
+
+  const { enabled, signedIn, account } = session;
+  signIn.hidden = signedIn;
+  signOut.hidden = !signedIn;
+  if (signedIn) {
+    summary.textContent = 'You’re signed in with Google.';
+    if (account) await restoreProgress(account);
+  } else if (enabled) {
+    signIn.href = '/auth/google';
+    signIn.removeAttribute('aria-disabled');
+  } else {
+    summary.textContent = 'Google sign-in is unavailable.';
+  }
+  return signedIn;
 }
 
 signOut.addEventListener('click', async () => {

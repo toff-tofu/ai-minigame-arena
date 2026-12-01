@@ -1,4 +1,4 @@
-// App shell: loads the save, routes between Draft, Train and Fight, and
+// App shell: loads the save, routes between phases, and
 // drives the shared animation loop.
 
 import { initAccount } from './account.js';
@@ -15,7 +15,7 @@ import { FightScreen } from './ui/fight.js';
 import { DelveScreen } from './ui/delve.js';
 import { $, $$, toast, fmt } from './ui/widgets.js';
 
-await initAccount();
+const signedIn = await initAccount();
 const state = loadState();
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -32,8 +32,8 @@ const app = {
     app.save();
     app.refreshChip();
     screens.draft.characterChanged();
-    screens.fight.characterChanged();
-    screens.delve.characterChanged();
+    screens.fight?.characterChanged();
+    screens.delve?.characterChanged();
   },
   createSlot() {
     if (state.slots.length >= MAX_VESSELS) return;
@@ -54,8 +54,8 @@ const app = {
     screens.draft.refreshMind(context.slot);
     app.save();
     if (context.slot === app.character) {
-      screens.fight.characterChanged();
-      screens.delve.characterChanged();
+      screens.fight?.characterChanged();
+      screens.delve?.characterChanged();
     }
     return true;
   },
@@ -100,21 +100,32 @@ app.trainer = new Trainer(app);
 const screens = {
   draft: new DraftScreen(app),
   train: new TrainScreen(app),
-  fight: new FightScreen(app),
-  delve: new DelveScreen(app),
 };
+const phaseLinks = $$('.path a');
+if (signedIn) {
+  screens.fight = new FightScreen(app);
+  screens.delve = new DelveScreen(app);
+  for (const link of phaseLinks) {
+    if (link.getAttribute('aria-disabled') !== 'true') continue;
+    link.href = `#${link.dataset.screen}`;
+    link.removeAttribute('aria-disabled');
+  }
+}
 for (const s of Object.values(screens)) {
   if (s.arena && reduceMotion) s.arena.opts.shake = 0.25;
 }
 
 function route() {
   const name = (location.hash || '#draft').slice(1);
-  const next = screens[name] ? name : 'draft';
+  const next = Object.hasOwn(screens, name) ? name : 'draft';
+  if (phaseLinks.some((link) => link.dataset.screen === name && link.getAttribute('aria-disabled') === 'true')) {
+    history.replaceState(history.state, '', '#draft');
+  }
   if (app.active === next) return;
   screens[app.active]?.leave?.();
   app.active = next;
   for (const sec of $$('.screen')) sec.hidden = sec.dataset.screen !== next;
-  for (const a of $$('.path a')) {
+  for (const a of phaseLinks) {
     if (a.dataset.screen === next) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   }

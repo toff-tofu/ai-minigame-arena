@@ -65,10 +65,10 @@ canvas { display: block; }
 .frame > * { position: relative; z-index: 1; }
 
 /* Ornamented heading: display face with a flourish underneath. */
-.ornate, .pick-group h2, .draft-look > h2, .mode h2, .panel-head h3, .skills .panel-head h3 {
+.ornate, .pick-group h2, .draft-account > h2, .draft-look > h2, .mode h2, .panel-head h3, .skills .panel-head h3 {
   font-family: var(--display); font-weight: 700; letter-spacing: 0.01em; color: var(--bone);
 }
-.pick-group h2, .draft-look > h2, .mode h2 {
+.pick-group h2, .draft-account > h2, .draft-look > h2, .mode h2 {
   font-size: 24px; line-height: 1.05; padding-bottom: 12px;
   background: var(--flourish) left bottom / 150px 10px no-repeat;
 }
@@ -90,7 +90,6 @@ canvas { display: block; }
   background: var(--night); border: 1px solid var(--line-strong);
 }
 .topbar > * { min-width: 0; }
-.brand { display: grid; justify-items: start; }
 .account-action {
   padding: 0; border: 0; background: none; color: var(--bone);
   font-size: 12px; line-height: 1.25; text-decoration: underline; cursor: pointer;
@@ -145,8 +144,9 @@ canvas { display: block; }
 .medal svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .path-step { font: 700 20px/1 var(--display); letter-spacing: 0.02em; }
 .path small { font-size: 11.5px; color: var(--muted); opacity: 0.85; line-height: 1.1; }
-.path a:hover { color: var(--bone); }
-.path a:hover .medal { border-color: var(--bone-dim); }
+.path a[href]:hover { color: var(--bone); }
+.path a[href]:hover .medal { border-color: var(--bone-dim); }
+.path a[aria-disabled='true'] { filter: grayscale(1); opacity: 0.6; cursor: not-allowed; }
 .path a[aria-current='page'] { color: var(--candle); }
 .path a[aria-current='page'] .medal {
   border-color: var(--candle); color: var(--candle);
@@ -216,7 +216,7 @@ h3 { font: 700 15px/1.2 var(--body); color: var(--bone); }
 .btn-quiet { font-weight: 500; }
 .btn-danger { --edge: rgba(196, 38, 61, 0.7); --face: linear-gradient(#35202c, #241622); color: #f19aa7; font-weight: 500; }
 .btn-big { min-height: 54px; font: 700 23px/1 var(--display); letter-spacing: 0.02em; width: 100%; }
-.btn[disabled] { opacity: 0.45; cursor: not-allowed; filter: grayscale(0.6); }
+.btn:is([disabled], [aria-disabled='true']) { opacity: 0.45; cursor: not-allowed; filter: grayscale(0.6); transform: none; }
 .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 
 /* Rune tiles for small either-or choices. */
@@ -301,11 +301,14 @@ input[type='checkbox']:checked {
   display: grid; grid-template-columns: minmax(400px, 450px) 1fr minmax(270px, 310px); align-items: start;
   min-height: calc(100vh - var(--top));
 }
-.draft-loadout, .draft-look {
-  margin: 14px; padding: 24px 22px 26px; display: grid; align-content: start; gap: 22px;
+.draft-sidebar { display: grid; gap: 14px; min-width: 0; }
+.draft-loadout, .draft-sidebar { margin: 14px; }
+.draft-loadout, .draft-account, .draft-look {
+  padding: 24px 22px 26px; display: grid; align-content: start; gap: 22px;
   background: linear-gradient(rgba(36, 27, 45, 0.92), rgba(28, 21, 35, 0.92));
 }
-.draft-look { gap: 14px; }
+.draft-account, .draft-look { gap: 14px; }
+.draft-account p { color: var(--bone-dim); }
 .pick-group { display: grid; gap: 12px; }
 .pick-note { font-size: 14px; color: var(--bone-dim); min-height: 2.8em; max-width: 46ch; }
 .pick-note b { color: var(--bone); font-family: var(--display); font-size: 16px; letter-spacing: 0.02em; }
@@ -836,7 +839,8 @@ details > * + * { margin-top: 10px; }
   .fight-banner { width: calc(100% - 24px); flex-wrap: wrap; }
   .medal { width: 28px; height: 28px; }
   .path-step { font-size: 16px; }
-  .draft-loadout, .draft-look { margin: 10px; padding: 20px 16px; }
+  .draft-loadout, .draft-sidebar { margin: 10px; }
+  .draft-loadout, .draft-account, .draft-look { padding: 20px 16px; }
   .tab-panel { padding: 16px 12px; }
   .tabs { padding: 0 10px; }
   .tabs button { padding-inline: 9px; }
