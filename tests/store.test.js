@@ -93,3 +93,19 @@ test('a legacy save keeps its current vessel and converts its personal echoes on
   assert.equal(Object.hasOwn(JSON.parse(items.get(SAVE_KEY)), 'echoes'), false);
   assert.deepEqual(loadState(), state);
 });
+
+test('an untouched starter stays pristine across reloads until the player makes a change', (t) => {
+  const items = browserSave(t);
+  const starter = loadState();
+  starter.seenIntro = true;
+  saveState(starter);
+  assert.equal(JSON.parse(items.get(SAVE_KEY)).pristine, true);
+
+  const restored = loadState();
+  saveState(restored);
+  assert.equal(JSON.parse(items.get(SAVE_KEY)).pristine, true);
+
+  restored.slots[0].vessel.name = 'Cinder';
+  saveState(restored);
+  assert.equal(JSON.parse(items.get(SAVE_KEY)).pristine, undefined);
+});

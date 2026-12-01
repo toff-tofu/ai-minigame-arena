@@ -32,6 +32,8 @@ export async function handleProgress(req, res, dataDir) {
   res.setHeader('Cache-Control', 'no-store');
   const id = accountId(req);
   if (!id) return res.writeHead(401).end();
+  const expected = req.headers['x-relay-save-account'];
+  if ((expected || req.method === 'PUT') && expected !== id) return res.writeHead(412).end();
   const dir = join(dataDir, 'progress');
   const file = join(dir, id + '.json');
   if (req.method === 'GET') {

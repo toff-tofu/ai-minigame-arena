@@ -97,6 +97,23 @@ canvas { display: block; }
 }
 .account-action:hover { color: var(--candle); }
 .account-status { margin: 0; padding: 8px 12px; text-align: center; color: var(--candle); }
+.save-conflict {
+  position: fixed;
+  width: min(580px, calc(100% - 28px));
+  padding: clamp(22px, 5vw, 36px);
+  border: 0;
+  background: radial-gradient(ellipse at top, var(--panel-2), var(--night));
+  color: var(--bone);
+  box-shadow: 0 22px 80px #100a16;
+}
+.save-conflict::backdrop { background: rgba(15, 9, 20, 0.82); }
+.save-conflict h2 { font-size: clamp(25px, 5vw, 34px); line-height: 1.05; margin-bottom: 12px; }
+.save-conflict h3 { font: 700 23px/1 var(--display); color: var(--candle); }
+.save-conflict p { color: var(--bone-dim); }
+.save-conflict-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 12px; margin: 20px 0 16px; }
+.save-conflict-options section { display: grid; grid-template-rows: auto 1fr auto; gap: 10px; padding: 14px; border: 1px solid var(--line-strong); background: var(--panel); }
+.save-conflict .account-action { font-size: 15px; }
+
 .wordmark {
   font: 900 38px/1 var(--display);
   color: var(--candle);

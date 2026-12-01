@@ -59,7 +59,7 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 - `npm test` checks determinism, learning, strict rules, card markers, cloaks, one-on-one and two-on-two matches, and real online duels and party fights.
 - `npm run pretrain` retrains the house rivals in `public/rivals/`.
 
-Saves live in your browser's local storage and can be backed up by signing in.
+Saves live in your browser's local storage and sync across devices when you sign in.
 
 ## Enable Google sign-in
 
@@ -71,8 +71,8 @@ origin to the exact loopback URL you open and register its callback separately.
 
 Google sign-in gives each account its own Relay ladder profile. These profiles
 are stored with the rest of the ladder in `RELAY_DATA`. Vessel and training progress
-is saved locally and backed up to `RELAY_DATA/progress` while signed in. A browser
-without a local save restores the account backup. If both saves exist and have
-diverged, Relay keeps both and pauses backups in that browser. Use a persistent
-volume for `RELAY_DATA` on Railway. Earlier minigame accounts and replays used a
+is saved locally and synced through `RELAY_DATA/progress` while signed in. Open
+Skirry with the same account on another device to pick up your synced progress.
+If the device and account saves have diverged, choose which copy to keep in the
+save dialog. Use a persistent volume for `RELAY_DATA` on Railway. Earlier minigame accounts and replays used a
 separate database.

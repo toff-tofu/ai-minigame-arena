@@ -48,8 +48,9 @@ export function onlineAccount(req) {
 export async function handleAccount(req, res, url) {
   const path = url.pathname;
   if (path === '/api/account' && req.method === 'GET') {
+    const account = accountId(req);
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
-      .end(JSON.stringify({ enabled: Boolean(origin), signedIn: Boolean(accountId(req)) }));
+      .end(JSON.stringify({ enabled: Boolean(origin), signedIn: Boolean(account), account }));
     return true;
   }
   if (!origin) return false;

@@ -1,76 +1,165 @@
-import { SAVE_KEY, setProgressBackup } from './store.js';
+import { readSave, setProgressBackup, suspendSaves, useAccountSave } from './store.js';
 
 const signIn = document.getElementById('google-signin');
 const signOut = document.getElementById('google-signout');
 const status = document.getElementById('account-status');
+const dialog = document.getElementById('save-conflict');
 const PROGRESS_URL = '/api/account/progress';
-const REVISION_KEY = 'relay.backup.revision';
 
 function showStatus(message) {
   status.textContent = message;
-  status.hidden = false;
+  status.hidden = !message;
 }
 
-function readLocal(key) {
-  try { return localStorage.getItem(key); } catch { return null; }
+function describeSave(save) {
+  const slots = Array.isArray(save.slots) ? save.slots : [save];
+  const vessel = slots[save.activeSlot ?? 0]?.vessel?.name || 'Vessel';
+  const xp = Number(save.progress?.xp) || 0;
+  const rounds = slots.reduce((total, slot) => total + (Number(slot?.mind?.rounds) || 0), 0);
+  return `${vessel} · ${slots.length} ${slots.length === 1 ? 'vessel' : 'vessels'} · ${xp.toLocaleString()} XP · ${rounds.toLocaleString()} training rounds`;
 }
 
-function writeLocal(key, value) {
-  try { localStorage.setItem(key, value); } catch { /* private mode */ }
+function chooseSave(local, remote) {
+  dialog.querySelector('[data-save-device]').textContent = describeSave(local);
+  dialog.querySelector('[data-save-account]').textContent = describeSave(remote);
+  dialog.returnValue = 'later';
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true });
+  });
 }
 
-async function restoreProgress() {
-  const response = await fetch(PROGRESS_URL, { signal: AbortSignal.timeout(4000) });
-  if (!response.ok) throw new Error('Could not load account backup');
-  const remote = await response.json();
-  let revision = remote.revision;
-  let lastBackup = remote.save ? JSON.stringify(remote.save) : null;
-  const local = readLocal(SAVE_KEY);
-  const conflict = () => showStatus('Your browser save and account backup differ. Both are safe, and backups are paused here.');
+async function fingerprint(save) {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(save));
+  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
 
-  if (lastBackup && !local) writeLocal(SAVE_KEY, lastBackup);
-  else if (lastBackup && local !== lastBackup && readLocal(REVISION_KEY) !== revision) {
-    conflict();
-    return;
-  }
-  if (revision) writeLocal(REVISION_KEY, revision);
-
+async function restoreProgress(account) {
+  const key = useAccountSave(account);
+  const baselineKey = key + '.synced';
   let pending;
+  let revision;
+  let synced;
   let saving = false;
-  let paused = false;
-  async function backup() {
-    if (saving || paused || !pending || pending === lastBackup) return;
-    saving = true;
-    const save = pending;
-    try {
-      const headers = { 'Content-Type': 'application/json' };
-      if (revision) headers['X-Relay-Save-Revision'] = revision;
-      const result = await fetch(PROGRESS_URL, {
-        method: 'PUT', headers, body: save, signal: AbortSignal.timeout(8000),
-      });
-      if (result.status === 409) {
-        paused = true;
-        conflict();
-      } else {
-        if (!result.ok) throw new Error('Could not back up progress');
-        ({ revision } = await result.json());
-        writeLocal(REVISION_KEY, revision);
-        lastBackup = save;
+  let retry;
+
+  const device = readSave(key) ?? readSave();
+  if (device && !device.pristine) {
+    pending = JSON.stringify(device);
+    // Keep the imported guest copy available through offline play and reloads.
+    try { localStorage.setItem(key, pending); } catch { /* the guest copy is still available */ }
+  }
+
+  async function readRemote() {
+    const response = await fetch(PROGRESS_URL, {
+      headers: { 'X-Relay-Save-Account': account }, signal: AbortSignal.timeout(4000),
+    });
+    if (response.status === 401 || response.status === 412) {
+      stopSync();
+      return null;
+    }
+    if (!response.ok) throw new Error('Could not load account save');
+    return response.json();
+  }
+
+  async function remember(save, nextRevision) {
+    revision = nextRevision;
+    synced = save;
+    const hash = await fingerprint(save);
+    try { localStorage.setItem(baselineKey, hash); } catch { /* storage unavailable */ }
+  }
+
+  function stopSync() {
+    ended = true;
+    setProgressBackup(null);
+    showStatus('Sign in again to resume syncing progress.');
+  }
+
+  async function upload(save) {
+    const headers = { 'Content-Type': 'application/json', 'X-Relay-Save-Account': account };
+    if (revision) headers['X-Relay-Save-Revision'] = revision;
+    const result = await fetch(PROGRESS_URL, {
+      method: 'PUT', headers, body: save, signal: AbortSignal.timeout(8000),
+      keepalive: new Blob([save]).size <= 60_000,
+    });
+    if (result.status === 409) return false;
+    if (result.status === 401 || result.status === 412) {
+      stopSync();
+      return true;
+    }
+    if (!result.ok) throw new Error('Could not sync progress');
+    await remember(save, (await result.json()).revision);
+    return true;
+  }
+
+  async function reconcile(inGame) {
+    const remote = await readRemote();
+    if (!remote) return false;
+    if (!remote.save) {
+      revision = remote.revision;
+      return true;
+    }
+    const cloud = JSON.stringify(remote.save);
+    if (pending === cloud) {
+      await remember(cloud, remote.revision);
+      return true;
+    }
+    let previous;
+    try { previous = localStorage.getItem(baselineKey); } catch { /* storage unavailable */ }
+    let deviceSave;
+    let changed;
+    do {
+      deviceSave = pending;
+      changed = deviceSave && await fingerprint(deviceSave) !== previous;
+    } while (deviceSave !== pending);
+    if (changed && deviceSave !== cloud) {
+      const choice = await chooseSave(JSON.parse(deviceSave), remote.save);
+      if (choice === 'device') {
+        revision = remote.revision;
+        return true;
       }
+      if (choice !== 'account') return false;
+    }
+    localStorage.setItem(key, cloud);
+    if (inGame) suspendSaves();
+    pending = cloud;
+    await remember(cloud, remote.revision);
+    if (inGame) location.reload();
+    return true;
+  }
+
+  let paused = false;
+  let ended = false;
+  async function sync(inGame = true) {
+    if (saving || paused || ended) return;
+    saving = true;
+    clearTimeout(retry);
+    try {
+      if (revision === undefined) paused = !await reconcile(inGame);
+      while (!paused && !ended && pending && pending !== synced) {
+        if (await upload(pending)) continue;
+        // Review the new revision before attempting another write.
+        revision = undefined;
+        synced = undefined;
+        paused = !await reconcile(inGame);
+      }
+      if (ended) return;
+      if (paused) showStatus('Sync paused. Reload this page when you’re ready to choose a save.');
+      else if (pending) showStatus('');
     } catch {
-      showStatus('Progress is saved on this browser. The account backup could not be updated.');
+      showStatus('Progress could not sync. Skirry will try again.');
+      retry = setTimeout(sync, 15_000);
     } finally {
       saving = false;
-      if (pending !== save) void backup();
     }
   }
 
-  const queueBackup = (save) => {
+  setProgressBackup((save) => {
     pending = save;
-    void backup();
-  };
-  setProgressBackup(queueBackup);
-  if (local) queueBackup(local);
+    void sync();
+  });
+  window.addEventListener('online', () => void sync());
+  await sync(false);
 }
 
 export async function initAccount() {
@@ -84,15 +173,12 @@ export async function initAccount() {
   try {
     const response = await fetch('/api/account', { signal: AbortSignal.timeout(2000) });
     if (!response.ok) return;
-    const { enabled, signedIn } = await response.json();
+    const { enabled, signedIn, account } = await response.json();
     signIn.hidden = !enabled || signedIn;
     signOut.hidden = !signedIn;
-    if (signedIn) {
-      try { await restoreProgress(); }
-      catch { showStatus('Could not load your account backup. You can still play using this browser.'); }
-    }
+    if (signedIn && account) await restoreProgress(account);
   } catch {
-    // The game can still run when the account endpoint is unreachable.
+    showStatus('Could not connect to your account. You can still play on this device.');
   }
 }
 

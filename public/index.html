@@ -42,6 +42,26 @@
     </div>
   </header>
 
+  <dialog class="save-conflict frame" id="save-conflict" aria-labelledby="save-conflict-title" aria-describedby="save-conflict-help">
+    <h2 class="ornate" id="save-conflict-title">Which save should Skirry keep?</h2>
+    <p id="save-conflict-help">This device and your Google account have different progress. The save you choose will replace the other copy.</p>
+    <form method="dialog">
+      <div class="save-conflict-options">
+        <section>
+          <h3>This device</h3>
+          <p data-save-device></p>
+          <button class="btn" value="device">Keep device save</button>
+        </section>
+        <section>
+          <h3>Google account</h3>
+          <p data-save-account></p>
+          <button class="btn" value="account">Keep account save</button>
+        </section>
+      </div>
+      <button class="account-action" value="later" autofocus>Decide later</button>
+    </form>
+  </dialog>
+
   <main>
     <p class="account-status" id="account-status" role="status" hidden></p>
     <!-- DRAFT -->

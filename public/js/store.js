@@ -7,6 +7,8 @@ import { PARTNER_ORDER } from './sim/partners.js';
 import { makeRng } from './sim/rng.js';
 
 export const SAVE_KEY = 'skirry.save.v1';
+let activeSaveKey = SAVE_KEY;
+const pristineSaves = new WeakMap();
 const OLD_KEY = 'relay.save.v1'; // saves from before the game was renamed
 export const MAX_VESSELS = 12;
 const NAMES = ['Mossy', 'Bramble', 'Wick', 'Thimble', 'Sorrel', 'Pip', 'Juniper', 'Nettle', 'Clove', 'Ember', 'Fennel', 'Tansy'];
@@ -107,9 +109,19 @@ function readLegacyEcho(echo, arena) {
   return slot;
 }
 
+export function useAccountSave(account) {
+  activeSaveKey = SAVE_KEY + '.' + account;
+  return activeSaveKey;
+}
+
+export function readSave(key = SAVE_KEY) {
+  try {
+    return JSON.parse(localStorage.getItem(key) || (key === SAVE_KEY && localStorage.getItem(OLD_KEY)) || 'null');
+  } catch { return null; }
+}
+
 export function loadState() {
-  let raw = null;
-  try { raw = JSON.parse(localStorage.getItem(SAVE_KEY) || localStorage.getItem(OLD_KEY) || 'null'); } catch { raw = null; }
+  const raw = readSave(activeSaveKey);
   const { arena, ...settings } = raw?.settings || {};
   let activeSlot = 0;
   const slots = [];
@@ -127,7 +139,7 @@ export function loadState() {
       if (echo && echo.source !== 'rival' && readParams(echo.params)) slots.push(readLegacyEcho(echo, arena));
     }
   }
-  return {
+  const state = {
     slots: slots.length ? slots : [freshVessel()],
     activeSlot,
     record: { wins: 0, losses: 0, draws: 0, ...raw?.record },
@@ -135,6 +147,8 @@ export function loadState() {
     settings: { sound: true, shake: 1, autoPlay: true, queueMode: 'duel', ...settings },
     seenIntro: !!raw?.seenIntro,
   };
+  if (!slots.length || raw?.pristine) pristineSaves.set(state, JSON.stringify(encodeState(state)));
+  return state;
 }
 
 function encodeVessel(slot) {
@@ -150,26 +164,40 @@ function encodeVessel(slot) {
   };
 }
 
+function encodeState(s) {
+  return {
+    slots: s.slots.map(encodeVessel),
+    activeSlot: s.activeSlot,
+    record: s.record,
+    progress: s.progress,
+    settings: s.settings,
+  };
+}
+
 let saveTimer = 0;
+let savesSuspended = false;
+
+export function suspendSaves() {
+  savesSuspended = true;
+  clearTimeout(saveTimer);
+}
+
 let backupSave;
 
 export function setProgressBackup(save) {
   backupSave = save;
 }
 export function saveState(s, soon = false) {
+  if (savesSuspended) return;
   const write = () => {
     saveTimer = 0;
-    const out = {
-      slots: s.slots.map(encodeVessel),
-      activeSlot: s.activeSlot,
-      record: s.record,
-      progress: s.progress,
-      settings: s.settings,
-      seenIntro: s.seenIntro,
-    };
-    const serialized = JSON.stringify(out);
-    try { localStorage.setItem(SAVE_KEY, serialized); } catch (err) { console.warn('Saving failed', err); }
-    backupSave?.(serialized);
+    const out = encodeState(s);
+    const initial = pristineSaves.get(s);
+    const pristine = initial !== undefined && initial === JSON.stringify(out);
+    if (!pristine) pristineSaves.delete(s);
+    const serialized = JSON.stringify({ ...out, seenIntro: s.seenIntro, ...(pristine && { pristine }) });
+    try { localStorage.setItem(activeSaveKey, serialized); } catch (err) { console.warn('Saving failed', err); }
+    if (!pristine) backupSave?.(serialized);
   };
   if (soon) {
     if (!saveTimer) saveTimer = setTimeout(write, 4000);
