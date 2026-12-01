@@ -10,7 +10,7 @@ import { createMind, encodeParams, decodeParams, PARAM_COUNT, copyHead, LAYOUT, 
 import { runEpisode, readSkills } from '../public/js/sim/episode.js';
 import { makeOptimizer, trainRound, DEFAULT_SETTINGS, centeredRanks } from '../public/js/sim/es.js';
 import { Match } from '../public/js/sim/match.js';
-import { DEFAULT_PRAISE, CARD_TEMPLATES } from '../public/js/sim/constants.js';
+import { DEFAULT_PRAISE, CARD_TEMPLATES, DECIDE_EVERY, DT } from '../public/js/sim/constants.js';
 
 const spec = { name: 'Test', look: null, loadout: { weapon: 'sword', spell: 'blast', cloak: 'moth' } };
 const profiles = [DEFAULT_PRAISE, ...CARD_TEMPLATES.map((c) => c.praise)];
@@ -101,6 +101,26 @@ test('a deathmatch always ends', () => {
   while (!m.result && guard++ < 60 * 140) m.update(1 / 60);
   assert.ok(m.result, 'match should finish within the time limit plus sudden death');
   assert.ok(['ko', 'time'].includes(m.result.reason));
+});
+
+test('a practice match samples the player between bot decisions and after the countdown', () => {
+  const bot = { ...spec, params: createMind(makeRng(2)), cards: [] };
+  let read = 0, attack = false;
+  const match = new Match({
+    vessels: [spec, bot],
+    playerAction: () => { read++; return { mx: 1, my: 0, attack }; },
+  });
+  const player = match.world.fighters[0];
+  const start = player.x;
+  while (match.phase === 'intro') match.update(DT);
+  assert.equal(read, 0);
+  assert.equal(player.x, start);
+  while (match.world.tick % DECIDE_EVERY === 0) match.update(DT);
+  attack = true;
+  match.update(DT);
+  assert.ok(player.x > start);
+  assert.equal(player.st, 'attack', 'a single attack is processed even between bot decisions');
+  assert.ok(match.controllers[1], 'the opponent still runs its trained mind');
 });
 
 test('two players can find each other and fight online', async () => {
@@ -247,6 +267,9 @@ test('autoplay picks one of its own cards by imagining ahead', () => {
   assert.ok(plan.card >= -1 && plan.card < m.vessels[0].cards.length);
   assert.ok(plan.scores.length > m.vessels[0].cards.length, 'every card was tried');
   assert.equal(JSON.stringify(m.world.fighters.map((f) => [f.x, f.y, f.hp])), before, 'planning does not touch the real fight');
+  m.vessels[0].cards[0].practice = false;
+  const practice = planCard({ src: m.world, vessels: m.vessels, side: 0, ring: m.world.ring, practicedOnly: true });
+  assert.deepEqual([...new Set(practice.scores.map(({ card }) => card))], [-1, ...m.vessels[0].cards.slice(1).map((_, i) => i + 1)]);
 });
 
 test('nobody fights themselves, and house rivals fill in unrated', async () => {

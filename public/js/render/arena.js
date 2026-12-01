@@ -306,10 +306,10 @@ export class Arena {
     return [this.W / 2 + (x - c.x) * c.zoom, this.H / 2 + ((y - c.y) * TILT - z) * c.zoom];
   }
 
-  // Screen point (CSS pixels on the canvas) to a spot on the ground.
-  unproject(sx, sy) {
+  // Screen point (CSS pixels on the canvas) to a spot at height z.
+  unproject(sx, sy, z = 0) {
     const c = this.cam;
-    return { x: c.x + (sx - this.W / 2) / c.zoom, y: c.y + (sy - this.H / 2) / (c.zoom * TILT) };
+    return { x: c.x + (sx - this.W / 2) / c.zoom, y: c.y + ((sy - this.H / 2) / c.zoom + z) / TILT };
   }
 
   // ---------------------------------------------------------------- events

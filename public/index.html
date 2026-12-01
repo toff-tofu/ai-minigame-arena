@@ -255,7 +255,7 @@
 
     <!-- FIGHT -->
     <section class="screen" id="screen-fight" data-screen="fight" hidden>
-      <canvas id="ring" aria-label="The fighting ring"></canvas>
+      <canvas id="ring" aria-label="The fighting ring" tabindex="-1"></canvas>
       <div class="lobby" id="lobby">
         <div class="lobby-left">
           <section class="gate frame" aria-labelledby="gate-title">
@@ -264,6 +264,7 @@
               <div class="seg mode-seg" role="radiogroup" aria-label="Kind of fight" id="mode-seg">
                 <button type="button" role="radio" data-mode="duel">Duel</button>
                 <button type="button" role="radio" data-mode="team">Pair fight</button>
+                <button type="button" role="radio" data-mode="self">Vs. your bot</button>
               </div>
             </div>
             <div class="seal" id="seal" data-state="idle">
@@ -280,7 +281,7 @@
               </button>
             </div>
             <p class="gate-line" id="gate-line" role="status"></p>
-            <label class="toggle auto-toggle"><input type="checkbox" id="opt-autoplay"><span>Auto cards: let its mind pick the cards</span></label>
+            <label class="toggle auto-toggle"><input type="checkbox" id="opt-autoplay"><span id="gate-auto-label">Auto cards: let its mind pick the cards</span></label>
           </section>
 
           <section class="party frame" aria-labelledby="party-title">
@@ -340,10 +341,25 @@
         <div class="callout" id="callout" aria-live="polite"></div>
         <p class="target-hint" id="target-hint" role="status"></p>
         <div class="commands" id="commands" aria-label="Strategy cards"></div>
-        <button class="autoplay-btn" id="autoplay-toggle" type="button" aria-pressed="true" title="When on, the vessel imagines each card a few seconds ahead and calls the best one. Picking a card yourself pauses it for 8 seconds."><span>Auto cards <b>on</b></span><small>It calls the cards</small></button>
-        <button class="btn btn-quiet leave" id="leave-match" type="button">Leave</button>
+        <button class="autoplay-btn" id="autoplay-toggle" type="button" aria-pressed="true"><span><span class="autoplay-label">Auto cards</span> <b>on</b></span><small>It calls the cards</small></button>
+        <div class="match-exit">
+          <button class="btn btn-quiet" id="self-controls-open" type="button" aria-haspopup="dialog" hidden>Controls</button>
+          <button class="btn btn-quiet leave" id="leave-match" type="button">Leave</button>
+        </div>
         <div class="result" id="result" hidden></div>
       </div>
+      <dialog class="self-controls frame" id="self-controls" aria-labelledby="self-controls-title" aria-describedby="self-controls-help">
+        <h2 id="self-controls-title">Fight your bot</h2>
+        <p id="self-loadout" class="self-loadout"></p>
+        <p id="self-controls-help">Move the pointer to aim. Hold the spell modifier while attacking to cast. Select a binding to change it.</p>
+        <div id="self-bindings" class="self-bindings"></div>
+        <p class="fine self-bind-message" id="self-bind-message" role="status"></p>
+        <div class="row self-controls-actions">
+          <button class="btn btn-primary" id="self-controls-play" type="button">Begin fight</button>
+          <button class="btn btn-quiet" id="self-controls-reset" type="button">Reset bindings</button>
+          <button class="btn btn-quiet" id="self-controls-back" type="button">Back to the gate</button>
+        </div>
+      </dialog>
     </section>
     <!-- DELVE -->
     <section class="screen" id="screen-delve" data-screen="delve" hidden>

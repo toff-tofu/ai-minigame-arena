@@ -1,15 +1,14 @@
-// Fight: matchmaking, invite codes and practice against house rivals. During
-// a match the minds fight on their own; the player steers only by calling
-// strategy cards, which the mind obeys as well as it was trained to.
+// Fight: matchmaking, invite codes, house rivals, and direct play against your bot.
 
-import { WEAPONS, SPELLS, CLOAKS, MAX_HP, HEARTS, FIGHT, MAX_CARDS, ARENA_R, CARD_TARGETS, ARENAS, XP, cardTarget, unlockLevel } from '../sim/constants.js';
+import { MAX_HP, HEARTS, SPIRIT_MAX, FIGHT, MAX_CARDS, ARENA_R, CARD_TARGETS, ARENAS, XP, cardTarget, unlockLevel } from '../sim/constants.js';
 import { Match, viewFromSnapshot } from '../sim/match.js';
-import { createWorld, step } from '../sim/sim.js';
+import { createWorld, spellCost, step } from '../sim/sim.js';
 import { decodeParams } from '../sim/brain.js';
 import { Autopilot } from '../sim/planner.js';
 import { Arena } from '../render/arena.js';
 import { portrait, drawSigil, tarotCanvas, iconCanvas, idlePose, drawVessel, WISP, BLOOD, CANDLE, BONE } from '../render/art.js';
 import { $, el, heartsHTML, tarotButton, toast, fmt } from './widgets.js';
+import { SelfFightControls } from './self-fight-controls.js';
 import { vesselForFight } from '../store.js';
 import { play } from '../audio.js';
 
@@ -45,10 +44,17 @@ export class FightScreen {
     this.arena = new Arena($('#ring'), { labels: false, aimLines: false, mine: 0, maxZoom: 1.6 });
     this.ws = null;
     this.mode = null; // 'local' | 'online'
+    this.selfControls = new SelfFightControls(app, this.arena,
+      () => this.match?.phase === 'fight' || this.match?.phase === 'sudden',
+      () => this.endMatchView());
     this.rivals = [];
     this.net = { state: 'idle', since: 0, waiting: { duel: 0, team: 0 }, online: 0, fights: 0, party: null, profile: null, ladder: [] };
     this.loadRivals();
-    $('#seal-core').addEventListener('click', () => (this.net.state === 'searching' ? this.cancel() : this.queue()));
+    $('#seal-core').addEventListener('click', () => {
+      if (this.selfSelected) this.startSelf();
+      else if (this.net.state === 'searching') this.cancel();
+      else this.queue();
+    });
     $('#host-room').addEventListener('click', () => this.host());
     $('#join-form').addEventListener('submit', (e) => { e.preventDefault(); this.join($('#join-code').value); });
     $('#leave-match').addEventListener('click', () => this.leave());
@@ -63,7 +69,14 @@ export class FightScreen {
     }
     for (const b of document.querySelectorAll('#mode-seg [data-mode]')) {
       b.addEventListener('click', () => {
+        if (b.dataset.mode === 'self') {
+          this.selfSelected = true;
+          if (this.net.state === 'searching') this.cancel();
+          this.paintGate();
+          return;
+        }
         if (this.net.party?.members.length > 1 && b.dataset.mode === 'duel') { toast('A party of two always fights as a pair. Leave the party to duel alone.'); return; }
+        this.selfSelected = false;
         this.s.settings.queueMode = b.dataset.mode;
         this.app.save(true);
         if (this.net.state === 'searching') this.queue();
@@ -101,7 +114,7 @@ export class FightScreen {
   }
 
   onPointer(e) {
-    if (!this.match || $('#match').hidden) return;
+    if (!this.match || $('#match').hidden || this.matchMode === 'self') return;
     this.pointer = this.groundAt(e);
     if (this.targeting) {
       const card = this.vessels[this.side].cards[this.targeting.card];
@@ -110,7 +123,7 @@ export class FightScreen {
   }
 
   onGroundClick(e) {
-    if (!this.match || this.match.result || $('#match').hidden) return;
+    if (!this.match || this.match.result || $('#match').hidden || this.matchMode === 'self') return;
     const at = this.groundAt(e);
     this.manualUntil = performance.now() + 8000;
     if (this.targeting) {
@@ -146,16 +159,20 @@ export class FightScreen {
     this.s.settings.autoPlay = on;
     this.app.save(true);
     $('#opt-autoplay').checked = on;
+    if (!on && this.matchMode === 'self' && !this.match.result) this.match.setCommand(1, -1);
     this.manualUntil = 0;
     this.paintAutoPlay();
   }
 
   paintAutoPlay(note) {
     const b = $('#autoplay-toggle'), on = this.s.settings.autoPlay !== false;
+    const self = this.matchMode === 'self';
     b.setAttribute('aria-pressed', String(on));
+    b.querySelector('.autoplay-label').textContent = self ? 'Bot auto cards' : 'Auto cards';
     b.querySelector('b').textContent = on ? 'on' : 'off';
     const held = on && performance.now() < (this.manualUntil || 0);
-    b.querySelector('small').textContent = !on ? 'You call the cards' : held ? 'Paused while you play' : note || 'It calls the cards';
+    b.querySelector('small').textContent = !on ? (self ? 'Bot fights as usual' : 'You call the cards') : held ? 'Paused while you play' : note || 'It calls the cards';
+    b.title = self ? 'Let your bot choose from its practiced strategy cards.' : 'When on, the vessel imagines each card a few seconds ahead and calls the best one. Picking a card yourself pauses it for 8 seconds.';
   }
 
   // Lets the vessel's own mind imagine each card a few seconds ahead and call the best one.
@@ -171,10 +188,13 @@ export class FightScreen {
       src = { ...v, burnDps: FIGHT.burnDps, fighters: v.fighters.map((f) => ({ ...f, x: f.tx ?? f.x, y: f.ty ?? f.y, aim: f.taim ?? f.aim })) };
       if (this.match.phase === 'fight') ring = { from: ARENA_R, to: FIGHT.ringTo, start: FIGHT.intro + FIGHT.ringStart, end: FIGHT.intro + FIGHT.ringEnd };
     }
-    const d = this.pilot.tick(dt, { src, vessels: this.planVessels, side: this.side, ring });
+    const self = this.matchMode === 'self';
+    const side = self ? 1 : this.side;
+    const d = this.pilot.tick(dt, { src, vessels: this.planVessels, side, ring, practicedOnly: self });
     if (!d) return;
-    const name = d.card < 0 ? 'Usual' : this.vessels[this.side].cards?.[d.card]?.name;
-    this.command(d.card, d.x !== undefined ? { x: d.x, y: d.y } : null);
+    const name = d.card < 0 ? 'Usual' : this.vessels[side].cards?.[d.card]?.name;
+    if (self) this.match.setCommand(side, d.card, d.x, d.y);
+    else this.command(d.card, d.x !== undefined ? { x: d.x, y: d.y } : null);
     this.paintAutoPlay(`Called ${name}`);
   }
 
@@ -284,21 +304,26 @@ export class FightScreen {
   // The seal in the middle of the gate shows what matchmaking is doing.
   paintGate() {
     const n = this.net, s = this.s;
-    const mode = n.party?.members.length > 1 ? 'team' : (s.settings.queueMode || 'duel');
+    const mode = this.selfSelected ? 'self' : n.party?.members.length > 1 ? 'team' : (s.settings.queueMode || 'duel');
     for (const b of document.querySelectorAll('#mode-seg [data-mode]')) {
       const on = b.dataset.mode === mode;
       b.classList.toggle('on', on);
       b.setAttribute('aria-checked', String(on));
     }
     const seal = $('#seal');
-    seal.dataset.state = n.state;
     const big = $('#seal-big'), small = $('#seal-small'), line = $('#gate-line');
-    const leaderBlocked = n.party && !n.party.leader;
+    const leaderBlocked = mode !== 'self' && n.party && !n.party.leader;
     const live = this.mode === 'online' && this.match && !this.match.result;
+    seal.dataset.state = mode === 'self' && !live ? 'idle' : n.state;
+    $('#gate-auto-label').textContent = mode === 'self' ? 'Auto cards: let your bot pick its cards' : 'Auto cards: let its mind pick the cards';
     if (live) {
       big.textContent = 'Fighting';
       small.textContent = 'Your vessel is in the ring';
       line.textContent = '';
+    } else if (mode === 'self') {
+      big.textContent = 'Start practice';
+      small.textContent = 'Play your own bot';
+      line.textContent = 'Take direct control with the same loadout as your bot. Practice only.';
     } else if (n.state === 'offline') {
       big.textContent = 'Offline';
       small.textContent = 'Try again';
@@ -506,6 +531,7 @@ export class FightScreen {
     if (this.mode === 'local' && this.match && !this.match.result) return;
     const mode = this.net.party?.members.length > 1 ? 'team' : (this.s.settings.queueMode || 'duel');
     this.withServer(() => {
+      if (this.selfSelected || (this.mode === 'local' && this.match && !this.match.result)) return;
       this.hello();
       this.send({ t: 'queue', mode });
       this.net.auto = auto;
@@ -583,6 +609,12 @@ export class FightScreen {
   // ---------------------------------------------------------------- matches
 
   showMatch() {
+    const self = this.matchMode === 'self';
+    $('#match').classList.toggle('self-match', self);
+    $('#commands').hidden = self;
+    $('#self-controls-open').hidden = !self;
+    this.arena.opts.aimLines = self;
+    this.arena.opts.labels = self;
     this.arena.opts.viewShift = 0;
     this.stopTargeting();
     this.resultShown = false;
@@ -592,7 +624,7 @@ export class FightScreen {
     $('#result').hidden = true;
     this.arena.resize();
     this.buildHud();
-    this.buildCommands();
+    if (!self) this.buildCommands();
     this.callout('');
     this.introBeats = [3, 2, 1];
     this.pilot = new Autopilot();
@@ -602,9 +634,14 @@ export class FightScreen {
 
   endMatchView() {
     if (this.mode === 'online') this.send({ t: 'leave' });
+    const self = this.matchMode === 'self';
+    this.selfControls.stop();
+    this.arena.opts.aimLines = false;
+    this.arena.opts.labels = false;
     this.match = null;
     this.view = null;
     this.mode = null;
+    this.matchMode = null;
     if (this.net.state === 'fighting') this.net.state = 'idle';
     $('#match').hidden = true;
     $('#lobby').hidden = false;
@@ -612,8 +649,21 @@ export class FightScreen {
     this.renderLobby();
     this.preview(this.previewRival || this.rivals[0]);
     this.send({ t: 'ladder' });
+    if (self) $('#seal-core').focus({ preventScroll: true });
   }
 
+  startSelf() {
+    if (this.mode === 'online' && this.match && !this.match.result) return;
+    if (this.net.state === 'searching' || this.roomCode || this.net.ffa) this.cancel();
+    this.roomCode = null;
+    this.status('');
+    const s = this.app.character;
+    const bot = structuredClone({ ...vesselForFight(s), params: s.mind.params });
+    const player = { ...bot, name: 'You', cards: [] };
+    this.matchMode = 'self';
+    this.startPractice([player, bot], (fighter, time) => this.selfControls.action(fighter, time));
+    this.selfControls.start(bot.loadout);
+  }
 
   startLocal(rival) {
     const s = this.app.character;
@@ -621,15 +671,20 @@ export class FightScreen {
     const me = { ...vesselForFight(s), params: s.mind.params.slice() };
     const foe = { name: rival.name, look: rival.look, loadout: rival.loadout, cards: rival.cards, rules: rival.rules, params: decodeParams(rival.params), rounds: rival.rounds };
     if (!foe.params) { toast(`${rival.name} could not be loaded.`); return; }
+    this.matchMode = 'duel';
+    this.rival = rival;
+    this.startPractice([me, foe]);
+  }
+
+  startPractice(vessels, playerAction = null) {
     this.mode = 'local';
     this.side = 0;
-    this.rival = rival;
-    this.vessels = [me, foe];
+    this.vessels = vessels;
     this.planVessels = this.vessels;
     this.rated = false;
-    this.match = new Match({ vessels: [me, foe], seed: (Math.random() * 1e9) | 0 });
+    this.match = new Match({ vessels, seed: (Math.random() * 1e9) | 0, playerAction });
     this.view = this.match.world;
-    this.coach = { t: 2 + Math.random() * 2 };
+    this.coach = playerAction ? null : { t: 2 + Math.random() * 2 };
     this.arena.opts.mine = 0;
     this.arena.setArena(this.myArena());
     this.setCardArt();
@@ -641,6 +696,7 @@ export class FightScreen {
 
   startOnline(m) {
     if (this.mode === 'local' && this.match) this.endMatchView();
+    this.selfSelected = false;
     this.mode = 'online';
     this.side = m.side;
     this.matchMode = m.mode;
@@ -724,6 +780,7 @@ export class FightScreen {
 
   buildHud() {
     const v = this.vessels;
+    const self = this.matchMode === 'self';
     const myTeam = v[this.side].team ?? this.side;
     const team = (i) => v[i].team ?? i;
     this.hudFor = [];
@@ -736,10 +793,12 @@ export class FightScreen {
       for (const i of ids) {
         const unit = el('div', { class: `hud-unit${i === this.side ? ' self' : ''}` },
           el('div', { class: 'hud-portrait' }, portrait(v[i].look, v[i].loadout, 64, 64, { scale: 0.95, feet: -8, weapon: false })),
-          el('div', { class: 'hud-name', text: v[i].name }),
+          el('div', { class: 'hud-name', text: self && !mine ? `Bot · ${v[i].name}` : v[i].name }),
           el('div', { class: 'hearts', html: heartsHTML(MAX_HP, MAX_HP, mine ? '#e0a22e' : '#c4263d') }),
           el('div', { class: 'spirit' }, el('i')),
-          el('div', { class: 'hud-card' }),
+          self ? el('div', { class: 'hud-values' }) : null,
+          self ? el('div', { class: 'hud-spell' }) : null,
+          el('div', { class: 'hud-card', hidden: self && mine }),
         );
         host.append(unit);
         this.hudFor[i] = unit;
@@ -822,7 +881,7 @@ export class FightScreen {
   }
 
   onKey(e) {
-    if (!this.match || $('#match').hidden || e.target.tagName === 'INPUT') return;
+    if (!this.match || $('#match').hidden || this.matchMode === 'self' || e.target.tagName === 'INPUT') return;
     if (e.key === 'Escape' && this.targeting) { this.stopTargeting(); return; }
     if (e.key >= '1' && e.key <= '4') {
       const i = +e.key - 1;
@@ -852,6 +911,7 @@ export class FightScreen {
   updateHud(dt) {
     const v = this.view;
     if (!v) return;
+    const self = this.matchMode === 'self';
     v.fighters.forEach((f, i) => {
       const host = this.hudFor[i];
       if (!host) return;
@@ -867,11 +927,30 @@ export class FightScreen {
         }
         this.lastHp[i] = hp;
       }
-      host.querySelector('.spirit i').style.width = `${Math.max(0, Math.min(100, f.spirit))}%`;
+      host.querySelector('.spirit i').style.width = `${Math.max(0, Math.min(100, 100 * f.spirit / SPIRIT_MAX))}%`;
       const card = f.cmd >= 0 ? this.vessels[i].cards?.[f.cmd]?.name : null;
       const cardEl = host.querySelector('.hud-card');
-      const txt = card ? `Playing <b>${card}</b>` : 'Fighting as usual';
-      if (cardEl.innerHTML !== txt) cardEl.innerHTML = txt;
+      if (self) {
+        const cost = spellCost(f);
+        const charged = f.st === 'free' && f.spellCd <= 0 && f.spirit >= cost;
+        const status = f.st === 'dead' ? 'Down'
+          : f.st === 'cast' || f.st === 'dash' ? 'Casting'
+          : f.spellCd > 0 ? `Cooldown ${f.spellCd.toFixed(1)}s`
+          : f.spirit < cost ? `Charging · needs ${Math.ceil(cost)} spirit`
+          : charged ? 'Ready' : 'Charged';
+        const spell = host.querySelector('.hud-spell');
+        const spellText = `${f.spell.name} · ${status}`;
+        const hpSpirit = `HP ${Math.ceil(hp)}/${f.maxHp} · Spirit ${Math.floor(f.spirit)}/${SPIRIT_MAX}`;
+        const values = host.querySelector('.hud-values');
+        if (values.textContent !== hpSpirit) values.textContent = hpSpirit;
+        if (spell.textContent !== spellText) spell.textContent = spellText;
+        spell.classList.toggle('ready', charged);
+        const cardText = card ? `Playing ${card}` : 'Fighting as usual';
+        if (i !== this.side && cardEl.textContent !== cardText) cardEl.textContent = cardText;
+      } else {
+        const txt = card ? `Playing <b>${card}</b>` : 'Fighting as usual';
+        if (cardEl.innerHTML !== txt) cardEl.innerHTML = txt;
+      }
     });
     const phase = this.mode === 'local' ? this.match.phase : v.phase;
     const left = this.mode === 'local' ? this.match.timeLeft : v.timeLeft;
@@ -880,14 +959,14 @@ export class FightScreen {
     clock.classList.toggle('hurry', phase === 'sudden' || (left ?? 99) <= 10);
     let note = '';
     const fightT = FIGHT.limit - (left ?? FIGHT.limit);
-    if (phase === 'intro') note = 'Minds waking up';
+    if (phase === 'intro') note = self ? 'Get ready' : 'Minds waking up';
     else if (phase === 'sudden') note = 'The ring collapses';
     else if (fightT < FIGHT.ringStart) note = `Ring closes in ${Math.ceil(FIGHT.ringStart - fightT)}`;
     else if (v.borderR > FIGHT.ringTo + 1) note = 'The ring is closing';
     else note = 'The ring is at its smallest';
     $('#clock-note').textContent = note;
     // Countdown beats during the intro.
-    if (phase === 'intro') {
+    if (phase === 'intro' && !(self && this.selfControls.dialog.open)) {
       const t = this.mode === 'local' ? this.match.world.time : v.time;
       const beat = Math.ceil(FIGHT.intro - 0.2 - t);
       if (beat >= 1 && beat <= 3 && this.introBeats.includes(beat)) {
@@ -896,7 +975,7 @@ export class FightScreen {
         play('tick');
       }
     }
-    this.paintCommands();
+    if (!self) this.paintCommands();
   }
 
   // Rivals call their own cards, the way a player might.
@@ -948,16 +1027,21 @@ export class FightScreen {
     if (this.match) this.match.result = result;
     this.resultShown = true;
     const v = this.vessels;
+    const self = this.matchMode === 'self';
     const myTeam = extra.team ?? v[this.side].team ?? this.side;
     const won = result.winner === myTeam, draw = result.winner < 0;
-    if (!this.pendingRecorded) this.recordResult(result, myTeam);
+    if (self) {
+      this.selfControls.stop();
+      $('#self-controls-open').hidden = true;
+    } else if (!this.pendingRecorded) this.recordResult(result, myTeam);
     play(draw ? 'tick' : won ? 'win' : 'lose');
     const team = (i) => v[i].team ?? i;
     const order = v.map((_, i) => i).sort((a, b) => (team(a) === myTeam ? 0 : 1) - (team(b) === myTeam ? 0 : 1) || a - b);
     const foes = order.filter((i) => team(i) !== myTeam);
     const ffa = this.matchMode === 'ffa';
     const champ = v.findIndex((_, i) => team(i) === result.winner);
-    const why = ffa
+    const why = self && draw ? 'Both fighters went down.'
+      : ffa
       ? draw ? 'Nobody was left standing.'
         : result.reason === 'ko'
           ? `${won ? 'Your vessel was' : `${v[champ]?.name} was`} the last one standing, at ${result.time} seconds.`
@@ -976,7 +1060,8 @@ export class FightScreen {
         : extra.delta !== undefined && this.mode === 'online' && this.rated
         ? el('p', { class: `delta ${extra.delta >= 0 ? 'up' : 'down'}`, html: `Rating <b>${extra.delta >= 0 ? '+' : '−'}${Math.abs(extra.delta)}</b> to ${this.net.profile?.rating ?? ''}, ${tierOf(this.net.profile?.rating ?? 1000).name}${extra.repeat ? `<br><small>Worth ${Math.round(Math.max(0.1, 0.6 ** extra.repeat) * 100)}%: fight ${extra.repeat + 1} against them in a day. Repeat fights count for less.</small>` : ''}` })
         : null,
-      el('p', { class: 'xp-gain', html: `<b>+${this.lastXp || 0} XP</b> toward level ${this.app.level + 1}` }),
+      self ? el('p', { class: 'delta', text: 'Practice only' })
+        : el('p', { class: 'xp-gain', html: `<b>+${this.lastXp || 0} XP</b> toward level ${this.app.level + 1}` }),
       el('div', { class: 'result-table', style: `grid-template-columns: 1fr repeat(${cols}, auto)` },
         el('span', { class: 'h' }), ...order.map((i) => el('b', { class: `h${team(i) === myTeam ? ' ally' : ' foe'}`, text: v[i].name })),
         ...row('Damage dealt', (x) => Math.round(x.dealt)),
@@ -990,7 +1075,7 @@ export class FightScreen {
     const buttons = el('div', { class: 'row' });
     if (this.mode === 'local') {
       const again = el('button', { type: 'button', class: 'btn btn-primary', text: 'Fight again' });
-      again.addEventListener('click', () => this.startLocal(this.rival));
+      again.addEventListener('click', () => self ? this.startSelf() : this.startLocal(this.rival));
       buttons.append(again);
     } else {
       if (!ffa) {
@@ -1027,6 +1112,11 @@ export class FightScreen {
         while (this.previewAcc >= 1 / 60) { this.previewAcc -= 1 / 60; step(this.previewWorld, [{}, {}]); }
         this.arena.frame(dt);
       }
+      return;
+    }
+    if (this.matchMode === 'self' && this.selfControls.dialog.open) {
+      this.updateHud(dt);
+      this.arena.frame(dt);
       return;
     }
     if (this.mode === 'local') {

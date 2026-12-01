@@ -79,11 +79,12 @@ function spotsFor(w, me) {
  * (each with params, loadout, cards, rules); ring: the ring schedule, if any.
  * Returns { card, x, y, scores } where card -1 means Usual.
  */
-export function planCard({ src, vessels, side, ring = null, horizon = 2.4, seeds = 2 }) {
+export function planCard({ src, vessels, side, ring = null, horizon = 2.4, seeds = 2, practicedOnly = false }) {
   const me = src.fighters[side];
   const cards = (vessels[side].cards || []).slice(0, MAX_CARDS);
   const candidates = [{ card: -1 }];
   cards.forEach((c, i) => {
+    if (practicedOnly && c.practice === false) return;
     const t = cardTarget(c);
     if (t === 'spot') for (const p of spotsFor(src, me)) candidates.push({ card: i, x: p.x, y: p.y, target: t });
     else candidates.push({ card: i, target: t });

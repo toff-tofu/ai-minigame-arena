@@ -1,6 +1,6 @@
 # Skirry
 
-Draft a little horned vessel, teach its mind to fight, then send it into a closing ring against other players' vessels. You never control the vessel directly. You shape what its mind learns in training, and in a fight you call out strategy cards that it obeys only as well as it has practiced them.
+Draft a little horned vessel, teach its mind to fight, then send it into a closing ring against other players' vessels. In those fights you call strategy cards that it obeys as well as it has practiced them. You can also take direct control to spar against the mind you trained.
 
 ## Run it
 
@@ -34,6 +34,7 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 **Fight.** One life each, a ring of darkness that starts closing at 30 seconds, and a 120-second limit with sudden death on a tie.
 
 - **The gate** queues you for a **duel** or a **pair fight** (two against two). With automatic queueing on, Skirry looks for a fight whenever it is open. When one starts, a banner lets you jump in and call cards.
+- **Vs. your bot.** Select this at the gate to fight your active vessel with the same weapon, spell, and cloak. Review or rebind the controls before starting. Use **WASD** or **arrow keys** to move, aim with the pointer, click to attack, and hold **Shift** while attacking to cast your spell. With **Auto cards** enabled, your bot chooses among its practiced cards. These fights are practice only and award no XP or record changes.
 - **Parties.** Start a party and share its code so a friend can fight beside you.
 - **Ladder.** Rated fights move an Elo rating with tiers from Ash to Eclipse. Your record, win rate, knockouts, damage per fight and recent fights sit beside the top 25.
 - **Practice and friendly duels.** Six house rivals and unrated invite codes. Pick an unlocked arena for practice and training: Moss grove, Bone crypt, Frost hollow, Ember shrine or Witch bog.

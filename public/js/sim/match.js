@@ -1,6 +1,6 @@
 // A deathmatch between two trained vessels: one life each, a ring of darkness
 // that closes in, and a time limit. Runs on the server for online fights and
-// in the page for practice. Players steer only through strategy cards.
+// in the page for practice, where the first fighter can be player-controlled.
 
 import { createWorld, step } from './sim.js';
 import { mindController } from './brain.js';
@@ -19,7 +19,7 @@ function emptySide() {
 export class Match {
   /** vessels: [{ name, look, loadout, params: Float32Array, rules, cards: [{name, sigil, target, rules}] }, ...] */
   // Each vessel may carry a `team` (0 or 1); without one, vessel i is team i.
-  constructor({ vessels, seed = 1 }) {
+  constructor({ vessels, seed = 1, playerAction = null }) {
     this.vessels = vessels;
     const teams = vessels.map((v, i) => (v.team ?? i));
     const teamIds = [...new Set(teams)];
@@ -44,7 +44,8 @@ export class Match {
       hitstop: true,
     });
     this.world.burnDps = FIGHT.burnDps;
-    this.controllers = vessels.map((v) => mindController(v.params, headRules(v.rules, v.cards || [])));
+    this.playerAction = playerAction;
+    this.controllers = vessels.map((v, i) => i === 0 && playerAction ? null : mindController(v.params, headRules(v.rules, v.cards || [])));
     this.marks = vessels.map(() => null); // { target, spot, anchor } for the active card, per fighter
     this.phase = 'intro';
     this.freeze = 0;
@@ -121,11 +122,12 @@ export class Match {
     if (live && w.tick % DECIDE_EVERY === 0) {
       for (let i = 0; i < w.fighters.length; i++) {
         this.placeMark(i);
-        this.acts[i] = w.fighters[i].st === 'dead' ? {} : this.controllers[i].think(w, i);
+        if (this.controllers[i]) this.acts[i] = w.fighters[i].st === 'dead' ? {} : this.controllers[i].think(w, i);
       }
     } else if (!live) {
       this.acts = this.acts.map(() => ({}));
     }
+    if (live && this.playerAction && w.fighters[0].st !== 'dead') this.acts[0] = this.playerAction(w.fighters[0], w.time);
     const events = step(w, this.acts);
     for (const e of events) {
       this.tally(e);
