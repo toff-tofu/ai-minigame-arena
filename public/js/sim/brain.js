@@ -272,6 +272,13 @@ export function sense(world, side, mem, out) {
     const p = clamp(1 - (ed - BODY_R) / 160, 0, 1);
     if (p > best) { best = p; hx = ex; hy = ey; }
   }
+  // Arrows, ring blades, witchfire, wells, voids, echoes from the higher-level kit.
+  for (const a of world.arcana || []) {
+    if (a.team === f.team || !a.danger) continue;
+    const ex = a.x - f.x, ey = a.y - f.y, ed = Math.hypot(ex, ey);
+    const p = clamp(1 - (ed - a.danger) / 140, 0, 1) * 0.9;
+    if (p > best) { best = p; hx = ex || 0.01; hy = ey; }
+  }
   // Dungeon dangers: monster telegraphs, bolts and traps (circles or lines).
   if (world.dangers) {
     for (const h of world.dangers) {

@@ -83,6 +83,13 @@ const SOUNDS = {
     else if (weapon === 'dagger') noise(0.08, { freq: 2400, to: 4200, q: 2, gain: 0.22, pan });
     else if (weapon === 'scythe') noise(0.22, { freq: 700, to: 3000, q: 1.2, gain: 0.3, attack: 0.04, pan });
     else if (weapon === 'spear') noise(0.1, { freq: 1600, to: 3400, q: 2.5, gain: 0.24, pan });
+    else if (weapon === 'hammer' || weapon === 'anchor' || weapon === 'maul') noise(0.28, { freq: 220, to: 800, q: 1.2, gain: 0.36, attack: 0.05, pan });
+    else if (weapon === 'flail' || weapon === 'lantern') noise(0.24, { freq: 500, to: 1600, q: 1.4, gain: 0.3, attack: 0.05, pan });
+    else if (weapon === 'sickles' || weapon === 'rapier') noise(0.08, { freq: 2600, to: 4600, q: 2, gain: 0.22, pan });
+    else if (weapon === 'whip') { noise(0.06, { type: 'highpass', freq: 3500, gain: 0.45, attack: 0.002, pan }); }
+    else if (weapon === 'bow') { tone(180, 0.18, { type: 'triangle', to: 120, gain: 0.25, pan }); noise(0.08, { freq: 3000, to: 5000, q: 2, gain: 0.15, pan }); }
+    else if (weapon === 'chakram') noise(0.3, { freq: 1800, to: 900, q: 3, gain: 0.22, pan });
+    else if (weapon === 'mirror') { noise(0.12, { freq: 1200, to: 3200, q: 1.5, gain: 0.24, pan }); tone(1600, 0.25, { to: 2400, gain: 0.05, pan }); }
     else noise(0.13, { freq: 900, to: 2600, q: 1.5, gain: 0.28, attack: 0.02, pan });
   },
   hit({ heavy, pan }) {

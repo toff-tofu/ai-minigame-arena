@@ -3,6 +3,7 @@
 // in the page for practice, where the first fighter can be player-controlled.
 
 import { createWorld, step } from './sim.js';
+import { packArcana, unpackArcana, packStatus, unpackStatus, isWeaponKind } from './arcana.js';
 import { mindController } from './brain.js';
 import { CombatExperience } from './combat-experience.js';
 import { markPoint, headRules } from './rules.js';
@@ -185,7 +186,7 @@ export class Match {
     const s = this.stats;
     switch (e.type) {
       case 'hit':
-        if (e.by >= 0 && e.by !== e.to) { s[e.by].dealt += e.dmg; if (e.kind === 'melee') s[e.by].hits += 1; }
+        if (e.by >= 0 && e.by !== e.to) { s[e.by].dealt += e.dmg; if (e.kind === 'melee' || (isWeaponKind(e.kind) && !e.tick)) s[e.by].hits += 1; }
         s[e.to].taken += e.dmg;
         if (e.kind === 'burn') s[e.to].burned += e.dmg;
         break;
@@ -214,6 +215,8 @@ export class Match {
       h: w.hazards.map((h) => [r1(h.x), r1(h.y), h.r, r2(h.t), h.delay, h.owner]),
       wl: w.walls.map((x) => [x.id, r1(x.x1), r1(x.y1), r1(x.x2), r1(x.y2), r2(x.t), x.life, x.owner, x.thick, x.len]),
       sh: w.shots.map((x) => [x.id, r1(x.x), r1(x.y), r2(x.ang), x.owner]),
+      ar: packArcana(w),
+      fs: w.fighters.map(packStatus),
     };
   }
 }
@@ -228,7 +231,7 @@ export function viewFromSnapshot(snap, vessels, view) {
         maxHp: v.maxHp || MAX_HP, atk: { i: 0, phase: 0, t: 0 }, cast: { phase: 0, t: 0 }, rollDir: { x: 1, y: 0 },
         x: 0, y: 0, px: 0, py: 0,
       })),
-      hazards: [], walls: [], shots: [], borderR: ARENA_R, time: 0, tick: 0,
+      hazards: [], walls: [], shots: [], arcana: [], borderR: ARENA_R, time: 0, tick: 0,
     };
   }
   view.tick = snap.k;
@@ -251,5 +254,7 @@ export function viewFromSnapshot(snap, vessels, view) {
   view.hazards = snap.h.map(([x, y, r, t, delay, owner]) => ({ type: 'bloom', x, y, r, t, delay, owner }));
   view.shots = (snap.sh || []).map(([id, x, y, ang, owner]) => ({ id, x, y, ang, owner }));
   view.walls = snap.wl.map(([id, x1, y1, x2, y2, t, life, owner, thick, len]) => ({ id, x1, y1, x2, y2, t, life, owner, thick, len }));
+  view.arcana = unpackArcana(snap.ar);
+  view.fighters.forEach((f, i) => unpackStatus(f, snap.fs?.[i]));
   return view;
 }

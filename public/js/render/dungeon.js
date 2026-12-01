@@ -7,6 +7,7 @@
 // about to land, and the brighter it fills the sooner it lands.
 
 import { Arena, THEMES } from './arena.js';
+import { AIR_KINDS, drawArcanaItem, drawArcanaOver, cageThorns } from './arcana-art.js';
 import { drawCreature } from './creatures.js';
 import { BOSS_HEIGHT } from './bosses.js';
 import { INK, BONE, BLOOD, CANDLE, WISP, TILT, alpha, mix, shade3 } from './art.js';
@@ -606,6 +607,8 @@ export class DungeonArena extends Arena {
       }
     }
     for (const sh2 of w.shots || []) items.push({ y: sh2.y, shot: sh2 });
+    for (const a of w.arcana || []) if (AIR_KINDS.has(a.kind)) items.push({ y: a.y, arc: a });
+    items.push(...cageThorns(w));
     w.fighters.forEach((f, i) => { if (!f.mon && f.mark && f.st !== 'dead') items.push({ y: f.mark.y - 0.1, stake: { ...f.mark, side: i, card: f.cmd } }); });
     if (this.opts.ghostMark) items.push({ y: this.opts.ghostMark.y, stake: { ...this.opts.ghostMark, ghost: true } });
     items.push({ y: -R.hh - 4, door: 'north' });
@@ -621,10 +624,14 @@ export class DungeonArena extends Arena {
       else if (it.pick) this.drawHeart(ctx, it.pick);
       else if (it.block) this.drawWallBlock(ctx, it.block);
       else if (it.shot) this.drawShot(ctx, it.shot);
+      else if (it.arc) drawArcanaItem(this, ctx, it.arc);
+      else if (it.thorn) this.drawThorn(ctx, it.thorn);
       else if (it.stake) this.drawStake(ctx, it.stake);
       else if (it.door) this.drawDoor(ctx, it.door, R);
     }
     this.drawBeams(ctx, w, base);
+    ctx.setTransform(base);
+    drawArcanaOver(this, ctx, w);
 
     this.drawEffects(ctx, base, ground);
     this.drawDungeonEffects(ctx, base, ground);

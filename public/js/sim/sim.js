@@ -7,6 +7,9 @@ import {
   SPIRIT_MAX, SPIRIT_START, SPIRIT_REGEN, SPIRIT_PER_DMG, WEAPONS, SPELLS, CLOAKS,
 } from './constants.js';
 import { makeRng } from './rng.js';
+import {
+  freshStatus, weaponRelease, swingDamage, afterSwingHit, afterWhiff, weaponHit, releaseArcanaSpell, updateArcana, tickStatuses, TICK_KINDS,
+} from './arcana.js';
 
 const TAU = Math.PI * 2;
 
@@ -118,6 +121,7 @@ export function makeFighter(side, spec, x, y, aim) {
     cmd: -1, // active strategy card, -1 = none
     mark: null, // { x, y } planted for cards that need a place
     moveX: 0, moveY: 0, // last intended movement, world frame, for animation
+    ...freshStatus(), // slowed, rooted, silenced, bleeding, chained... (arcana.js)
   };
 }
 
@@ -133,6 +137,8 @@ export function createWorld({ fighters, seed = 1, ring = null, hitstop = true })
     walls: [],
     shots: [], // seeker wisps in flight
     nextShot: 1,
+    arcana: [], // arrows, ring blades, witchfire, totems, wells, cages... (arcana.js)
+    nextArc: 1,
     events: [],
     ring, // { from, to, start, end } in world seconds, or null for a fixed ring
     borderR: ring ? ring.from : ARENA_R,
@@ -159,6 +165,7 @@ export function applyDamage(world, t, src, dmg, dx, dy, kb, stun, kind) {
   if (dmg <= 0) return;
   t.hp -= dmg;
   if (kind !== 'burn') t.calmT = 0;
+  if (t.flourish && kind !== 'burn') { t.flourish = 0; t.flourishT = 0; }
   t.flash = 0.13;
   const kbm = t.cloak.kbMul ?? 1;
   t.kx += dx * kb * kbm;
@@ -167,8 +174,9 @@ export function applyDamage(world, t, src, dmg, dx, dy, kb, stun, kind) {
     t.stun = stun * (t.cloak.stunMul ?? 1);
     if (t.st !== 'dead') { t.st = 'hurt'; t.stT = 0; t.atk.buffered = false; }
   }
-  emit(world, { type: 'hit', by: src ? src.side : -1, to: t.side, dmg, kind, x: t.x, y: t.y, dx, dy, heavy: dmg >= 14 });
-  if (kind !== 'burn' && world.useHitstop) world.stop = Math.max(world.stop, hitstopFor(dmg));
+  const tick = TICK_KINDS.has(kind);
+  emit(world, { type: 'hit', by: src ? src.side : -1, to: t.side, dmg, kind, x: t.x, y: t.y, dx, dy, heavy: !tick && dmg >= 14, tick });
+  if (!tick && world.useHitstop) world.stop = Math.max(world.stop, hitstopFor(dmg));
   if (t.hp <= 0) {
     t.hp = 0;
     t.st = 'dead';
@@ -220,7 +228,7 @@ function startCast(world, f) {
 }
 
 function spellReady(f) {
-  return f.spirit >= spellCost(f) && f.spellCd <= 0;
+  return f.spirit >= spellCost(f) && f.spellCd <= 0 && !(f.silenceT > 0);
 }
 
 function releaseSpell(world, f) {
@@ -228,6 +236,7 @@ function releaseSpell(world, f) {
   const ax = Math.cos(f.aim), ay = Math.sin(f.aim);
   const foe = foeOf(world, f);
   const foes = enemies(world, f);
+  if (releaseArcanaSpell(world, f, kind)) return;
   if (kind === 'blast') {
     const x1 = f.x + ax * 22, y1 = f.y + ay * 22;
     let x2 = x1 + ax * sp.length, y2 = y1 + ay * sp.length;
@@ -361,7 +370,7 @@ function control(world, f, act) {
       vdx = mx * speed;
       vdy = my * speed;
       if (act.cast && spellReady(f)) startCast(world, f);
-      else if (act.attack) startAttack(world, f);
+      else if (act.attack && !f.chakOut) startAttack(world, f);
       break;
     case 'attack': {
       const a = f.atk, step = f.weapon.combo[a.i];
@@ -373,12 +382,13 @@ function control(world, f, act) {
         a.t = 0;
         f.kx += Math.cos(f.aim) * step.lunge;
         f.ky += Math.sin(f.aim) * step.lunge;
-        emit(world, { type: 'swing', who: f.side, weapon: f.loadout.weapon, combo: a.i, last: a.i === f.weapon.combo.length - 1, spin: !!step.spin, x: f.x, y: f.y, aim: f.aim });
+        emit(world, { type: 'swing', who: f.side, weapon: f.loadout.weapon, combo: a.i, last: a.i === f.weapon.combo.length - 1, spin: !!step.spin, x: f.x, y: f.y, aim: f.aim, ranged: !!f.weapon.ranged });
+        if (f.weapon.special) weaponRelease(world, f, step);
       }
       if (a.phase === 1) {
         if (!a.hitDone) meleeCheck(world, f, step);
         if (a.t >= step.active) {
-          if (!a.hitDone) emit(world, { type: 'whiff', who: f.side });
+          if (!a.hitDone) { emit(world, { type: 'whiff', who: f.side }); afterWhiff(world, f); }
           a.phase = 2;
           a.t = 0;
         }
@@ -474,7 +484,7 @@ function meleeOne(world, f, step, t) {
   const d = Math.hypot(dx, dy);
   const off = Math.abs(angleDiff(Math.atan2(dy, dx), f.aim));
   let inArc = swingReaches(f, t, step.spin, d, off);
-  let dmg = step.dmg;
+  let dmg = step.dmg, stun = step.stun, tip = false;
   if (!inArc && step.quake) {
     // The hammer finisher's shockwave catches anyone near the impact point.
     const ix = f.x + Math.cos(f.aim) * w.reach * 0.7, iy = f.y + Math.sin(f.aim) * w.reach * 0.7;
@@ -488,9 +498,8 @@ function meleeOne(world, f, step, t) {
   }
   f.atk.hitDone = true;
   const nd = d || 1;
-  if (tryHit(world, f, t, dmg, dx / nd, dy / nd, step.kb, step.stun, 'melee')) {
-    f.spirit = Math.min(SPIRIT_MAX, f.spirit + dmg * SPIRIT_PER_DMG * (f.cloak.spiritOnHit ?? 1));
-  }
+  if (w.special) ({ dmg, stun, tip } = swingDamage(world, f, step, t, d, dmg));
+  if (weaponHit(world, f, t, dmg, dx / nd, dy / nd, step.kb, stun, 'melee') && w.special) afterSwingHit(world, f, step, t, dmg, tip);
 }
 
 function physics(world) {
@@ -501,7 +510,8 @@ function physics(world) {
   for (const f of fs) {
     f.px = f.x;
     f.py = f.y;
-    const sm = f.slowMul ?? 1;
+    // Dungeon mud and traps (slowMul), frost and tethers (arcana.js): walking only, never knockback.
+    const sm = (f.slowMul ?? 1) * (f.rootT > 0 ? 0 : f.slowT > 0 ? f.slowK : 1);
     f.x += (f.vx * sm + f.kx) * dt;
     f.y += (f.vy * sm + f.ky) * dt;
     f.kx *= decay;
@@ -647,6 +657,8 @@ export function step(world, actions) {
   physics(world);
   hazards(world);
   shots(world);
+  updateArcana(world);
+  tickStatuses(world);
   if (ext) ext.update(world);
   ring(world);
   world.tick += 1;

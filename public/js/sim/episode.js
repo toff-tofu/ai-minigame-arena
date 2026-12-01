@@ -4,6 +4,7 @@
 
 import { DT, DECIDE_EVERY, ARENA_R, BODY_R, MAX_CARDS, PRAISE, DEFAULT_PRAISE, TRAIN_HP } from './constants.js';
 import { createWorld, step } from './sim.js';
+import { isWeaponKind } from './arcana.js';
 import { mindController } from './brain.js';
 import { markPoint } from './rules.js';
 import { scriptedController, PARTNERS } from './partners.js';
@@ -236,8 +237,8 @@ export function runEpisode(cfg) {
       switch (e.type) {
         case 'hit':
           if (e.by === 0 && e.to === 1) {
-            if (e.kind === 'melee' || e.kind === 'thorn') fitness += pr.hit * UNIT.hit * e.dmg;
-            stats.dealt += e.dmg; stats.hits += e.kind === 'melee' ? 1 : 0; cs.dealt += e.dmg;
+            if (isWeaponKind(e.kind)) fitness += pr.hit * UNIT.hit * e.dmg;
+            stats.dealt += e.dmg; stats.hits += e.kind === 'melee' || (isWeaponKind(e.kind) && !e.tick) ? 1 : 0; cs.dealt += e.dmg;
           }
           else if (e.to === 0) { fitness += pr.hurt * UNIT.hurt * e.dmg; stats.taken += e.dmg; cs.taken += e.dmg; }
           break;

@@ -4,6 +4,7 @@ import { decode, LAYOUT, N_OUT } from './brain.js';
 import { BODY_R, DECIDE_EVERY, DEFAULT_PRAISE, DT, PRAISE_MAX } from './constants.js';
 import { PRAISE_KEYS, positionPraise, UNIT } from './episode.js';
 import { applyRules, markPoint } from './rules.js';
+import { isWeaponKind } from './arcana.js';
 import { foeOf, step } from './sim.js';
 
 const ACTIONS = [[0, 'turn'], [1, 'mf'], [2, 'mr'], [3, 'attack'], [5, 'cast']];
@@ -41,7 +42,7 @@ function score(world, events, side, praise) {
     if (e.type === 'hit') {
       if (e.to === side) value += praise.hurt * UNIT.hurt * e.dmg;
       else if (e.by === side && world.fighters[e.to].team !== f.team) {
-        const weapon = e.kind === 'melee' || e.kind === 'thorn';
+        const weapon = isWeaponKind(e.kind);
         value += (weapon ? praise.hit * UNIT.hit : praise.spell * UNIT.spell) * e.dmg;
       }
     } else if (e.type === 'ko') {

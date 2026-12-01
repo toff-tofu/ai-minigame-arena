@@ -79,6 +79,112 @@ export const WEAPONS = {
       { windup: 0.2, active: 0.09, recover: 0.32, dmg: 15, kb: 380, lunge: 150, stun: 0.26 },
     ],
   },
+  // ---- Higher-level weapons. Each one carries a `special` that sim.js and
+  // arcana.js read to give it a mechanic of its own.
+  flail: {
+    name: 'Flail',
+    blurb: 'A spiked ball on a chain. Only the ball bites: hits at the far end crush and stagger, hits up close barely sting.',
+    reach: 108, arc: 2.3, moveMul: 0.95, slowDuring: 0.3, special: 'tipper', tip: { from: 0.58, mul: 1.8, low: 0.55, stun: 0.5 },
+    stats: { damage: 3, speed: 1, reach: 3 },
+    combo: [
+      { windup: 0.2, active: 0.1, recover: 0.26, dmg: 10, kb: 200, lunge: 60, stun: 0.18 },
+      { windup: 0.2, active: 0.1, recover: 0.26, dmg: 10, kb: 200, lunge: 60, stun: 0.18 },
+      { windup: 0.28, active: 0.13, recover: 0.4, dmg: 15, kb: 380, lunge: 40, stun: 0.24, spin: true },
+    ],
+  },
+  sickles: {
+    name: 'Sickles',
+    blurb: 'Twin hooked blades. Every cut opens a bleeding wound; the fourth cut tears three or more wounds open at once.',
+    reach: 58, arc: 1.7, moveMul: 1.06, slowDuring: 0.5, special: 'bleed', bleed: { max: 5, dps: 2.2, dur: 3.6, rupture: 14, per: 5, need: 3 },
+    stats: { damage: 2, speed: 3, reach: 1 },
+    combo: [
+      { windup: 0.06, active: 0.05, recover: 0.12, dmg: 4, kb: 60, lunge: 190, stun: 0.12 },
+      { windup: 0.06, active: 0.05, recover: 0.12, dmg: 4, kb: 60, lunge: 190, stun: 0.12 },
+      { windup: 0.06, active: 0.05, recover: 0.12, dmg: 4, kb: 60, lunge: 190, stun: 0.12 },
+      { windup: 0.12, active: 0.06, recover: 0.26, dmg: 6, kb: 260, lunge: 240, stun: 0.24, rupture: true },
+    ],
+  },
+  whip: {
+    name: 'Whip',
+    blurb: 'A long cracking lash that steals spirit with every hit. The second crack wraps the foe and yanks them to your feet.',
+    reach: 150, arc: 0.95, moveMul: 1, slowDuring: 0.4, special: 'whip', steal: 12,
+    stats: { damage: 1, speed: 2, reach: 3 },
+    combo: [
+      { windup: 0.16, active: 0.07, recover: 0.22, dmg: 8, kb: 120, lunge: 20, stun: 0.16 },
+      { windup: 0.24, active: 0.08, recover: 0.34, dmg: 9, kb: 0, lunge: 0, stun: 0.4, yank: true },
+    ],
+  },
+  bow: {
+    name: 'Longbow',
+    blurb: 'Looses arrows instead of swinging. Arrows hit harder the farther they fly, and stone walls stop them.',
+    reach: 430, arc: 0.24, moveMul: 0.97, slowDuring: 0.2, special: 'bow', ranged: true, arrow: { speed: 900, range: 640, grow: 1 / 380, maxMul: 2.1 },
+    stats: { damage: 2, speed: 2, reach: 3 },
+    combo: [
+      { windup: 0.24, active: 0.05, recover: 0.2, dmg: 6, kb: 120, lunge: -50, stun: 0.12 },
+      { windup: 0.52, active: 0.05, recover: 0.36, dmg: 9, kb: 260, lunge: -110, stun: 0.24, heavy: true },
+    ],
+  },
+  chakram: {
+    name: 'Chakram',
+    blurb: 'Throws a ring blade that cuts on the way out and again on the way back. Until you catch it you have nothing to swing.',
+    reach: 300, arc: 0.3, moveMul: 1.04, slowDuring: 0.3, special: 'chakram', ranged: true, chakram: { out: 300, speed: 720, back: 860, catchSpirit: 10, backMul: 1.3 },
+    stats: { damage: 2, speed: 2, reach: 3 },
+    combo: [
+      { windup: 0.16, active: 0.05, recover: 0.18, dmg: 9, kb: 160, lunge: 30, stun: 0.16 },
+    ],
+  },
+  lantern: {
+    name: 'Lantern',
+    blurb: 'A swinging grave-lantern. Every swing spills witchfire where it lands, and foes who stand in it burn.',
+    reach: 82, arc: 2.2, moveMul: 0.98, slowDuring: 0.3, special: 'lantern', flame: { r: 46, life: 3.2, dps: 11, max: 3 },
+    stats: { damage: 2, speed: 2, reach: 2 },
+    combo: [
+      { windup: 0.18, active: 0.09, recover: 0.26, dmg: 9, kb: 180, lunge: 110, stun: 0.18 },
+      { windup: 0.24, active: 0.1, recover: 0.34, dmg: 12, kb: 300, lunge: 90, stun: 0.24 },
+    ],
+  },
+  rapier: {
+    name: 'Rapier',
+    blurb: 'Fast, narrow lunges. Each hit in a row sharpens the next; take any hurt or stab the air and the flourish breaks.',
+    reach: 96, arc: 0.75, moveMul: 1.05, slowDuring: 0.55, special: 'flourish', flourish: { max: 6, per: 0.17, whiffLoss: 2, keep: 4 },
+    stats: { damage: 1, speed: 3, reach: 2 },
+    combo: [
+      { windup: 0.09, active: 0.05, recover: 0.15, dmg: 6, kb: 90, lunge: 230, stun: 0.14 },
+      { windup: 0.09, active: 0.05, recover: 0.15, dmg: 6, kb: 90, lunge: 230, stun: 0.14 },
+      { windup: 0.14, active: 0.06, recover: 0.28, dmg: 9, kb: 260, lunge: 280, stun: 0.22 },
+    ],
+  },
+  anchor: {
+    name: 'Anchor',
+    blurb: 'A ship\'s anchor on a rusted chain. The second blow chains the foe to the ground where they stand: they cannot stray far for three seconds.',
+    reach: 100, arc: 2.0, moveMul: 0.88, slowDuring: 0.12, special: 'anchor', tether: { len: 96, life: 3, root: 0.5 },
+    stats: { damage: 3, speed: 1, reach: 2 },
+    combo: [
+      { windup: 0.3, active: 0.1, recover: 0.36, dmg: 16, kb: 260, lunge: 100, stun: 0.28 },
+      { windup: 0.4, active: 0.12, recover: 0.5, dmg: 20, kb: 120, lunge: 80, stun: 0.3, tether: true },
+    ],
+  },
+  mirror: {
+    name: 'Mirror blade',
+    blurb: 'Every cut leaves its reflection hanging in the air. Half a heartbeat later the reflection cuts again, right where you swung.',
+    reach: 80, arc: 2.0, moveMul: 1, slowDuring: 0.35, special: 'mirror', echo: { delay: 0.48, mul: 0.75 },
+    stats: { damage: 2, speed: 2, reach: 2 },
+    combo: [
+      { windup: 0.12, active: 0.07, recover: 0.2, dmg: 7, kb: 130, lunge: 150, stun: 0.15 },
+      { windup: 0.12, active: 0.07, recover: 0.2, dmg: 7, kb: 130, lunge: 150, stun: 0.15 },
+      { windup: 0.18, active: 0.09, recover: 0.32, dmg: 11, kb: 320, lunge: 190, stun: 0.26 },
+    ],
+  },
+  maul: {
+    name: 'Eclipse maul',
+    blurb: 'A maul of black star-iron. Its second blow tears a small void into the ground that drags everyone near into it, then implodes.',
+    reach: 96, arc: 2.4, moveMul: 0.9, slowDuring: 0.15, special: 'void', void: { r: 150, pull: 250, life: 1.05, dmg: 18, core: 80 },
+    stats: { damage: 3, speed: 1, reach: 3 },
+    combo: [
+      { windup: 0.3, active: 0.1, recover: 0.36, dmg: 17, kb: 300, lunge: 110, stun: 0.3 },
+      { windup: 0.38, active: 0.12, recover: 0.5, dmg: 21, kb: 120, lunge: 80, stun: 0.34, void: true },
+    ],
+  },
 };
 
 export const SPELLS = {
@@ -109,6 +215,47 @@ export const SPELLS = {
   mend: {
     name: 'Mend', blurb: 'Kneels for a long moment, then knits its wounds closed. A hit cancels it.',
     cost: 52, windup: 0.55, recover: 0.2, cd: 2.4, heal: 36,
+  },
+  // ---- Higher-level spells. Most of them leave something in the world (see arcana.js).
+  frost: {
+    name: 'Rime', blurb: 'A cone of frost that slows. Anyone already slowed is frozen solid instead.',
+    cost: 34, windup: 0.2, recover: 0.2, cd: 0.7, dmg: 7, kb: 90, range: 230, half: 0.55, slow: 0.5, slowFor: 2.6, freezeDmg: 14, freeze: 1.1,
+  },
+  swap: {
+    name: 'Swap', blurb: 'Trades places with the first foe along a long line ahead. Good for throwing them into the dark.',
+    cost: 30, windup: 0.16, recover: 0.2, cd: 0.9, length: 540, width: 34, daze: 0.4,
+  },
+  totem: {
+    name: 'Totem', blurb: 'Plants a bone totem just behind it that shoots at the nearest foe for seven seconds. A foe who walks into it knocks it over.',
+    cost: 40, windup: 0.24, recover: 0.2, cd: 1, range: -48, life: 7, every: 0.9, sight: 400, dmg: 6, kb: 120, speed: 430, r: 26,
+  },
+  hush: {
+    name: 'Hush', blurb: 'A slow moth of silence. Whoever it touches cannot cast for a while and loses spirit to you.',
+    cost: 30, windup: 0.18, recover: 0.2, cd: 0.8, dmg: 5, speed: 380, life: 1.7, radius: 14, silence: 3.5, steal: 25,
+  },
+  well: {
+    name: 'Gravity well', blurb: 'Opens a well ahead that drags foes toward its heart, then collapses on whoever is still inside.',
+    cost: 42, windup: 0.22, recover: 0.2, cd: 0.8, range: 220, r: 165, pull: 175, life: 1.8, dmg: 20, kb: 320, core: 72,
+  },
+  rewind: {
+    name: 'Rewind', blurb: 'Leaves an hourglass where it stands. Three seconds later it snaps back there and gets back half the health it lost meanwhile.',
+    cost: 38, windup: 0.12, recover: 0.12, cd: 1.6, delay: 3, back: 0.5,
+  },
+  ricochet: {
+    name: 'Ricochet', blurb: 'A spark that bounces off walls and the edge of the ring, hitting harder after every bounce.',
+    cost: 36, windup: 0.2, recover: 0.2, cd: 0.7, dmg: 8, per: 5, bounces: 4, speed: 640, life: 3, radius: 11, kb: 200,
+  },
+  leech: {
+    name: 'Leech', blurb: 'Hooks a blood tether into a foe ahead and drinks from them while you stay close. Walls and distance snap it.',
+    cost: 40, windup: 0.2, recover: 0.2, cd: 1, range: 360, half: 0.5, life: 3.6, dps: 8, slow: 0.82, snap: 440,
+  },
+  cage: {
+    name: 'Thorn cage', blurb: 'Raises a ring of thorns around the foe. Crossing it, in or out, cuts and throws you back.',
+    cost: 44, windup: 0.26, recover: 0.2, cd: 1.2, range: 300, half: 0.75, r: 115, life: 3.6, dmg: 11, ahead: 200,
+  },
+  pact: {
+    name: 'Blood pact', blurb: 'Pays a heart of its own health. Its next four weapon hits strike much harder and drink back half the damage.',
+    cost: 10, windup: 0.3, recover: 0.16, cd: 2, price: 30, hits: 4, mul: 1.6, drink: 0.5, last: 9,
   },
 };
 
@@ -168,6 +315,26 @@ export const UNLOCKS = [
   { level: 9, items: [['spell', 'mend'], ['kind', 'bat'], ['cloak', 'ash'], ['arena', 'bog'], ['wool', LOOK.wool[7]]] },
   { level: 10, items: [['mark', 'spots'], ['cloakDye', LOOK.cloak[7]], ['cloakDye', LOOK.cloak[8]], ['wool', LOOK.wool[8]]] },
   { level: 12, items: [['cloakDye', LOOK.cloak[9]], ['wool', LOOK.wool[9]]] },
+  { level: 13, items: [['weapon', 'flail']] },
+  { level: 15, items: [['spell', 'frost']] },
+  { level: 17, items: [['weapon', 'sickles']] },
+  { level: 19, items: [['spell', 'swap']] },
+  { level: 21, items: [['weapon', 'whip']] },
+  { level: 23, items: [['spell', 'totem']] },
+  { level: 25, items: [['weapon', 'bow']] },
+  { level: 27, items: [['spell', 'hush']] },
+  { level: 29, items: [['weapon', 'chakram']] },
+  { level: 31, items: [['spell', 'well']] },
+  { level: 33, items: [['weapon', 'lantern']] },
+  { level: 35, items: [['spell', 'rewind']] },
+  { level: 37, items: [['weapon', 'rapier']] },
+  { level: 39, items: [['spell', 'ricochet']] },
+  { level: 41, items: [['weapon', 'anchor']] },
+  { level: 43, items: [['spell', 'leech']] },
+  { level: 45, items: [['weapon', 'mirror']] },
+  { level: 47, items: [['spell', 'cage']] },
+  { level: 49, items: [['weapon', 'maul']] },
+  { level: 50, items: [['spell', 'pact']] },
 ];
 // The level an item unlocks at (1 for starter items).
 export function unlockLevel(kind, id) {

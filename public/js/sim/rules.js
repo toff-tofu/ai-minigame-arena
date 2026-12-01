@@ -4,6 +4,7 @@
 
 import { BODY_R, DT, DECIDE_EVERY, TURN_RATE, EDGE_R, MAX_CARDS, cleanRules, hasRules } from './constants.js';
 import { angleDiff, isThreatening, foeOf, closestOnSegment, clampToBounds, swingReaches } from './sim.js';
+import { arcanaCastWouldLand } from './arcana.js';
 
 const seg = { x: 0, y: 0, t: 0 };
 function dangerDist(h, x, y) {
@@ -32,7 +33,7 @@ export function castWouldLand(world, f, o) {
     case 'wall': return d < 260 && off < 0.7;
     case 'seeker': return d < 560 && off < 0.9;
     case 'mend': return f.hp < f.maxHp - sp.heal * 0.6;
-    default: return true;
+    default: return arcanaCastWouldLand(world, f, o, kind) ?? true;
   }
 }
 
@@ -46,6 +47,7 @@ export function underThreat(world, f, o) {
   }
   for (const h of world.hazards) if (h.team !== f.team && Math.hypot(h.x - f.x, h.y - f.y) < h.r + BODY_R + 20) return true;
   for (const s of world.shots) if (s.team !== f.team && Math.hypot(s.x - f.x, s.y - f.y) < 110) return true;
+  for (const a of world.arcana || []) if (a.team !== f.team && a.danger && Math.hypot(a.x - f.x, a.y - f.y) < a.danger + BODY_R + 40) return true;
   for (const h of world.dangers || []) if (h.team !== f.team && h.k > 0.4 && h.ring === undefined && dangerDist(h, f.x, f.y) < h.r + BODY_R + 20) return true;
   return false;
 }

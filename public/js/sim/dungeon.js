@@ -17,6 +17,7 @@ import { initDungeonWorld, spawnMonster, liveMonsters, dropHeart } from './monst
 import { DUNGEON_BY_ID, MONSTERS, ALL, TYPE_LIST, TYPE_INDEX } from './bestiary.js';
 import { makeRng } from './rng.js';
 import { STATES } from './match.js';
+import { packArcana, unpackArcana, packStatus, unpackStatus } from './arcana.js';
 
 export const MAX_PARTY = 6;
 const STATE_CODE = Object.fromEntries(STATES.map((s, i) => [s, i]));
@@ -478,6 +479,8 @@ export class Dungeon {
       h: w.hazards.map((h) => [r1(h.x), r1(h.y), h.r, r2(h.t), h.delay, h.owner]),
       wl: w.walls.map((x) => [x.id, r1(x.x1), r1(x.y1), r1(x.x2), r1(x.y2), r2(x.t), x.life, x.owner, x.thick, x.len]),
       sh: w.shots.map((x) => [x.id, r1(x.x), r1(x.y), r2(x.ang), x.owner]),
+      ar: packArcana(w),
+      fs: w.fighters.map(packStatus),
     };
     if (withLayout) snap.L = this.layout();
     return snap;
@@ -495,7 +498,7 @@ export function dungeonView(snap, vessels, layout, view) {
       room: { hw: layout.hw, hh: layout.hh },
       traps: layout.traps.map((t) => ({ ...t })),
       props: layout.props.map((p) => ({ ...p })),
-      fighters: [], hazards: [], walls: [], shots: [], bolts: [], strikes: [], tells: [], waves: [], beams: [], zones: [], lobs: [], pickups: [],
+      fighters: [], hazards: [], walls: [], shots: [], arcana: [], bolts: [], strikes: [], tells: [], waves: [], beams: [], zones: [], lobs: [], pickups: [],
       borderR: 99999, time: 0, tick: 0, layout,
     };
   }
@@ -550,6 +553,8 @@ export function dungeonView(snap, vessels, layout, view) {
   view.hazards = snap.h.map(([x, y, r, t, delay, owner]) => ({ type: 'bloom', x, y, r, t, delay, owner }));
   view.walls = snap.wl.map(([id, x1, y1, x2, y2, t, life, owner, thick, len]) => ({ id, x1, y1, x2, y2, t, life, owner, thick, len }));
   view.shots = (snap.sh || []).map(([id, x, y, ang, owner]) => ({ id, x, y, ang, owner }));
+  view.arcana = unpackArcana(snap.ar);
+  view.fighters.forEach((f, i) => unpackStatus(f, snap.fs?.[i]));
   return view;
 }
 

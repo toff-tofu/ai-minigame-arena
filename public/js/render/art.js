@@ -64,7 +64,7 @@ function palette(look) {
 
 // ---------------------------------------------------------------- path helpers
 
-function ellipsePath(cx, cy, rx, ry, rot = 0) {
+export function ellipsePath(cx, cy, rx, ry, rot = 0) {
   const p = new Path2D();
   p.ellipse(cx, cy, rx, ry, rot, 0, TAU);
   return p;
@@ -138,7 +138,7 @@ export function shade3(ctx, path, base, dark, lit, sd = 3, ld = 1.6) {
   ctx.restore();
 }
 
-function glow(ctx, x, y, r, color, a = 0.8) {
+export function glow(ctx, x, y, r, color, a = 0.8) {
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   const g = ctx.createRadialGradient(x, y, 0, x, y, r);
@@ -150,7 +150,7 @@ function glow(ctx, x, y, r, color, a = 0.8) {
   ctx.restore();
 }
 
-function inkStroke(ctx, path, w) {
+export function inkStroke(ctx, path, w) {
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
   ctx.strokeStyle = INK;
@@ -613,6 +613,122 @@ function drawHalo(ctx, t, flash, ol) {
   ctx.restore();
 }
 
+// ---------------------------------------------------------------- higher-level weapons
+// Each draws along +x from the grip at the origin, like the five originals.
+function paintParts(ctx, parts, ol, F) {
+  for (const [p] of parts) inkStroke(ctx, p, ol * 2);
+  for (const [p, c] of parts) { ctx.fillStyle = F(c); ctx.fill(p); }
+}
+const NEW_WEAPONS = {
+  flail(ctx, ol, flash, F) {
+    const grip = new Path2D(); grip.roundRect(-6, -2.4, 16, 4.8, 2);
+    const cap = new Path2D(); cap.roundRect(9, -3.4, 4, 6.8, 1.2);
+    const links = [];
+    for (let i = 0; i < 5; i++) links.push(ellipsePath(16 + i * 4.6, Math.sin(i * 0.9) * 1.5, 2.6, 1.6, i % 2 ? 1.2 : 0));
+    const ball = new Path2D();
+    for (let i = 0; i < 16; i++) { const a = (i / 16) * TAU, r = i % 2 ? 6.5 : 9.5; const x = 42 + Math.cos(a) * r, y = Math.sin(a) * r; if (i) ball.lineTo(x, y); else ball.moveTo(x, y); }
+    ball.closePath();
+    const core = ellipsePath(42, 0, 6.6, 6.6);
+    paintParts(ctx, [[grip, '#5b3d36'], [cap, CANDLE], ...links.map((l) => [l, '#9d95a6']), [ball, '#6a6374'], [core, '#5f5869']], ol, F);
+    if (!flash) { glow(ctx, 42, 0, 7, BLOOD, 0.25); ctx.fillStyle = alpha(BONE, 0.7); ctx.beginPath(); ctx.arc(40, -2, 1.6, 0, TAU); ctx.fill(); }
+  },
+  sickles(ctx, ol, flash, F) {
+    const grip = new Path2D(); grip.roundRect(-5, -2, 12, 4, 2);
+    const blade = new Path2D();
+    blade.moveTo(6, -1.5); blade.bezierCurveTo(14, -3, 22, -12, 18, -22); blade.bezierCurveTo(22, -14, 18, -4, 7, 2); blade.closePath();
+    const ring = new Path2D(); ring.arc(-6.5, 0, 2.6, 0, TAU);
+    paintParts(ctx, [[grip, '#3a2436'], [blade, '#d8d2c8'], [ring, CANDLE]], ol, F);
+    if (!flash) { ctx.strokeStyle = alpha(BLOOD, 0.9); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(16, -8); ctx.quadraticCurveTo(19, -13, 18, -19); ctx.stroke(); }
+  },
+  whip(ctx, ol, flash, F) {
+    const grip = new Path2D(); grip.roundRect(-6, -2.6, 14, 5.2, 2.4);
+    const lash = taper(bez([8, 0], [22, -10], [30, 12], [52, -2], 18), 3.6, 0.8);
+    const knot = ellipsePath(9, 0, 3, 3);
+    paintParts(ctx, [[grip, '#4e3546'], [lash, '#6e4d33'], [knot, CANDLE]], ol, F);
+    if (!flash) { ctx.strokeStyle = '#2e2018'; ctx.lineWidth = 0.8; for (const x of [-3, 1, 5]) { ctx.beginPath(); ctx.moveTo(x, -2.6); ctx.lineTo(x + 1.5, 2.6); ctx.stroke(); } }
+  },
+  bow(ctx, ol, flash, F) {
+    // Held across the aim: the stave curves around the grip.
+    const stave = taper(bez([2, -26], [16, -16], [16, 16], [2, 26], 18), 2.2, 2.2);
+    const grip = new Path2D(); grip.roundRect(10, -4, 5, 8, 1.6);
+    paintParts(ctx, [[stave, '#5a3f2c'], [grip, BLOOD]], ol, F);
+    ctx.strokeStyle = F(BONE); ctx.lineWidth = 0.9;
+    ctx.beginPath(); ctx.moveTo(2, -26); ctx.lineTo(-2, 0); ctx.lineTo(2, 26); ctx.stroke();
+    if (!flash) {
+      ctx.strokeStyle = INK; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(-2, 0); ctx.lineTo(30, 0); ctx.stroke();
+      ctx.strokeStyle = '#8a6a4a'; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.fillStyle = BONE; ctx.beginPath(); ctx.moveTo(34, 0); ctx.lineTo(29, -2.5); ctx.lineTo(29, 2.5); ctx.closePath(); ctx.fill();
+      glow(ctx, 9, -14, 5, WISP, 0.25);
+    }
+  },
+  chakram(ctx, ol, flash, F) {
+    const ring = new Path2D();
+    for (let i = 0; i < 16; i++) { const a = (i / 16) * TAU, r = i % 2 ? 11 : 14.5; const x = 14 + Math.cos(a) * r, y = Math.sin(a) * r; if (i) ring.lineTo(x, y); else ring.moveTo(x, y); }
+    ring.closePath();
+    ring.moveTo(14 + 6.5, 0); ring.arc(14, 0, 6.5, 0, TAU, true);
+    inkStroke(ctx, ring, ol * 2);
+    ctx.fillStyle = F('#d8d2c8'); ctx.fill(ring, 'evenodd');
+    if (!flash) { ctx.strokeStyle = alpha(WISP, 0.9); ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(14, 0, 9, 0, TAU); ctx.stroke(); }
+    ctx.strokeStyle = F(CANDLE); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(7.5, 0); ctx.stroke();
+  },
+  lantern(ctx, ol, flash, F) {
+    const pole = new Path2D(); pole.roundRect(-8, -2, 40, 4, 2);
+    const hook = new Path2D(); hook.arc(32, 4, 4, -Math.PI / 2, Math.PI / 2, false); hook.lineTo(32, 6); hook.arc(32, 4, 2, Math.PI / 2, -Math.PI / 2, true); hook.closePath();
+    const cage = new Path2D(); cage.moveTo(28, 8); cage.lineTo(40, 8); cage.lineTo(38, 24); cage.lineTo(30, 24); cage.closePath();
+    const roof = new Path2D(); roof.moveTo(26, 9); roof.lineTo(34, 3); roof.lineTo(42, 9); roof.closePath();
+    paintParts(ctx, [[pole, '#4a3426'], [hook, '#6a6374'], [cage, '#3a3346'], [roof, '#5f5869']], ol, F);
+    if (!flash) {
+      glow(ctx, 34, 16, 14, '#7fe0a0', 0.55);
+      ctx.fillStyle = '#c8ffd8'; ctx.beginPath(); ctx.ellipse(34, 17, 2.6, 4.2, 0, 0, TAU); ctx.fill();
+      ctx.strokeStyle = INK; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(34, 8); ctx.lineTo(34, 24); ctx.stroke();
+    }
+  },
+  rapier(ctx, ol, flash, F) {
+    const blade = new Path2D(); blade.moveTo(7, -1.4); blade.lineTo(50, -0.4); blade.lineTo(54, 0); blade.lineTo(50, 0.4); blade.lineTo(7, 1.4); blade.closePath();
+    const cup = new Path2D(); cup.arc(6, 0, 6, -Math.PI / 2 - 0.3, Math.PI / 2 + 0.3); cup.closePath();
+    const swept = new Path2D(); swept.moveTo(6, -6); swept.bezierCurveTo(-2, -9, -6, -2, -4, 2.5); swept.lineTo(-2.5, 2); swept.bezierCurveTo(-3.5, -1, -1, -6, 6, -4); swept.closePath();
+    const grip = new Path2D(); grip.roundRect(-6, -1.8, 9, 3.6, 1.6);
+    const pommel = ellipsePath(-7, 0, 2.4, 2.4);
+    paintParts(ctx, [[grip, '#3a2436'], [pommel, CANDLE], [blade, '#e6e0d4'], [cup, '#c08a2b'], [swept, CANDLE]], ol, F);
+  },
+  anchor(ctx, ol, flash, F) {
+    const shank = new Path2D(); shank.roundRect(-8, -2.6, 42, 5.2, 2);
+    const ring = new Path2D(); ring.arc(-10, 0, 4.5, 0, TAU); ring.arc(-10, 0, 2.2, 0, TAU, true);
+    const stock = new Path2D(); stock.roundRect(0, -9, 3.6, 18, 1.2);
+    const arms = new Path2D();
+    arms.moveTo(34, -3); arms.bezierCurveTo(40, -6, 40, -16, 32, -20); arms.lineTo(36, -13); arms.bezierCurveTo(36, -9, 34, -6, 31, -5);
+    arms.lineTo(31, 5); arms.bezierCurveTo(34, 6, 36, 9, 36, 13); arms.lineTo(32, 20); arms.bezierCurveTo(40, 16, 40, 6, 34, 3); arms.closePath();
+    paintParts(ctx, [[shank, '#5f5869'], [stock, '#6e4d33'], [arms, '#5f5869']], ol, F);
+    inkStroke(ctx, ring, ol * 2); ctx.fillStyle = F('#8a8290'); ctx.fill(ring, 'evenodd');
+    if (!flash) { ctx.fillStyle = alpha('#c8875f', 0.6); for (const [x, y] of [[14, 1], [24, -1], [35, 10]]) { ctx.beginPath(); ctx.arc(x, y, 1.4, 0, TAU); ctx.fill(); } }
+  },
+  mirror(ctx, ol, flash, F) {
+    const blade = new Path2D(); blade.moveTo(6, -4); blade.lineTo(34, -3.4); blade.lineTo(42, 0); blade.lineTo(34, 3.4); blade.lineTo(6, 4); blade.closePath();
+    const guard = new Path2D(); guard.moveTo(4, -8); guard.lineTo(7, -8); guard.lineTo(7, 8); guard.lineTo(4, 8); guard.closePath();
+    const grip = new Path2D(); grip.roundRect(-6, -2, 10, 4, 2);
+    paintParts(ctx, [[grip, '#2f2934'], [blade, '#cfe2f5'], [guard, '#9d95a6']], ol, F);
+    if (!flash) {
+      ctx.save(); ctx.clip(blade); ctx.fillStyle = alpha('#ffffff', 0.55); ctx.beginPath(); ctx.moveTo(12, -4); ctx.lineTo(18, -4); ctx.lineTo(10, 4); ctx.lineTo(4, 4); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(24, -4); ctx.lineTo(27, -4); ctx.lineTo(21, 4); ctx.lineTo(18, 4); ctx.closePath(); ctx.fill(); ctx.restore();
+      glow(ctx, 30, 0, 10, '#d8e8ff', 0.3);
+    }
+  },
+  maul(ctx, ol, flash, F) {
+    const handle = new Path2D(); handle.roundRect(-6, -2.5, 34, 5, 2.2);
+    const head = new Path2D();
+    for (let i = 0; i < 8; i++) { const a = (i / 8) * TAU + Math.PI / 8, r = 13; const x = 34 + Math.cos(a) * r * 0.75, y = Math.sin(a) * r; if (i) head.lineTo(x, y); else head.moveTo(x, y); }
+    head.closePath();
+    paintParts(ctx, [[handle, '#2f2934'], [head, '#241a2e']], ol, F);
+    if (!flash) {
+      const g = ctx.createRadialGradient(34, 0, 0, 34, 0, 7);
+      g.addColorStop(0, '#000000'); g.addColorStop(0.6, '#3d2160'); g.addColorStop(1, alpha('#7b4fb8', 0));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(34, 0, 7, 0, TAU); ctx.fill();
+      ctx.strokeStyle = alpha('#b89be8', 0.9); ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(34, 0, 7.5, 0.3, 2.4); ctx.stroke();
+      glow(ctx, 34, 0, 12, '#7b4fb8', 0.35);
+    }
+  },
+};
+
 // ---------------------------------------------------------------- weapons
 
 export function drawWeapon(ctx, weapon, ol, flash) {
@@ -681,6 +797,8 @@ export function drawWeapon(ctx, weapon, ol, flash) {
       ctx.strokeStyle = alpha(WISP, 0.9); ctx.lineWidth = 0.8;
       ctx.beginPath(); ctx.moveTo(41, 0); ctx.lineTo(54, 0); ctx.stroke();
     }
+  } else if (NEW_WEAPONS[weapon]) {
+    NEW_WEAPONS[weapon](ctx, ol, flash, F);
   } else {
     const blade = new Path2D();
     blade.moveTo(4, -2.4); blade.bezierCurveTo(12, -6, 19, -5, 24, 1); blade.bezierCurveTo(17, -1, 11, 1, 4, 2.6); blade.closePath();
@@ -1028,12 +1146,152 @@ export function drawWeaponIcon(ctx, weapon, s, color = CANDLE) {
   ctx.strokeStyle = alpha(color, 0.6); ctx.lineWidth = 1;
   ctx.beginPath(); ctx.arc(0, 0, 17, 0, TAU); ctx.stroke();
   ctx.rotate(-Math.PI / 4 - (weapon === 'hammer' ? 0.1 : 0));
-  const fit = { dagger: [1.55, -9, 0], hammer: [1.05, -18, 0], scythe: [0.92, -16, 8], spear: [0.74, -23, 0] }[weapon] || [1.08, -16, 0];
+  const fit = { dagger: [1.55, -9, 0], hammer: [1.05, -18, 0], scythe: [0.92, -16, 8], spear: [0.74, -23, 0], flail: [0.82, -19, 0], sickles: [1.45, -11, 12], whip: [0.92, -24, 0], bow: [1.0, -14, 0], chakram: [1.5, -14, 0], lantern: [1.0, -16, -14], rapier: [0.76, -22, 0], anchor: [0.95, -14, 0], mirror: [1.05, -17, 0], maul: [1.0, -17, 0] }[weapon] || [1.08, -16, 0];
   ctx.scale(fit[0], fit[0]);
   ctx.translate(fit[1], fit[2]);
   drawWeapon(ctx, weapon, 1.6, false);
   ctx.restore();
 }
+
+// Tarot art for the higher-level spells, in the same 64-unit box.
+const NEW_SPELL_ICONS = {
+  frost(ctx, color) {
+    // A six-armed frost star breathing a cone.
+    ctx.fillStyle = alpha('#a9dcf2', 0.25);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, 30, -0.55 - Math.PI / 2, 0.55 - Math.PI / 2); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = INK; ctx.lineWidth = 5;
+    const arm = () => { for (let i = 0; i < 6; i++) { const a = (i / 6) * TAU; ctx.beginPath(); ctx.moveTo(0, 6); ctx.lineTo(Math.cos(a) * 18, 6 + Math.sin(a) * 18); ctx.stroke(); } };
+    arm();
+    ctx.strokeStyle = '#d8f0ff'; ctx.lineWidth = 2.4; arm();
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < 6; i++) { const a = (i / 6) * TAU, x = Math.cos(a) * 11, y = 6 + Math.sin(a) * 11; ctx.beginPath(); ctx.moveTo(x + Math.cos(a + 1) * 5, y + Math.sin(a + 1) * 5); ctx.lineTo(x, y); ctx.lineTo(x + Math.cos(a - 1) * 5, y + Math.sin(a - 1) * 5); ctx.stroke(); }
+    glow(ctx, 0, 6, 14, color, 0.4);
+  },
+  swap(ctx, color) {
+    // Two crescent arrows chasing each other around a pair of eyes.
+    for (const s of [1, -1]) {
+      const p = taper(bez([s * -22, s * 8], [s * -24, s * -18], [s * 4, s * -28], [s * 20, s * -12], 16), 2, 6);
+      inkStroke(ctx, p, 3);
+      ctx.fillStyle = s > 0 ? color : CANDLE; ctx.fill(p);
+      const tx = s * 20, ty = s * -12;
+      const head = new Path2D(); head.moveTo(tx + s * 8, ty + s * 6); head.lineTo(tx - s * 6, ty - s * 6); head.lineTo(tx + s * 6, ty - s * 10); head.closePath();
+      inkStroke(ctx, head, 3); ctx.fillStyle = s > 0 ? color : CANDLE; ctx.fill(head);
+    }
+    for (const x of [-7, 7]) { const e = ellipsePath(x, 0, 4.5, 6); inkStroke(ctx, e, 2.6); ctx.fillStyle = BONE; ctx.fill(e); ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(x + (x < 0 ? 1.5 : -1.5), 0.5, 2, 0, TAU); ctx.fill(); }
+  },
+  totem(ctx, color) {
+    const post = new Path2D(); post.roundRect(-3, -28, 6, 56, 2);
+    inkStroke(ctx, post, 3); ctx.fillStyle = '#5a3f2c'; ctx.fill(post);
+    for (let i = 0; i < 3; i++) {
+      const y = 14 - i * 15, rx = 13 - i * 1.5;
+      const m = ellipsePath(0, y, rx, 8);
+      inkStroke(ctx, m, 3);
+      shade3(ctx, m, i === 2 ? BONE : '#d8c7a6', '#a8957a', '#fff6e2', 2, 1);
+      ctx.fillStyle = i === 2 ? color : INK;
+      ctx.beginPath(); ctx.arc(-4.5, y - 1, 2, 0, TAU); ctx.arc(4.5, y - 1, 2, 0, TAU); ctx.fill();
+    }
+    glow(ctx, 0, -17, 12, color, 0.35);
+    ctx.strokeStyle = alpha(color, 0.8); ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(14, -17); ctx.lineTo(28, -24); ctx.moveTo(14, -15); ctx.lineTo(28, -10); ctx.stroke();
+  },
+  hush(ctx, color) {
+    // A pale moth with a sealed mouth-rune on its back.
+    for (const s of [-1, 1]) {
+      const up = ellipsePath(s * 13, -8, 13, 10, s * 0.5);
+      const low = ellipsePath(s * 10, 10, 9, 8, -s * 0.4);
+      for (const w of [up, low]) { inkStroke(ctx, w, 3); shade3(ctx, w, '#c9b8ff', '#8a74c8', '#f0e8ff', 2, 1); }
+      ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(s * 15, -9, 3, 0, TAU); ctx.fill();
+    }
+    const body = ellipsePath(0, 0, 3.6, 13);
+    inkStroke(ctx, body, 3); ctx.fillStyle = '#3a2f4a'; ctx.fill(body);
+    ctx.strokeStyle = INK; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(-1, -12); ctx.quadraticCurveTo(-6, -22, -10, -24); ctx.moveTo(1, -12); ctx.quadraticCurveTo(6, -22, 10, -24); ctx.stroke();
+    glow(ctx, 0, 0, 20, color, 0.3);
+  },
+  well(ctx, color) {
+    const g = ctx.createRadialGradient(0, 4, 0, 0, 4, 28);
+    g.addColorStop(0, '#000000'); g.addColorStop(0.4, '#3d2160'); g.addColorStop(1, alpha('#7b4fb8', 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(0, 4, 28, 20, 0, 0, TAU); ctx.fill();
+    ctx.strokeStyle = alpha(color, 0.9); ctx.lineWidth = 2;
+    for (let arm = 0; arm < 3; arm++) {
+      ctx.beginPath();
+      for (let i = 0; i <= 18; i++) { const u = i / 18, r = 26 * (1 - u), a = arm * TAU / 3 + u * 3.4; const x = Math.cos(a) * r, y = 4 + Math.sin(a) * r * 0.7; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+      ctx.stroke();
+    }
+    ctx.fillStyle = BONE;
+    for (const [x, y] of [[-20, -16], [18, -20], [24, 14]]) { ctx.beginPath(); ctx.arc(x, y, 1.6, 0, TAU); ctx.fill(); }
+  },
+  rewind(ctx, color) {
+    const glass = new Path2D(); glass.moveTo(-12, -20); glass.lineTo(12, -20); glass.lineTo(0, 0); glass.lineTo(12, 20); glass.lineTo(-12, 20); glass.lineTo(0, 0); glass.closePath();
+    inkStroke(ctx, glass, 3.2); ctx.fillStyle = alpha(BONE, 0.55); ctx.fill(glass);
+    ctx.fillStyle = CANDLE;
+    ctx.beginPath(); ctx.moveTo(-6, -11); ctx.lineTo(6, -11); ctx.lineTo(0, -1); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-9, 19); ctx.lineTo(9, 19); ctx.lineTo(0, 10); ctx.closePath(); ctx.fill();
+    const frame = new Path2D(); frame.roundRect(-16, -24, 32, 4, 1.5); frame.roundRect(-16, 20, 32, 4, 1.5);
+    inkStroke(ctx, frame, 2.6); ctx.fillStyle = '#5a3f2c'; ctx.fill(frame);
+    ctx.strokeStyle = alpha(color, 0.9); ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, 28, -2.4, 1.2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-28 * Math.cos(0.75) + 1, -28 * Math.sin(0.75) - 6); ctx.lineTo(Math.cos(-2.4) * 28, Math.sin(-2.4) * 28); ctx.lineTo(Math.cos(-2.4) * 28 + 7, Math.sin(-2.4) * 28 + 1); ctx.stroke();
+  },
+  ricochet(ctx, color) {
+    // A spark zig-zagging between two stone faces.
+    for (const x of [-26, 26]) { const st = new Path2D(); st.roundRect(x - 4, -26, 8, 52, 2); inkStroke(ctx, st, 3); shade3(ctx, st, '#6d657a', '#443d52', '#9a92a8', 2, 1); }
+    const pts = [[-20, 22], [20, 8], [-20, -6], [14, -20]];
+    ctx.strokeStyle = alpha(color, 0.5); ctx.lineWidth = 5; ctx.lineJoin = 'round';
+    ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.6; ctx.stroke();
+    const [x, y] = pts[pts.length - 1];
+    const orb = ellipsePath(x, y, 5.5, 5.5);
+    inkStroke(ctx, orb, 3); shade3(ctx, orb, color, mix(color, INK, 0.35), '#ffffff', 1.4, 0.8);
+    glow(ctx, x, y, 12, color, 0.5);
+    for (const [px, py] of pts.slice(1, -1)) { ctx.fillStyle = BONE; ctx.beginPath(); ctx.arc(px, py, 2, 0, TAU); ctx.fill(); }
+  },
+  leech(ctx, color) {
+    const p = taper(bez([-24, 18], [-10, -20], [10, 24], [24, -16], 18), 3, 3);
+    inkStroke(ctx, p, 3.6); ctx.fillStyle = BLOOD; ctx.fill(p);
+    const body = ellipsePath(-22, 18, 8, 5.5, -0.5);
+    inkStroke(ctx, body, 3); shade3(ctx, body, '#5a2a3a', '#341622', '#8a4a5a', 2, 1);
+    const mouth = ellipsePath(24, -16, 6, 6);
+    inkStroke(ctx, mouth, 3); ctx.fillStyle = '#5a2a3a'; ctx.fill(mouth);
+    ctx.strokeStyle = BONE; ctx.lineWidth = 1.2;
+    for (let i = 0; i < 5; i++) { const a = (i / 5) * TAU; ctx.beginPath(); ctx.moveTo(24 + Math.cos(a) * 2, -16 + Math.sin(a) * 2); ctx.lineTo(24 + Math.cos(a) * 5, -16 + Math.sin(a) * 5); ctx.stroke(); }
+    ctx.fillStyle = '#ff7a8a';
+    for (const [x, y] of [[-6, -2], [4, 6], [12, -2]]) { ctx.beginPath(); ctx.arc(x, y, 2, 0, TAU); ctx.fill(); }
+    glow(ctx, -22, 18, 10, color, 0.3);
+  },
+  cage(ctx, color) {
+    ctx.strokeStyle = alpha(color, 0.8); ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.ellipse(0, 18, 27, 9, 0, 0, TAU); ctx.stroke();
+    const n = 9;
+    const stalks = [];
+    for (let i = 0; i < n; i++) { const a = (i / n) * TAU; stalks.push([Math.cos(a) * 25, 18 + Math.sin(a) * 8.5, Math.sin(a)]); }
+    stalks.sort((p, q) => p[2] - q[2]);
+    for (const [x, y, d] of stalks) {
+      const h = 30 + d * 4;
+      const t = new Path2D(); t.moveTo(x - 4, y); t.quadraticCurveTo(x - 1, y - h * 0.6, x + (x > 0 ? -3 : 3), y - h); t.quadraticCurveTo(x + 1, y - h * 0.4, x + 4, y); t.closePath();
+      inkStroke(ctx, t, 2.6); ctx.fillStyle = d < 0 ? '#3a2232' : '#2a1726'; ctx.fill(t);
+      ctx.fillStyle = BLOOD; ctx.beginPath(); ctx.arc(x + (x > 0 ? -3 : 3), y - h, 1.6, 0, TAU); ctx.fill();
+    }
+    const e = ellipsePath(0, 4, 4, 5); inkStroke(ctx, e, 2.4); ctx.fillStyle = BONE; ctx.fill(e);
+  },
+  pact(ctx, color) {
+    // A bleeding heart pierced by a ritual knife over a circle.
+    ctx.strokeStyle = alpha(color, 0.7); ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.arc(0, 0, 27, 0, TAU); ctx.stroke();
+    for (let i = 0; i < 5; i++) { const a = -Math.PI / 2 + (i * TAU * 2) / 5, b = -Math.PI / 2 + ((i + 1) * TAU * 2) / 5; ctx.beginPath(); ctx.moveTo(Math.cos(a) * 27, Math.sin(a) * 27); ctx.lineTo(Math.cos(b) * 27, Math.sin(b) * 27); ctx.stroke(); }
+    const heart = new Path2D();
+    heart.moveTo(0, 16); heart.bezierCurveTo(-22, 2, -14, -18, 0, -8); heart.bezierCurveTo(14, -18, 22, 2, 0, 16); heart.closePath();
+    inkStroke(ctx, heart, 3.4); shade3(ctx, heart, BLOOD, '#7a1424', '#ff7a8a', 2.4, 1.2);
+    ctx.save(); ctx.translate(4, -4); ctx.rotate(-0.8);
+    const knife = new Path2D(); knife.moveTo(-4, -1.6); knife.lineTo(22, -1); knife.lineTo(26, 0); knife.lineTo(22, 1); knife.lineTo(-4, 1.6); knife.closePath();
+    const hilt = new Path2D(); hilt.roundRect(-12, -2, 8, 4, 1.5);
+    inkStroke(ctx, knife, 2.6); ctx.fillStyle = '#e6e0d4'; ctx.fill(knife);
+    inkStroke(ctx, hilt, 2.6); ctx.fillStyle = CANDLE; ctx.fill(hilt);
+    ctx.restore();
+    ctx.fillStyle = BLOOD;
+    for (const [x, y] of [[-2, 20], [2, 25], [-1, 29]]) { ctx.beginPath(); ctx.arc(x, y, 1.6, 0, TAU); ctx.fill(); }
+  },
+};
 
 export function drawSpellIcon(ctx, spell, s, color = WISP) {
   ctx.save();
@@ -1141,6 +1399,8 @@ export function drawSpellIcon(ctx, spell, s, color = WISP) {
     }
     ctx.fillStyle = BONE;
     for (const [x, y] of [[-14, -18], [15, -24], [-4, -28]]) { ctx.beginPath(); ctx.arc(x, y, 1.3, 0, TAU); ctx.fill(); }
+  } else if (NEW_SPELL_ICONS[spell]) {
+    NEW_SPELL_ICONS[spell](ctx, color);
   } else {
     // A comet with a feathered tail.
     for (let i = 0; i < 5; i++) {

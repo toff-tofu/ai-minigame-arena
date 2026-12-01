@@ -943,9 +943,10 @@ export class FightScreen {
       const cardEl = host.querySelector('.hud-card');
       if (self) {
         const cost = spellCost(f);
-        const charged = f.st === 'free' && f.spellCd <= 0 && f.spirit >= cost;
+        const charged = f.st === 'free' && f.spellCd <= 0 && f.spirit >= cost && !(f.silenceT > 0);
         const status = f.st === 'dead' ? 'Down'
           : f.st === 'cast' || f.st === 'dash' ? 'Casting'
+          : f.silenceT > 0 ? `Silenced ${f.silenceT.toFixed(1)}s`
           : f.spellCd > 0 ? `Cooldown ${f.spellCd.toFixed(1)}s`
           : f.spirit < cost ? `Charging · needs ${Math.ceil(cost)} spirit`
           : charged ? 'Ready' : 'Charged';

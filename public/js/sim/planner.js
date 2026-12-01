@@ -6,6 +6,7 @@
 // works from a live world or from the snapshot an online client sees.
 
 import { createWorld, step } from './sim.js';
+import { STATUS_KEYS } from './arcana.js';
 import { mindController } from './brain.js';
 import { markPoint, headRules } from './rules.js';
 import { DT, DECIDE_EVERY, MAX_CARDS, EDGE_R, cardTarget } from './constants.js';
@@ -34,6 +35,7 @@ function rebuild(src, vessels, ring, seed) {
     if (s.cast) f.cast = { ...f.cast, ...s.cast };
     if (s.rollDir) f.rollDir = { ...s.rollDir };
     f.mark = s.mark ? { x: s.mark.x, y: s.mark.y } : null;
+    for (const k of STATUS_KEYS) if (s[k] !== undefined) f[k] = k === 'tether' && s.tether ? { ...s.tether } : s[k];
   });
   w.time = src.time || 0;
   w.tick = src.tick || 0;
@@ -43,6 +45,8 @@ function rebuild(src, vessels, ring, seed) {
   w.walls = (src.walls || []).map((x) => ({ ...x }));
   w.shots = (src.shots || []).map((x) => ({ t: 0, ...x, team: w.fighters[x.owner]?.team }));
   w.nextShot = src.nextShot || 1000;
+  w.arcana = (src.arcana || []).map((x) => ({ ...x, cd: Array.isArray(x.cd) ? [...x.cd] : x.cd, hitOut: [...(x.hitOut || [])], hitBack: [...(x.hitBack || [])], team: w.fighters[x.owner]?.team }));
+  w.nextArc = src.nextArc || 5000;
   return w;
 }
 

@@ -6,6 +6,7 @@
 import { ARENA_R, EDGE_R, BODY_R, WEAPONS, SPELLS, DEFAULT_LOOK } from '../sim/constants.js';
 import { drawVessel, drawSigil, shade3, cloud, taper, bez, INK, BONE, BLOOD, CANDLE, WISP, SIDE, TILT, alpha, mix } from './art.js';
 import { Fx } from './fx.js';
+import { AIR_KINDS, drawArcanaGround, drawCastTelegraph, drawArcanaItem, drawArcanaOver, cageThorns, arcanaEvent, drawConeEffect } from './arcana-art.js';
 import { play } from '../audio.js';
 import { makeRng } from '../sim/rng.js';
 
@@ -327,6 +328,7 @@ export class Arena {
         case 'swing': {
           const f = w.fighters[e.who];
           const wpn = WEAPONS[e.weapon];
+          if (e.ranged) { this.anim[e.who].vsx += 1.2; break; }
           fx.effect({ kind: 'slash', x: f.x, y: f.y, aim: e.aim, arc: e.spin ? TAU * 0.98 : Math.min(wpn.arc, 2.5), reach: wpn.reach + 6, dir: e.combo % 2 ? -1 : 1, dur: e.weapon === 'hammer' ? 0.2 : 0.14, color: this.col(e.who), heavy: e.last, weapon: e.weapon, who: e.who });
           const a = this.anim[e.who];
           a.vsx += 2.2; a.vsy -= 2.2;
@@ -341,6 +343,12 @@ export class Arena {
             fx.dust(e.x, e.y, 1, 10, '#2a1f2c', 9);
             snd('burn', { pan, gap: 0.2 });
             if (e.to === this.opts.mine) this.hurtPulse = Math.max(this.hurtPulse, 0.35);
+            break;
+          }
+          if (e.tick) {
+            // Bleeding, witchfire, leeching: small and steady.
+            fx.drops(e.x, e.y, 26, 0, -1, 2, e.kind === 'flame' ? '#7fe0a0' : BLOOD);
+            if (e.to === this.opts.mine) this.hurtPulse = Math.max(this.hurtPulse, 0.25);
             break;
           }
           const heavy = e.heavy;
@@ -457,6 +465,8 @@ export class Arena {
         case 'sudden':
           snd('ring');
           break;
+        default:
+          arcanaEvent(this, e, snd, pan, shk);
       }
     }
   }
@@ -535,6 +545,8 @@ export class Arena {
       showWeapon = false;
       sx *= 1.25; sy *= 0.82;
     }
+    if (f.st === 'attack' && WEAPONS[loadout.weapon]?.special === 'bow') weaponAngle = sa; // draw and loose along the aim
+    if (f.chakOut) showWeapon = false;
     const dead = f.st === 'dead';
     return {
       look, loadout, facing: a.facing,
@@ -693,11 +705,14 @@ export class Arena {
       }
     }
     for (const sh of w.shots || []) items.push({ y: sh.y, shot: sh });
+    for (const a of w.arcana || []) if (AIR_KINDS.has(a.kind)) items.push({ y: a.y, arc: a });
+    items.push(...cageThorns(w));
     w.fighters.forEach((f, i) => { if (f.mark && f.st !== 'dead') items.push({ y: f.mark.y - 0.1, stake: { ...f.mark, side: i, card: f.cmd } }); });
     if (this.opts.ghostMark) items.push({ y: this.opts.ghostMark.y, stake: { ...this.opts.ghostMark, ghost: true } });
     items.sort((a, b) => a.y - b.y);
     for (const it of items) {
       if (it.shot) this.drawShot(ctx, it.shot);
+      else if (it.arc) drawArcanaItem(this, ctx, it.arc);
       else if (it.stake) this.drawStake(ctx, it.stake);
       else if (it.f) this.drawFighter(ctx, it.f, it.i);
       else if (it.block) this.drawWallBlock(ctx, it.block);
@@ -705,6 +720,8 @@ export class Arena {
       else this.drawProp(ctx, it.p, w);
     }
 
+    ctx.setTransform(base);
+    drawArcanaOver(this, ctx, w);
     // Air effects and particles.
     this.drawEffects(ctx, base, ground);
     ctx.setTransform(base);
@@ -791,6 +808,7 @@ export class Arena {
         ctx.setLineDash([]);
       }
     }
+    drawArcanaGround(this, ctx, w);
     // Bloom marks that are about to erupt.
     for (const h of w.hazards) {
       const k = clamp(h.t / h.delay, 0, 1);
@@ -825,7 +843,8 @@ export class Arena {
         const sp = SPELLS[f.loadout.spell];
         const k = clamp(f.cast.t / sp.windup, 0, 1);
         const ax = Math.cos(f.aim), ay = Math.sin(f.aim);
-        if (f.loadout.spell === 'blast') {
+        if (drawCastTelegraph(this, ctx, f, k, col)) { /* a higher-level spell */ }
+        else if (f.loadout.spell === 'blast') {
           ctx.strokeStyle = alpha(col, 0.2 + 0.4 * k);
           ctx.lineWidth = 4 + 22 * k;
           ctx.lineCap = 'round';
@@ -1287,6 +1306,10 @@ export class Arena {
           ctx.restore();
           break;
         }
+        case 'cone':
+          ground();
+          drawConeEffect(this, ctx, e, k);
+          break;
         case 'ring': {
           ground();
           ctx.strokeStyle = alpha(e.color, 0.8 * (1 - k));
