@@ -128,7 +128,7 @@ export function lessonFor(results) {
 /**
  * Evaluate a list of tasks synchronously. Each task:
  * { pair, sign (+1/-1, or 0 for the unchanged mind), seeds: [..], partners: [..] }
- * Shared: { theta, eps, curiosity, spec, profiles, rotation, duration, ring, mirrorParams }
+ * Shared: { theta, eps, curiosity, spec, profiles, rotation, duration, ring, mirrorParams, rivals: {id: rival} }
  */
 export function evaluateTasks(shared, tasks) {
   const n = shared.theta.length;
@@ -143,6 +143,7 @@ export function evaluateTasks(shared, tasks) {
         params,
         spec: shared.spec,
         partner: task.partners[b],
+        rival: shared.rivals?.[task.partners[b]] || null,
         mirrorParams: shared.mirrorParams || shared.theta,
         profiles: shared.profiles,
         rotation: shared.rotation,

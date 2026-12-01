@@ -113,3 +113,31 @@ test('an untouched starter stays pristine across reloads until the player makes 
   saveState(restored);
   assert.equal(JSON.parse(items.get(SAVE_KEY)).pristine, undefined);
 });
+
+test('a foe kept from a fight round-trips and spars as its own mind', async (t) => {
+  browserSave(t);
+  const { addSparring, removeSparring, MAX_SPARRING } = await import('../public/js/store.js');
+  const { runEpisode } = await import('../public/js/sim/episode.js');
+  const state = loadState();
+  const foe = { ...vesselForFight(freshVessel()), name: 'Gloam', loadout: { weapon: 'dagger', spell: 'dash', cloak: 'bell' } };
+  const rival = addSparring(state, foe);
+  const id = `rival:${rival.id}`;
+  state.slots[0].training.partners.push(id);
+  saveState(state);
+
+  const back = loadState();
+  assert.equal(back.sparring.length, 1);
+  assert.equal(back.sparring[0].name, 'Gloam');
+  assert.deepEqual(back.sparring[0].loadout, foe.loadout);
+  assert.ok(back.slots[0].training.partners.includes(id));
+
+  const r = back.sparring[0];
+  const out = runEpisode({ params: back.slots[0].mind.params, spec: back.slots[0].vessel, partner: id, rival: r, profiles: [back.slots[0].praise], seed: 7, duration: 3 });
+  assert.ok(Number.isFinite(out.fitness));
+
+  for (let i = 0; i < MAX_SPARRING + 2; i++) addSparring(back, foe);
+  assert.equal(back.sparring.length, MAX_SPARRING);
+  assert.ok(!back.slots[0].training.partners.includes(id), 'evicting a rival drops it from training');
+  removeSparring(back, back.sparring[0].id);
+  assert.equal(back.sparring.length, MAX_SPARRING - 1);
+});

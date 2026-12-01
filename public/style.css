@@ -892,6 +892,16 @@ details > * + * { margin-top: 10px; }
 .chip-level em { display: block; height: 100%; background: var(--candle); }
 
 .tcard.locked span { color: var(--muted); }
+.rival-partner { position: relative; }
+.spar-row { margin-top: 8px; flex-wrap: wrap; }
+.rival-forget {
+  position: absolute; top: -6px; left: -6px; width: 20px; height: 20px; padding: 0; border-radius: 999px;
+  border: 1px solid var(--bone-dim); background: var(--ink); color: var(--bone-dim); font: 700 14px/1 var(--display);
+  cursor: pointer; opacity: 0; transition: opacity 120ms;
+}
+.rival-partner:hover .rival-forget, .rival-forget:focus-visible { opacity: 1; }
+.rival-forget:hover { color: var(--blood); border-color: currentColor; }
+@media (hover: none) { .rival-forget { opacity: 1; } }
 .tcard.locked canvas { filter: grayscale(0.85) brightness(0.8); }
 .tcard.locked .tag { background: #3a2f45; color: var(--bone); }
 .options button.locked, .swatches button.locked { opacity: 0.35; filter: grayscale(0.7); position: relative; }

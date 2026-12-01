@@ -7,7 +7,7 @@ import {
 } from '../sim/constants.js';
 import { createWorld, step } from '../sim/sim.js';
 import { mindController, SENSES, ACTIONS, LAYOUT, LAYERS, N_IN, N_OUT, reflexIndex, HEADS } from '../sim/brain.js';
-import { spawnPair, partnerSpec, makePartner, makeSchedule, readSkills, scheduleFollower } from '../sim/episode.js';
+import { spawnPair, partnerSpec, makePartner, makeSchedule, readSkills, scheduleFollower, isRival } from '../sim/episode.js';
 import { headRules } from '../sim/rules.js';
 import { DEFAULT_SETTINGS } from '../sim/es.js';
 import { PARTNERS, PARTNER_ORDER } from '../sim/partners.js';
@@ -15,7 +15,7 @@ import { makeRng } from '../sim/rng.js';
 import { Arena } from '../render/arena.js';
 import { drawVessel, idlePose, drawSigil, iconCanvas, INK, BONE, BLOOD, CANDLE, WISP, alpha, mix } from '../render/art.js';
 import { $, $$, el, slider, tarotButton, toast, fmt } from './widgets.js';
-import { resetMind, seedCardHead, removeCard, cardFrom } from '../store.js';
+import { resetMind, seedCardHead, removeCard, cardFrom, removeSparring, MAX_SPARRING } from '../store.js';
 import { play } from '../audio.js';
 
 const SKILLS = [
@@ -49,9 +49,9 @@ const hasTarget = (c) => !!c && c.target && c.target !== 'none';
 const SENSE_GROUPS = [['all', 'All'], ['foe', 'The foe'], ['self', 'Itself'], ['world', 'The world'], ['ally', 'Allies'], ['mark', 'The marker'], ['card', 'Cards']];
 const ruleText = (r) => RULES.flatMap((x) => (r?.[x.key] && r[x.key] !== 'free' ? [x.options.find(([v]) => v === r[x.key])?.[1]] : [])).filter(Boolean);
 
-function partnerArt(kind, state) {
+function partnerArt(kind, state, rival = null) {
   return (ctx, size) => {
-    const p = PARTNERS[kind];
+    const p = rival || PARTNERS[kind];
     const look = p?.look || state.vessel.look;
     const loadout = p?.loadout || state.vessel.loadout;
     const pose = idlePose(look, loadout, 0.6, 1);
@@ -167,22 +167,43 @@ export class TrainScreen {
     const host = $('#partners');
     host.innerHTML = '';
     $('#partners-note').textContent = 'Bouts are drawn from every partner you pick. Start with the straw dummy until it can walk, aim and swing, then add tougher ones.';
+    const toggle = (id, b) => {
+      const list = s.training.partners;
+      const i = list.indexOf(id);
+      if (i >= 0) { if (list.length > 1) list.splice(i, 1); else { toast('Keep at least one partner.'); return; } }
+      else list.push(id);
+      b.setSelected(list.includes(id));
+      this.app.save(true);
+    };
     for (const id of PARTNER_ORDER) {
       const partner = PARTNERS[id];
       const b = tarotButton({
         w: 62, h: 88, label: partner.name, title: partner.blurb, role: 'checkbox', accent: BLOOD,
         selected: s.training.partners.includes(id), art: partnerArt(id, s),
-        onClick: () => {
-          const list = s.training.partners;
-          const i = list.indexOf(id);
-          if (i >= 0) { if (list.length > 1) list.splice(i, 1); else { toast('Keep at least one partner.'); return; } }
-          else list.push(id);
-          b.setSelected(list.includes(id));
-          this.app.save(true);
-        },
+        onClick: () => toggle(id, b),
       });
       host.append(b);
     }
+    // Foes kept from fights. Every vessel can spar with them.
+    const rivals = this.app.state.sparring;
+    for (const r of [...rivals].reverse()) {
+      const id = `rival:${r.id}`;
+      const b = tarotButton({
+        w: 62, h: 88, label: r.name, accent: WISP, tag: 'Rival',
+        title: `A foe you fought, its mind kept at ${fmt(r.rounds)} rounds trained. It fights as it did then.`,
+        role: 'checkbox', selected: s.training.partners.includes(id), art: partnerArt(id, s, r),
+        onClick: () => toggle(id, b),
+      });
+      const forget = el('button', { type: 'button', class: 'rival-forget', title: `Forget ${r.name}`, 'aria-label': `Forget ${r.name}`, text: '×' });
+      forget.addEventListener('click', () => {
+        if (!confirm(`Forget ${r.name}? Every vessel stops sparring with it.`)) return;
+        removeSparring(this.app.state, r.id);
+        this.app.save();
+        this.buildPartners();
+      });
+      host.append(el('div', { class: 'rival-partner' }, b, forget));
+    }
+    if (rivals.length) $('#partners-note').textContent += ` Rivals are foes you kept after a fight (${rivals.length} of ${MAX_SPARRING}).`;
   }
 
   buildPraise() {
@@ -752,6 +773,7 @@ export class TrainScreen {
     const s = this.s;
     const partners = this.trainer.partners();
     const pk = partners[this.boutIndex++ % partners.length];
+    const rival = isRival(pk) ? this.trainer.rivals()[pk] : null;
     const rng = makeRng(this.rng.seed());
     const spawn = spawnPair(rng);
     const dur = s.training.settings.duration;
@@ -759,14 +781,14 @@ export class TrainScreen {
     this.world = createWorld({
       fighters: [
         { name: s.vessel.name, look: s.vessel.look, loadout: s.vessel.loadout, ...spawn[0], hp: TRAIN_HP },
-        { ...partnerSpec(pk, s.vessel), ...spawn[1], hp: TRAIN_HP },
+        { ...partnerSpec(pk, s.vessel, rival), ...spawn[1], hp: TRAIN_HP },
       ],
       seed: rng.seed(), ring, hitstop: true,
     });
     if (pk === 'straw' || pk === 'wander') this.world.fighters[1].hp = this.world.fighters[1].maxHp = 100;
     const rules = headRules(s.rules, s.cards);
     this.me = mindController(s.mind.params, rules);
-    this.partner = makePartner(pk, makeRng(rng.seed()), s.mind.params, rules);
+    this.partner = makePartner(pk, makeRng(rng.seed()), s.mind.params, rules, rival);
     const rotation = s.cards.map((c, i) => (c.practice ? i : -1)).filter((i) => i >= 0);
     const places = s.cards.map((c) => (hasTarget(c) ? c.target : null));
     this.follow = scheduleFollower(makeSchedule(rng, rotation, dur, undefined, places));
@@ -776,7 +798,7 @@ export class TrainScreen {
     this.freeze = 0;
     this.endT = 0;
     this.acts = [{}, {}];
-    this.partnerName = PARTNERS[pk].name;
+    this.partnerName = rival ? rival.name : PARTNERS[pk].name;
     this.arena.opts.cardNames = [s.cards.map((c) => c.name), pk === 'mirror' ? s.cards.map((c) => c.name) : []];
     this.arena.opts.cardSigils = [s.cards.map((c) => c.sigil), pk === 'mirror' ? s.cards.map((c) => c.sigil) : []];
     this.arena.setArena(this.app.unlocked('arena', s.training.arena) ? s.training.arena : 'grove');

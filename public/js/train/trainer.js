@@ -111,11 +111,20 @@ export class Trainer {
       rules: headRules(s.rules, s.cards),
       duration: s.training.settings.duration,
       ring: s.training.settings.ring,
+      rivals: this.rivals(),
     };
   }
 
+  // Saved foes this vessel spars with, keyed by their partner id.
+  rivals() {
+    const out = {};
+    for (const r of this.app.state.sparring) out[`rival:${r.id}`] = r;
+    return out;
+  }
+
   partners() {
-    const list = this.app.character.training.partners;
+    const known = new Set(this.app.state.sparring.map((r) => `rival:${r.id}`));
+    const list = this.app.character.training.partners.filter((p) => !p.startsWith('rival:') || known.has(p));
     return list.length ? list : ['straw'];
   }
 

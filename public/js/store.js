@@ -5,6 +5,7 @@ import { createMind, encodeParams, decodeParams, PARAM_COUNT, growMoments, copyH
 import { DEFAULT_SETTINGS, makeOptimizer } from './sim/es.js';
 import { PARTNER_ORDER } from './sim/partners.js';
 import { makeRng } from './sim/rng.js';
+import { headRules } from './sim/rules.js';
 import { applyCombatLessons } from './sim/combat-experience.js';
 
 export const SAVE_KEY = 'skirry.save.v1';
@@ -12,6 +13,7 @@ let activeSaveKey = SAVE_KEY;
 const pristineSaves = new WeakMap();
 const OLD_KEY = 'relay.save.v1'; // saves from before the game was renamed
 export const MAX_VESSELS = 12;
+export const MAX_SPARRING = 8;
 const NAMES = ['Mossy', 'Bramble', 'Wick', 'Thimble', 'Sorrel', 'Pip', 'Juniper', 'Nettle', 'Clove', 'Ember', 'Fennel', 'Tansy'];
 
 export function cardFrom(c) {
@@ -96,7 +98,7 @@ function readVessel(raw, legacyArena) {
     const stages = [['straw'], ['straw', 'wander'], ['wander', 'brawler'], ['wander', 'brawler', 'hexer'], ['brawler', 'hexer', 'mirror']];
     partners = stages[Math.min(stages.length - 1, training.coachStage || 0)] || partners;
   }
-  partners = partners.filter((partner) => PARTNER_ORDER.includes(partner));
+  partners = partners.filter((partner) => PARTNER_ORDER.includes(partner) || /^rival:[a-z0-9]+$/.test(partner));
   if (partners.length) slot.training.partners = partners;
   return slot;
 }
@@ -112,6 +114,39 @@ function readLegacyEcho(echo, arena) {
   }, arena);
   slot.mind.trainedWith = { weapon: slot.vessel.loadout.weapon, spell: slot.vessel.loadout.spell };
   return slot;
+}
+
+// A foe kept from a fight, to spar with in training. Shared by every vessel.
+function readSparring(raw) {
+  const params = readParams(raw?.params);
+  if (!params || typeof raw.id !== 'string' || !/^[a-z0-9]+$/.test(raw.id)) return null;
+  const loadout = raw.loadout || {};
+  if (!Object.hasOwn(WEAPONS, loadout.weapon) || !Object.hasOwn(SPELLS, loadout.spell) || !Object.hasOwn(CLOAKS, loadout.cloak)) return null;
+  const rules = Array.isArray(raw.rules) ? raw.rules.slice(0, MAX_CARDS + 1).map((r) => (r ? cleanRules(r) : null)) : null;
+  return {
+    id: raw.id, name: String(raw.name || 'Rival').slice(0, 18), rounds: raw.rounds || 0, params,
+    look: { ...DEFAULT_LOOK, ...raw.look }, loadout: { ...loadout }, rules, at: raw.at || Date.now(),
+  };
+}
+
+export function addSparring(state, foe) {
+  const params = foe.params instanceof Float32Array ? foe.params : readParams(foe.params);
+  if (!params) return null;
+  const rival = {
+    id: Math.random().toString(36).slice(2, 8), name: foe.name, rounds: foe.rounds || 0, params: params.slice(),
+    look: { ...foe.look }, loadout: { ...foe.loadout }, rules: headRules(foe.rules, foe.cards || []), at: Date.now(),
+  };
+  if (state.sparring.length >= MAX_SPARRING) removeSparring(state, state.sparring[0].id);
+  state.sparring.push(rival);
+  return rival;
+}
+
+export function removeSparring(state, id) {
+  state.sparring = state.sparring.filter((r) => r.id !== id);
+  for (const slot of state.slots) {
+    const list = slot.training.partners.filter((p) => p !== `rival:${id}`);
+    slot.training.partners = list.length ? list : ['straw'];
+  }
 }
 
 export function useAccountSave(account) {
@@ -151,6 +186,7 @@ export function loadState() {
     progress: { xp: 0, ...raw?.progress },
     settings: { sound: true, shake: 1, autoPlay: true, queueMode: 'duel', ...settings },
     seenIntro: !!raw?.seenIntro,
+    sparring: (Array.isArray(raw?.sparring) ? raw.sparring : []).map(readSparring).filter(Boolean).slice(-MAX_SPARRING),
   };
   if (!slots.length || raw?.pristine) pristineSaves.set(state, JSON.stringify(encodeState(state)));
   return state;
@@ -176,6 +212,7 @@ function encodeState(s) {
     record: s.record,
     progress: s.progress,
     settings: s.settings,
+    sparring: s.sparring.map((r) => ({ ...r, params: encodeParams(r.params) })),
   };
 }
 

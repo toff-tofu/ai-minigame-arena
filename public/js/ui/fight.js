@@ -9,7 +9,7 @@ import { Arena } from '../render/arena.js';
 import { portrait, drawSigil, tarotCanvas, iconCanvas, idlePose, drawVessel, WISP, BLOOD, CANDLE, BONE } from '../render/art.js';
 import { $, el, heartsHTML, tarotButton, toast, fmt } from './widgets.js';
 import { SelfFightControls } from './self-fight-controls.js';
-import { CombatRoster, combatContext, vesselForFight } from '../store.js';
+import { CombatRoster, combatContext, vesselForFight, addSparring } from '../store.js';
 import { play } from '../audio.js';
 
 const needsSpot = (c) => cardTarget(c) === 'spot';
@@ -1106,6 +1106,27 @@ export class FightScreen {
     back.addEventListener('click', () => this.endMatchView());
     buttons.append(back);
     box.append(buttons);
+    // Keep a foe's mind as it was in this fight, to spar with in Train.
+    const keepable = self ? [] : foes.filter((i) => v[i].params);
+    if (keepable.length) {
+      const spar = el('div', { class: 'row spar-row' });
+      for (const i of keepable) {
+        const f = v[i];
+        const b = el('button', { type: 'button', class: 'btn', text: `Spar with ${f.name} in training` });
+        b.addEventListener('click', () => {
+          const rival = addSparring(this.app.state, f);
+          if (!rival) { toast(`${f.name} could not be kept.`); return; }
+          const list = this.app.character.training.partners;
+          if (!list.includes(`rival:${rival.id}`)) list.push(`rival:${rival.id}`);
+          this.app.save();
+          b.disabled = true;
+          b.textContent = `${f.name} is in training`;
+          toast(`${f.name} joined your sparring partners in Train.`);
+        });
+        spar.append(b);
+      }
+      box.append(spar);
+    }
     const r = $('#result');
     r.innerHTML = '';
     r.append(box);
