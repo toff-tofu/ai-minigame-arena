@@ -175,10 +175,11 @@ export function applyDamage(world, t, src, dmg, dx, dy, kb, stun, kind) {
     t.stT = 0;
     t.vx = t.vy = 0;
     emit(world, { type: 'ko', who: t.side, by: src ? src.side : -1, x: t.x, y: t.y });
-    // The bout ends when a whole team is down.
-    if (!world.over && !world.manualEnd && world.fighters.every((o) => o.team !== t.team || o.st === 'dead')) {
+    // The bout ends when at most one team is still standing (in a free-for-all
+    // every fighter is its own team, so the last one up wins).
+    const left = world.fighters.filter((o) => o.st !== 'dead');
+    if (!world.over && !world.manualEnd && new Set(left.map((o) => o.team)).size <= 1) {
       world.over = true;
-      const left = world.fighters.filter((o) => o.st !== 'dead');
       world.winner = left.length ? left[0].team : -1;
     }
   }

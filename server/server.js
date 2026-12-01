@@ -121,7 +121,9 @@ function ladderTop(n = 25) {
 
 const clients = new Map(); // id -> client
 const queue = []; // entries: { unit: [clients], mode: 'duel' | 'team', since }
-const rooms = new Map(); // invite code -> host client (friendly duels, unrated)
+const rooms = new Map(); // invite code -> { code, mode: 'duel' | 'ffa', members: [clients] } (friendly, unrated)
+const FFA_MAX = 6;
+const UNRATED = new Set(['friendly', 'ffa']);
 const parties = new Map(); // party code -> { code, members: [clients] }
 const matches = new Set();
 let nextId = 1;
@@ -196,7 +198,30 @@ function leaveQueue(c) {
       queue.splice(i, 1);
     }
   }
-  if (c.room) { rooms.delete(c.room); c.room = null; }
+  leaveRoom(c);
+}
+
+// ---------------------------------------------------------------- friendly rooms
+
+function roomState(r) {
+  if (r.mode !== 'ffa') return;
+  for (const c of r.members) {
+    send(c, {
+      t: 'ffaRoom', code: r.code, host: r.members[0] === c, max: FFA_MAX,
+      members: r.members.map((m) => ({ name: m.vessel?.name || 'Vessel', look: m.vessel?.look, loadout: m.vessel?.loadout, you: m === c })),
+    });
+  }
+}
+
+function leaveRoom(c) {
+  const r = c.room && rooms.get(c.room);
+  c.room = null;
+  if (!r) return;
+  r.members = r.members.filter((m) => m !== c);
+  if (r.mode === 'ffa') send(c, { t: 'ffaRoom', code: null });
+  if (!r.members.length) { rooms.delete(r.code); return; }
+  for (const m of r.members) send(m, { t: 'note', text: `${c.vessel?.name || 'A vessel'} left the circle.` });
+  roomState(r);
 }
 
 function waitingCounts() {
@@ -317,7 +342,7 @@ function startMatch(sides, mode, entries = []) {
   const vessels = players.map((c) => ({ ...c.vessel, team: c.team }));
   const match = new Match({ vessels, seed });
   const vsBots = players.some((c) => c.bot);
-  const m = { match, players, mode, vsBots, rated: mode !== 'friendly' && !vsBots, last: performance.now(), sendAcc: 0, events: [], doneAt: 0, rematch: players.map(() => false), id: nextId++, settled: false };
+  const m = { match, players, mode, vsBots, rated: !UNRATED.has(mode) && !vsBots, last: performance.now(), sendAcc: 0, events: [], doneAt: 0, rematch: players.map(() => false), id: nextId++, settled: false };
   matches.add(m);
   const pub = players.map((c) => publicVessel(c, c.team));
   players.forEach((c, side) => {
@@ -441,6 +466,40 @@ setInterval(() => {
   }
 }, STEP_MS);
 
+// ---------------------------------------------------------------- rematches
+
+// Those still on the result screen of a fight.
+const stillHere = (m) => m.players.filter((o) => !o.bot && o.ws.open && !o.match && o.lastMatch === m);
+
+// A free-for-all starts again once everyone still on its result screen has asked.
+function ffaRematch(m, asker) {
+  const here = stillHere(m);
+  if (here.length < 2) { if (asker) send(asker, { t: 'error', text: 'Everyone else has left.' }); return; }
+  if (here.every((o) => m.rematch[o.side])) {
+    for (const o of here) o.lastMatch = null;
+    startMatch(here.map((o) => [o]), 'ffa');
+    return;
+  }
+  if (!asker) return;
+  const waiting = here.filter((o) => !m.rematch[o.side]);
+  for (const o of waiting) send(o, { t: 'rematchAsked', name: asker.vessel.name, ffa: true });
+  send(asker, { t: 'rematchWaiting', ffa: true, waiting: waiting.length });
+}
+
+// Leaving a result screen (or the server) tells the others a rematch with you is off.
+function leaveLastMatch(c) {
+  const m = c.lastMatch;
+  if (!m) return;
+  c.lastMatch = null;
+  if (m.mode === 'ffa') {
+    const here = stillHere(m);
+    for (const o of here) send(o, here.length < 2 ? { t: 'opponentGone' } : { t: 'note', text: `${c.vessel?.name || 'A vessel'} left the circle.` });
+    ffaRematch(m, null);
+    return;
+  }
+  for (const o of m.players) if (o !== c && !o.match && o.lastMatch === m) send(o, { t: 'opponentGone' });
+}
+
 // ---------------------------------------------------------------- messages
 
 // Party dungeons (Delve) live in their own module.
@@ -500,18 +559,38 @@ function onMessage(c, raw) {
     case 'host': {
       if (!c.vessel || c.match) return;
       leaveQueue(c);
-      c.room = makeCode(rooms);
-      rooms.set(c.room, c);
-      send(c, { t: 'room', code: c.room });
+      const mode = msg.mode === 'ffa' ? 'ffa' : 'duel';
+      const r = { code: makeCode(rooms), mode, members: [c] };
+      rooms.set(r.code, r);
+      c.room = r.code;
+      if (mode === 'ffa') roomState(r);
+      else send(c, { t: 'room', code: r.code });
       break;
     }
     case 'join': {
       if (!c.vessel || c.match) return;
       const code = String(msg.code || '').toUpperCase().trim();
-      const host = rooms.get(code);
-      if (!host || !host.ws.open || host === c) { send(c, { t: 'error', text: `No one is waiting with code ${code || '(blank)'}. Check the code and try again.` }); return; }
-      if (clash([host], [c])) { send(c, { t: 'error', text: 'That code is yours, from another tab. Send it to a friend instead.' }); return; }
-      startMatch([[host], [c]], 'friendly');
+      const r = rooms.get(code);
+      const host = r?.members[0];
+      if (!host || !host.ws.open || r.members.includes(c)) { send(c, { t: 'error', text: `No one is waiting with code ${code || '(blank)'}. Check the code and try again.` }); return; }
+      if (clash(r.members, [c])) { send(c, { t: 'error', text: 'You are already in that fight from another tab. Send the code to a friend instead.' }); return; }
+      if (r.mode === 'duel') { startMatch([[host], [c]], 'friendly'); break; }
+      if (r.members.length >= FFA_MAX) { send(c, { t: 'error', text: `That circle is full: ${FFA_MAX} vessels at most.` }); return; }
+      leaveQueue(c);
+      r.members.push(c);
+      c.room = r.code;
+      for (const m of r.members) if (m !== c) send(m, { t: 'note', text: `${c.vessel.name} joined the circle.` });
+      roomState(r);
+      break;
+    }
+    case 'ffaStart': {
+      const r = c.room && rooms.get(c.room);
+      if (!r || r.mode !== 'ffa' || r.members[0] !== c) return;
+      const ready = r.members.filter((m) => m.ws.open && m.vessel && !m.match);
+      if (ready.length < 2) { send(c, { t: 'error', text: 'A free-for-all needs at least two vessels. Share the code first.' }); return; }
+      rooms.delete(r.code);
+      for (const m of r.members) m.room = null;
+      startMatch(ready.map((m) => [m]), 'ffa');
       break;
     }
     case 'cancel':
@@ -524,7 +603,9 @@ function onMessage(c, raw) {
       break;
     case 'rematch': {
       const m = c.lastMatch;
-      if (!m || m.players.length !== 2) return;
+      if (!m) return;
+      if (m.mode === 'ffa') { m.rematch[c.side] = true; ffaRematch(m, c); return; }
+      if (m.players.length !== 2) return;
       const other = m.players[1 - c.side];
       if (other.bot) { c.lastMatch = null; startMatch([[c], [makeBot([c.vessel.name])]], m.mode); return; }
       m.rematch[c.side] = true;
@@ -544,7 +625,7 @@ function onMessage(c, raw) {
         c.match = null;
         c.lastMatch = m;
         for (const o of m.players) if (o !== c && o.match === m) send(o, { t: 'opponentLeft', name: c.vessel.name, ally: o.team === c.team });
-      }
+      } else leaveLastMatch(c);
       break;
   }
 }
@@ -563,9 +644,7 @@ server.on('upgrade', (req, socket) => {
       if (c.match) {
         for (const o of c.match.players) if (o !== c && o.match === c.match) send(o, { t: 'opponentLeft', name: c.vessel?.name, ally: o.team === c.team });
       }
-      if (c.lastMatch) {
-        for (const o of c.lastMatch.players) if (o !== c && !o.match) send(o, { t: 'opponentGone' });
-      }
+      leaveLastMatch(c);
       broadcastOnline();
     });
   });

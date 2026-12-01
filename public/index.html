@@ -285,9 +285,17 @@
             <div class="cards cards-small" id="rivals"></div>
           </section>
           <section class="friendly frame" aria-labelledby="friendly-title">
-            <div class="panel-head"><h3 id="friendly-title">Friendly duel</h3><span>Not rated</span></div>
-            <p class="fine">Share a four-letter code to fight one friend directly.</p>
-            <div class="row">
+            <div class="panel-head"><h3 id="friendly-title">Friendly fight</h3><span>Not rated</span></div>
+            <div class="seg friendly-seg" role="radiogroup" aria-label="Kind of friendly fight" id="friendly-seg">
+              <button type="button" role="radio" data-friendly="duel">Duel</button>
+              <button type="button" role="radio" data-friendly="ffa">Free-for-all</button>
+            </div>
+            <p class="fine" id="friendly-line">Share a four-letter code to fight one friend directly.</p>
+            <div class="ffa-room" id="ffa-room" hidden>
+              <div class="ffa-slots" id="ffa-slots"></div>
+              <div class="row" id="ffa-actions"></div>
+            </div>
+            <div class="row" id="friendly-make">
               <button class="btn btn-quiet" id="host-room" type="button">Make a code</button>
               <form class="row join" id="join-form">
                 <label class="sr" for="join-code">Invite code</label>
