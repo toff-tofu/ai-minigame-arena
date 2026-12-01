@@ -236,9 +236,9 @@ export function removeCard(s, index) {
   }
 }
 
-export function vesselForFight(s) {
+export function vesselForFight(s, name) {
   return {
-    name: s.vessel.name,
+    name,
     look: s.vessel.look,
     loadout: s.vessel.loadout,
     rules: s.rules,

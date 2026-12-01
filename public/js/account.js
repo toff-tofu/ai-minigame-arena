@@ -180,7 +180,7 @@ export async function initAccount() {
     session = await response.json();
   } catch {
     summary.textContent = 'Could not check sign-in. Reload to try again.';
-    return false;
+    return null;
   }
 
   const { enabled, signedIn, account } = session;
@@ -195,7 +195,48 @@ export async function initAccount() {
   } else {
     summary.textContent = 'Google sign-in is unavailable.';
   }
-  return signedIn;
+  return signedIn ? session : null;
+}
+
+export function initUsernameForm(account, onSaved) {
+  const form = document.getElementById('username-form');
+  const input = document.getElementById('account-username');
+  const save = form.querySelector('button');
+  const feedback = document.getElementById('username-status');
+  input.value = account.username;
+  form.hidden = false;
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (save.disabled) return;
+    save.disabled = true;
+    input.readOnly = true;
+    feedback.hidden = true;
+    try {
+      const response = await fetch('/api/account/username', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Skirry-Account': account.account },
+        body: JSON.stringify({ username: input.value }),
+        signal: AbortSignal.timeout(4000),
+      });
+      if (response.ok) {
+        const { username } = await response.json();
+        account.username = username;
+        input.value = username;
+        feedback.textContent = 'Username saved.';
+        onSaved();
+      } else if (response.status === 400) {
+        feedback.textContent = 'Use up to 18 letters, numbers, spaces, hyphens, or underscores, including at least one letter or number.';
+      } else if (response.status === 401 || response.status === 412) {
+        feedback.textContent = 'Reload the page to check your sign-in.';
+      } else throw new Error('Username update failed');
+    } catch {
+      feedback.textContent = 'Could not save your username. Please try again.';
+    } finally {
+      feedback.hidden = false;
+      input.readOnly = false;
+      save.disabled = false;
+    }
+  });
 }
 
 signOut.addEventListener('click', async () => {

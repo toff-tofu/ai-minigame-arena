@@ -309,6 +309,7 @@ input[type='checkbox']:checked {
 }
 .draft-account, .draft-look { gap: 14px; }
 .draft-account p { color: var(--bone-dim); }
+.username-form { display: grid; gap: 8px; }
 .pick-group { display: grid; gap: 12px; }
 .pick-note { font-size: 14px; color: var(--bone-dim); min-height: 2.8em; max-width: 46ch; }
 .pick-note b { color: var(--bone); font-family: var(--display); font-size: 16px; letter-spacing: 0.02em; }

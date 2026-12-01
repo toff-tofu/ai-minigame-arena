@@ -45,12 +45,12 @@ export function onlineAccount(req) {
   return origin && req.headers.origin === origin.origin ? accountId(req) : null;
 }
 
-export async function handleAccount(req, res, url) {
+export async function handleAccount(req, res, url, accountUsername) {
   const path = url.pathname;
   if (path === '/api/account' && req.method === 'GET') {
     const account = accountId(req);
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
-      .end(JSON.stringify({ enabled: Boolean(origin), signedIn: Boolean(account), account }));
+      .end(JSON.stringify({ enabled: Boolean(origin), signedIn: Boolean(account), account, username: account ? accountUsername(account) : null }));
     return true;
   }
   if (!origin) return false;

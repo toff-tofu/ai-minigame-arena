@@ -111,6 +111,15 @@
           <section class="draft-account frame" aria-labelledby="draft-account-title">
             <h2 id="draft-account-title">Account</h2>
             <p id="account-summary">Sign in to unlock Fight and Delve.</p>
+            <form id="username-form" class="username-form" hidden>
+              <label class="field">
+                <span>Public username</span>
+                <input id="account-username" maxlength="18" autocomplete="off" spellcheck="false" aria-describedby="username-help" required>
+              </label>
+              <p class="fine" id="username-help">Shown to other players in Fight, Delve, and on the ladder. Use a nickname.</p>
+              <button class="btn btn-quiet" type="submit">Save username</button>
+              <p class="fine" id="username-status" role="status" hidden></p>
+            </form>
             <a class="btn btn-primary" id="google-signin" role="link" aria-disabled="true">Sign in with Google</a>
             <button class="btn btn-quiet" id="google-signout" type="button" hidden>Log out</button>
           </section>
@@ -118,9 +127,10 @@
           <div class="draft-look frame">
             <h2>Look</h2>
             <label class="field">
-              <span>Name</span>
-              <input id="vessel-name" maxlength="18" autocomplete="off" spellcheck="false">
+              <span>Vessel slot name</span>
+              <input id="vessel-name" maxlength="18" autocomplete="off" spellcheck="false" aria-describedby="vessel-name-help">
             </label>
+            <p class="fine" id="vessel-name-help">A private label for this slot, shown in Draft and Train.</p>
             <div class="look-row"><span>Animal</span><div class="options" id="opt-kind"></div></div>
             <div class="look-row"><span>Horns</span><div class="options" id="opt-horns"></div></div>
             <div class="look-row"><span>Ears</span><div class="options" id="opt-ears"></div></div>

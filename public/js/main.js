@@ -1,7 +1,7 @@
 // App shell: loads the save, routes between phases, and
 // drives the shared animation loop.
 
-import { initAccount } from './account.js';
+import { initAccount, initUsernameForm } from './account.js';
 import { freshVessel, learnFromCombat, loadState, MAX_VESSELS, saveState } from './store.js';
 import { initAudio, setSound } from './audio.js';
 import { portrait } from './render/art.js';
@@ -15,7 +15,7 @@ import { FightScreen } from './ui/fight.js';
 import { DelveScreen } from './ui/delve.js';
 import { $, $$, toast, fmt } from './ui/widgets.js';
 
-const signedIn = await initAccount();
+const account = await initAccount();
 const state = loadState();
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -25,6 +25,7 @@ const app = {
   toast,
   save(soon = false) { saveState(state, soon); },
   get character() { return state.slots[state.activeSlot]; },
+  get username() { return account?.username; },
   selectSlot(index) {
     if (!state.slots[index]) return;
     app.trainer.stop();
@@ -81,7 +82,8 @@ const app = {
     const host = $('#chip-portrait');
     host.innerHTML = '';
     host.append(portrait(vessel.look, vessel.loadout, 42, 42, { scale: 0.62, feet: -6, weapon: false }));
-    $('#chip-name').textContent = vessel.name;
+    const social = app.active === 'fight' || app.active === 'delve';
+    $('#chip-name').textContent = social ? app.username : vessel.name;
     const experience = [];
     if (mind.rounds) experience.push(`${fmt(mind.rounds)} ${mind.rounds === 1 ? 'round' : 'rounds'}`);
     if (mind.combat) experience.push(`${fmt(mind.combat)} ${mind.combat === 1 ? 'lesson' : 'lessons'}`);
@@ -102,9 +104,17 @@ const screens = {
   train: new TrainScreen(app),
 };
 const phaseLinks = $$('.path a');
-if (signedIn) {
+if (account) {
   screens.fight = new FightScreen(app);
   screens.delve = new DelveScreen(app);
+  initUsernameForm(account, () => {
+    app.refreshChip();
+    if (app.active === 'fight') {
+      screens.fight.renderLobby();
+      screens.fight.send({ t: 'ladder' });
+    }
+    if (app.active === 'delve' && !screens.delve.run) screens.delve.renderLobby();
+  });
   for (const link of phaseLinks) {
     if (link.getAttribute('aria-disabled') !== 'true') continue;
     link.href = `#${link.dataset.screen}`;
@@ -124,6 +134,7 @@ function route() {
   if (app.active === next) return;
   screens[app.active]?.leave?.();
   app.active = next;
+  app.refreshChip();
   for (const sec of $$('.screen')) sec.hidden = sec.dataset.screen !== next;
   for (const a of phaseLinks) {
     if (a.dataset.screen === next) a.setAttribute('aria-current', 'page');
@@ -157,7 +168,6 @@ document.getElementById('google-signin').addEventListener('click', () => app.sav
 window.addEventListener('beforeunload', () => saveState(state));
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveState(state); });
 
-app.refreshChip();
 route();
 // Handy for poking at the game from the browser console.
 globalThis.skirry = { app, screens };

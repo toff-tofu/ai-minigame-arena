@@ -48,6 +48,9 @@ test('each vessel slot round-trips its own build, mind and training', (t) => {
   assert.equal(restored.activeSlot, 1);
   assert.equal(restored.progress.xp, 321);
   assert.deepEqual(restored.slots, state.slots);
+  assert.equal(restored.slots[0].vessel.name, 'Cinder');
+  assert.equal(vesselForFight(restored.slots[0], 'PublicName').name, 'PublicName');
+  assert.equal(JSON.parse(JSON.stringify(vesselForFight(restored.slots[0]))).name, undefined);
   assert.equal(vesselForFight(restored.slots[0]).cards[0].practice, false);
   assert.equal(restored.slots[1].vessel.look.kind, 'lamb');
   assert.equal(restored.slots[1].cards[0].name, 'Press');

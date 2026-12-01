@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHmac } from 'node:crypto';
+import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeRng } from '../public/js/sim/rng.js';
@@ -162,6 +164,85 @@ test('two players can find each other and fight online', async () => {
   }
 });
 
+test('an account username stays public when changing private vessel slots', { timeout: 10_000 }, async (t) => {
+  const port = 6300 + Math.floor(Math.random() * 400);
+  const origin = `http://127.0.0.1:${port}`;
+  const data = mkdtempSync(join(tmpdir(), 'skirry-username-'));
+  const secret = 'skirry-test-secret';
+  const id = 'a'.repeat(43);
+  const session = `${id}.${Date.now() + 60_000}`;
+  const signature = createHmac('sha256', secret).update('relay-session:' + session).digest('base64url');
+  const account = 'google-' + id;
+  const headers = { Origin: origin, Cookie: `relay_session=${session}.${signature}` };
+  const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], {
+    env: {
+      ...process.env, PORT: String(port), HOST: '127.0.0.1', SKIRRY_DATA: data, SKIRRY_BOT_AFTER: '600',
+      APP_ORIGIN: origin, GOOGLE_CLIENT_ID: 'skirry-test', GOOGLE_CLIENT_SECRET: secret,
+    },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(async () => {
+    if (server.exitCode === null && server.signalCode === null) {
+      const exit = once(server, 'exit');
+      server.kill();
+      await exit;
+    }
+    rmSync(data, { recursive: true, force: true });
+  });
+  await once(server.stdout, 'data', { signal: AbortSignal.timeout(3000) });
+  const getAccount = async () => (await fetch(origin + '/api/account', { headers })).json();
+  const saveUsername = (username, sessionHeaders = headers) => fetch(origin + '/api/account/username', {
+    method: 'PUT', headers: { ...sessionHeaders, 'Content-Type': 'application/json', 'X-Skirry-Account': account },
+    body: JSON.stringify({ username }),
+  });
+  assert.match((await getAccount()).username, /^Player-/);
+  assert.equal((await saveUsername('Bad<name')).status, 400);
+  assert.equal((await saveUsername('Moon Fern', {})).status, 401);
+  const saved = await saveUsername(' Moon Fern ');
+  assert.deepEqual(await saved.json(), { username: 'Moon Fern' });
+  assert.equal((await getAccount()).username, 'Moon Fern');
+  assert.equal(JSON.parse(readFileSync(join(data, 'ladder.json'), 'utf8'))[account].username, 'Moon Fern');
+
+  async function connect(clientHeaders) {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: clientHeaders });
+    t.after(() => ws.close());
+    await once(ws, 'open', { signal: AbortSignal.timeout(3000) });
+    return ws;
+  }
+  function waitFor(ws, type) {
+    const signal = AbortSignal.timeout(3000);
+    return new Promise((resolve, reject) => {
+      ws.addEventListener('message', function receive(event) {
+        const message = JSON.parse(event.data);
+        if (message.t !== type) return;
+        ws.removeEventListener('message', receive);
+        resolve(message);
+      }, { signal });
+      signal.addEventListener('abort', () => reject(new Error(`No ${type} message`)), { once: true });
+    });
+  }
+  const send = (ws, message) => ws.send(JSON.stringify(message));
+  const params = encodeParams(createMind(makeRng(6)));
+  const [player, rival] = await Promise.all([connect(headers), connect({})]);
+  for (const name of ['Private Fox', 'Private Hare']) {
+    const welcome = waitFor(player, 'welcome');
+    send(player, { t: 'hello', vessel: { name, params } });
+    assert.equal((await welcome).profile.name, 'Moon Fern');
+  }
+  const start = waitFor(rival, 'start');
+  send(rival, { t: 'hello', vessel: { name: 'Rival', params } });
+  send(rival, { t: 'queue', mode: 'duel' });
+  send(player, { t: 'queue', mode: 'duel' });
+  assert.deepEqual((await start).vessels.map((v) => v.name).sort(), ['Moon Fern', 'Rival']);
+
+  const circle = waitFor(player, 'dparty');
+  send(player, { t: 'dpCreate', dungeon: 'grove' });
+  assert.equal((await circle).members[0].name, 'Moon Fern');
+  const descent = waitFor(player, 'dstart');
+  send(player, { t: 'dpStart' });
+  assert.equal((await descent).vessels[0].name, 'Moon Fern');
+});
+
 // ---------------------------------------------------------------- rules, targets, teams, cloaks
 
 import { markPoint, applyRules } from '../public/js/sim/rules.js';
@@ -256,7 +337,6 @@ test('a party of two finds another pair online', async () => {
 });
 
 import { planCard } from '../public/js/sim/planner.js';
-import { readFileSync } from 'node:fs';
 
 test('autoplay picks one of its own cards by imagining ahead', () => {
   const load = (id) => { const r = JSON.parse(readFileSync(new URL(`../public/rivals/${id}.json`, import.meta.url))); return { ...r, params: decodeParams(r.params) }; };

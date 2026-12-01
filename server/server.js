@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { handleAccount, onlineAccount } from './accounts.js';
+import { accountId, handleAccount, onlineAccount } from './accounts.js';
 import { handleProgress } from './progress.js';
 import { handleUpgrade } from './ws.js';
 import { createDelve } from './delve.js';
@@ -36,7 +36,8 @@ const MIME = {
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://local');
-    if (await handleAccount(req, res, url)) return;
+    if (await handleAccount(req, res, url, accountUsername)) return;
+    if (url.pathname === '/api/account/username') return await updateUsername(req, res);
     if (url.pathname === '/api/account/progress') return await handleProgress(req, res, DATA_DIR);
     if (url.pathname === '/health') {
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -77,14 +78,18 @@ const START_RATING = 1000;
 let ladder = {};
 try { ladder = JSON.parse(readFileSync(LADDER_FILE, 'utf8')); } catch { ladder = {}; }
 let ladderTimer = 0;
+function writeLadder(data) {
+  mkdirSync(DATA_DIR, { recursive: true });
+  writeFileSync(LADDER_FILE + '.tmp', JSON.stringify(data));
+  renameSync(LADDER_FILE + '.tmp', LADDER_FILE);
+}
+
 function saveLadder() {
   if (ladderTimer) return;
   ladderTimer = setTimeout(() => {
     ladderTimer = 0;
     try {
-      mkdirSync(DATA_DIR, { recursive: true });
-      writeFileSync(LADDER_FILE + '.tmp', JSON.stringify(ladder));
-      renameSync(LADDER_FILE + '.tmp', LADDER_FILE);
+      writeLadder(ladder);
     } catch (err) { console.warn('Could not save the ladder', err.message); }
   }, 1000);
 }
@@ -103,19 +108,71 @@ function createProfile(id, key) {
   return fresh;
 }
 
+function accountUsername(id) {
+  return ladder[id]?.username ?? `Player-${id.slice(7, 15)}`;
+}
+
+function profileName(p) {
+  return p.id.startsWith('google-') ? accountUsername(p.id) : p.name;
+}
+
+async function updateUsername(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'PUT') return res.writeHead(405, { Allow: 'PUT' }).end();
+  const id = accountId(req);
+  if (!id) return res.writeHead(401).end();
+  if (!onlineAccount(req)) return res.writeHead(403).end();
+  if (req.headers['x-skirry-account'] !== id) return res.writeHead(412).end();
+  if (req.headers['content-type'] !== 'application/json') return res.writeHead(415).end();
+
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > 1024) {
+      req.resume();
+      return res.writeHead(413).end();
+    }
+    chunks.push(chunk);
+  }
+  let username;
+  try {
+    const body = JSON.parse(Buffer.concat(chunks).toString());
+    if (typeof body?.username === 'string') username = body.username.normalize('NFC').trim();
+  } catch {
+    return res.writeHead(400).end();
+  }
+  if (!username || username.length > 18 || !/^[\p{L}\p{M}\p{N}_ -]+$/u.test(username) || !/[\p{L}\p{N}]/u.test(username)) {
+    return res.writeHead(400).end();
+  }
+
+  const p = ladder[id] ?? createProfile(id);
+  writeLadder({ ...ladder, [id]: { ...p, username } });
+  p.username = username;
+  for (const c of clients.values()) {
+    if (c.account !== id || !c.vessel) continue;
+    c.vessel = { ...c.vessel, name: username };
+    if (c.party) partyState(c.party);
+    const room = rooms.get(c.room);
+    if (room) roomState(room);
+    delve.refresh(c);
+  }
+  return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ username }));
+}
+
 function rankOf(p) {
   if (!p.fights) return null;
   return 1 + Object.values(ladder).filter((o) => o.fights && o.rating > p.rating).length;
 }
 
 function publicProfile(p) {
-  const { key, met, ...rest } = p;
-  return { ...rest, rank: rankOf(p), players: Object.values(ladder).filter((o) => o.fights).length };
+  const { key, met, username, ...rest } = p;
+  return { ...rest, name: profileName(p), rank: rankOf(p), players: Object.values(ladder).filter((o) => o.fights).length };
 }
 
 function ladderTop(n = 25) {
   return Object.values(ladder).filter((p) => p.fights).sort((a, b) => b.rating - a.rating).slice(0, n)
-    .map((p, i) => ({ rank: i + 1, id: p.id, name: p.name, look: p.look, rating: p.rating, wins: p.wins, losses: p.losses, draws: p.draws, fights: p.fights }));
+    .map((p, i) => ({ rank: i + 1, id: p.id, name: profileName(p), look: p.look, rating: p.rating, wins: p.wins, losses: p.losses, draws: p.draws, fights: p.fights }));
 }
 
 // ---------------------------------------------------------------- players
@@ -410,9 +467,9 @@ function settle(m) {
     p.kos += st.kos || 0;
     p.dealt += Math.round(st.dealt);
     p.taken += Math.round(st.taken);
-    p.name = c.vessel.name;
+    if (!c.account) p.name = c.vessel.name;
     p.look = c.vessel.look;
-    const vs = m.players.filter((o) => o.team !== c.team).map((o) => o.vessel.name);
+    const vs = m.match.vessels.filter((v) => v.team !== c.team).map((v) => v.name);
     p.history.unshift({ at: now, mode: m.mode, score, vs, delta, repeat: repeats[side], rating: p.rating, reason: r.reason, time: r.time });
     p.history = p.history.slice(0, 12);
     c.lastDelta = delta;
@@ -520,10 +577,14 @@ function onMessage(c, raw) {
     case 'hello': {
       const v = cleanVessel(msg.vessel);
       if (!v) { send(c, { t: 'error', text: 'That vessel could not be read. Train it once and try again.' }); return; }
+      if (c.account) {
+        c.profile = ladder[c.account] ?? createProfile(c.account);
+        v.name = accountUsername(c.account);
+      } else {
+        if (!c.profile || (msg.id && c.profile.id !== msg.id)) c.profile = profileFor(msg.id, msg.key);
+        c.profile.name = v.name;
+      }
       c.vessel = v;
-      if (c.account) c.profile = ladder[c.account] ?? createProfile(c.account);
-      else if (!c.profile || (msg.id && c.profile.id !== msg.id)) c.profile = profileFor(msg.id, msg.key);
-      c.profile.name = v.name;
       c.profile.look = v.look;
       send(c, { t: 'welcome', id: c.profile.id, key: c.profile.key, profile: publicProfile(c.profile) });
       if (c.party) partyState(c.party);

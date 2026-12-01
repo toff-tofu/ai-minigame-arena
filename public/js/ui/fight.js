@@ -233,7 +233,7 @@ export class FightScreen {
       : { name: '?', look: { ...vessel.look, wool: '#433746', cloak: '#2f2934' }, loadout: vessel.loadout };
     this.previewWorld = createWorld({
       fighters: [
-        { name: vessel.name, look: vessel.look, loadout: vessel.loadout, x: -90, y: 30, aim: -0.2 },
+        { name: this.app.username, look: vessel.look, loadout: vessel.loadout, x: -90, y: 30, aim: -0.2 },
         { ...foe, x: 90, y: -20, aim: Math.PI + 0.2 },
       ],
       seed: 1, hitstop: false,
@@ -355,7 +355,7 @@ export class FightScreen {
     const slots = $('#party-slots'), actions = $('#party-actions');
     slots.innerHTML = '';
     actions.innerHTML = '';
-    const members = n.party?.members?.length ? n.party.members : [{ name: vessel.name, look: vessel.look, loadout: vessel.loadout, rating: n.profile?.rating ?? 1000, you: true }];
+    const members = n.party?.members?.length ? n.party.members : [{ name: this.app.username, look: vessel.look, loadout: vessel.loadout, rating: n.profile?.rating ?? 1000, you: true }];
     for (let i = 0; i < 2; i++) {
       const m = members[i];
       if (m) {
@@ -395,7 +395,7 @@ export class FightScreen {
       el('div', { class: 'standing-top' },
         portrait(vessel.look, vessel.loadout, 96, 104, { scale: 1.2, feet: 6 }),
         el('div', { class: 'standing-name' },
-          el('h2', { text: vessel.name }),
+          el('h2', { text: this.app.username }),
           el('p', { class: 'tier', html: `<b>${tier.name}</b> ${p?.rank ? `ranked ${p.rank} of ${p.players}` : 'unranked until its first rated fight'}` }),
           el('p', { class: 'rating', text: String(rating) }),
         )),
@@ -661,8 +661,8 @@ export class FightScreen {
     this.roomCode = null;
     this.status('');
     const s = this.app.character;
-    const bot = structuredClone({ ...vesselForFight(s), params: s.mind.params });
-    const player = { ...bot, name: 'You', cards: [] };
+    const bot = structuredClone({ ...vesselForFight(s, this.app.username), params: s.mind.params });
+    const player = { ...bot, cards: [] };
     this.matchMode = 'self';
     this.startPractice([player, bot], s, (fighter, time) => this.selfControls.action(fighter, time));
     this.selfControls.start(bot.loadout);
@@ -671,7 +671,7 @@ export class FightScreen {
   startLocal(rival) {
     const s = this.app.character;
     if (this.net.state === 'searching') this.cancel();
-    const me = { ...vesselForFight(s), params: s.mind.params.slice() };
+    const me = { ...vesselForFight(s, this.app.username), params: s.mind.params.slice() };
     const foe = { name: rival.name, look: rival.look, loadout: rival.loadout, cards: rival.cards, rules: rival.rules, params: decodeParams(rival.params), rounds: rival.rounds };
     if (!foe.params) { toast(`${rival.name} could not be loaded.`); return; }
     this.matchMode = 'duel';

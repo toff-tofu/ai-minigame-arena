@@ -35,6 +35,10 @@ export class DraftScreen {
       this.s.vessel.name = name.value.trim().slice(0, 18) || 'Vessel';
       this.changed(false);
     });
+    name.addEventListener('change', () => {
+      name.value = this.s.vessel.name;
+      this.app.save();
+    });
     $('#look-random').addEventListener('click', () => {
       const look = this.s.vessel.look;
       for (const k of ['kind', 'horns', 'ears', 'eyes', 'mark', 'wool', 'cloak']) {

@@ -86,7 +86,7 @@ export class DelveScreen {
   // Who would walk in: party members, then house rivals in the empty seats.
   seats() {
     const s = this.c;
-    const me = { name: s.vessel.name, look: s.vessel.look, loadout: s.vessel.loadout, you: true };
+    const me = { name: this.app.username, look: s.vessel.look, loadout: s.vessel.loadout, you: true };
     const people = this.party?.members?.length ? this.party.members : [me];
     const want = Math.max(0, Math.min(MAX_PARTY - people.length, this.party ? this.party.rivals ?? this.prefs.rivals : this.prefs.rivals));
     const taken = new Set(people.map((m) => m.name));
@@ -301,7 +301,7 @@ export class DelveScreen {
 
   startLocal(dungeonId) {
     const s = this.c;
-    const me = { ...vesselForFight(s), params: s.mind.params.slice() };
+    const me = { ...vesselForFight(s, this.app.username), params: s.mind.params.slice() };
     const seats = this.seats().filter((m) => m.bot);
     const bots = seats.map((b) => this.rivals.find((r) => r.name === b.name)).filter(Boolean)
       .map((r) => ({ name: r.name, look: r.look, loadout: r.loadout, cards: r.cards, rules: r.rules, params: decodeParams(r.params), bot: true })).filter((r) => r.params);
