@@ -171,11 +171,11 @@ test('a Railway redeploy keeps the latest Elo and match history on its volume', 
   for (const path of [volume, ...releases]) mkdirSync(path);
   const port = 7400 + Math.floor(Math.random() * 300);
   const entry = fileURLToPath(new URL('../server/server.js', import.meta.url));
-  const startServer = (cwd) => spawn(process.execPath, [entry], {
+  const startServer = (cwd, storage = {}) => spawn(process.execPath, [entry], {
     cwd,
     env: {
       ...process.env, PORT: String(port), HOST: '127.0.0.1', SKIRRY_BOT_AFTER: '600',
-      SKIRRY_DATA: '', RELAY_DATA: '', RAILWAY_ENVIRONMENT_ID: 'test', RAILWAY_VOLUME_MOUNT_PATH: volume,
+      SKIRRY_DATA: '', RELAY_DATA: '', RAILWAY_ENVIRONMENT_ID: 'test', RAILWAY_VOLUME_MOUNT_PATH: volume, ...storage,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -237,6 +237,17 @@ test('a Railway redeploy keeps the latest Elo and match history on its volume', 
   assert.equal(me.rating, stored[a.id].rating);
   assert.deepEqual(me.history, stored[a.id].history);
   assert.deepEqual(new Set(top.map((p) => p.id)), new Set([a.id, b.id]));
+
+  const unusedMount = join(root, 'unused-mount');
+  mkdirSync(unusedMount);
+  for (const mount of ['', unusedMount]) {
+    await stopServer();
+    server = startServer(releases[1], { RELAY_DATA: volume, RAILWAY_VOLUME_MOUNT_PATH: mount });
+    await once(server.stdout, 'data', { signal: AbortSignal.timeout(3000) });
+    assert.equal((await fetch(`http://127.0.0.1:${port}/health`)).status, 200);
+    const player = await connect('Ash', 1, { id: a.id, key: a.key });
+    assert.equal(player.id, a.id);
+  }
 
   await stopServer();
   writeFileSync(file, 'corrupt data');

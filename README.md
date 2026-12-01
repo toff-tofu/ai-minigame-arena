@@ -88,11 +88,11 @@ the `progress/` directory for account saves. Local development defaults to
 `server/data`. Set `SKIRRY_DATA` to use a different directory on persistent
 storage. The older variable `RELAY_DATA` also works.
 
-On Railway, attach a [persistent volume](https://docs.railway.com/volumes) to
-the game service before deploying this version. The server uses the mounted
-directory automatically. If `SKIRRY_DATA` or `RELAY_DATA` is set, it must point
-to the mount or to a subdirectory inside it. The server refuses to start on
-Railway without a volume to avoid accepting rankings that would be lost.
+On Railway, the server uses the attached volume by default. An explicit
+`SKIRRY_DATA` or `RELAY_DATA` keeps using its configured directory. The game
+starts even if that directory is outside the volume or if there is no volume.
+In either case, Railway logs a warning because files outside the volume can be
+lost on redeploy. [Railway volume setup](https://docs.railway.com/volumes)
 
 If the current leaderboard is outside a volume, back up `ladder.json` and
 `progress/` from the running service before redeploying. Restore them to the

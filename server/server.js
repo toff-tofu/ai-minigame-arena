@@ -73,14 +73,16 @@ const server = createServer(async (req, res) => {
 function dataDirectory() {
   const configured = process.env.SKIRRY_DATA || process.env.RELAY_DATA;
   const mount = process.env.RAILWAY_VOLUME_MOUNT_PATH;
-  if (!mount && process.env.RAILWAY_ENVIRONMENT_ID) {
-    throw new Error('Attach a persistent Railway volume to store the leaderboard and account saves.');
+  if (!mount) {
+    if (process.env.RAILWAY_ENVIRONMENT_ID) {
+      console.warn('No Railway volume attached. Leaderboard and account saves may be lost on redeploy.');
+    }
+    return configured ? resolve(configured) : fileURLToPath(new URL('./data', import.meta.url));
   }
-  if (!mount) return configured ? resolve(configured) : fileURLToPath(new URL('./data', import.meta.url));
   const volume = resolve(mount);
   const directory = configured ? resolve(configured) : volume;
   if (directory !== volume && !directory.startsWith(join(volume, sep))) {
-    throw new Error('SKIRRY_DATA or RELAY_DATA must point inside the Railway volume. Move existing saves there before changing the path.');
+    console.warn('Using the configured data directory outside the Railway volume. Move existing saves to the volume before changing SKIRRY_DATA or RELAY_DATA.');
   }
   return directory;
 }
