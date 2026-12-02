@@ -1,7 +1,10 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 const { GOOGLE_CLIENT_ID: clientId, GOOGLE_CLIENT_SECRET: clientSecret, APP_ORIGIN } = process.env;
-const origin = clientId && clientSecret && APP_ORIGIN ? new URL(APP_ORIGIN) : null;
+export const railwayOrigin = process.env.RAILWAY_ENVIRONMENT_NAME === 'production'
+  ? new URL('https://skirry.up.railway.app')
+  : null;
+const origin = clientId && clientSecret ? railwayOrigin ?? (APP_ORIGIN ? new URL(APP_ORIGIN) : null) : null;
 const secure = origin?.protocol === 'https:';
 if (origin && !secure && !(origin.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(origin.hostname))) {
   throw new Error('Google sign-in requires HTTPS outside localhost.');
@@ -90,9 +93,9 @@ export async function handleAccount(req, res, url, accountUsername) {
       const { sub } = await info.json();
       if (typeof sub !== 'string' || !sub) throw new Error('Missing account identifier');
       const session = digest('relay-google:' + sub) + '.' + (Date.now() + lifetime * 1000);
-      redirect(res, '/', [expired, setCookie(sessionCookie, session + '.' + signature(session), lifetime)]);
+      redirect(res, new URL('/', origin).href, [expired, setCookie(sessionCookie, session + '.' + signature(session), lifetime)]);
     } catch {
-      redirect(res, '/?signin=failed', [expired]);
+      redirect(res, new URL('/?signin=failed', origin).href, [expired]);
     }
     return true;
   }

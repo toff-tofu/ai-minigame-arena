@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { accountId, handleAccount, onlineAccount } from './accounts.js';
+import { accountId, handleAccount, onlineAccount, railwayOrigin } from './accounts.js';
 import { handleProgress } from './progress.js';
 import { handleUpgrade } from './ws.js';
 import { createDelve } from './delve.js';
@@ -20,6 +20,7 @@ import { WEAPONS, SPELLS, CLOAKS, LOOK, DEFAULT_LOOK, CARD_SIGILS, MAX_CARDS, FF
 const ROOT = resolve(fileURLToPath(new URL('../public', import.meta.url)));
 const PORT = Number(process.env.PORT) || 4173;
 const HOST = process.env.HOST || '0.0.0.0';
+const LEGACY_RAILWAY_HOST = 'ai-minigame-arena-production.up.railway.app';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -36,6 +37,14 @@ const MIME = {
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://local');
+    const hostname = req.headers.host?.toLowerCase().replace(/:\d+$/, '');
+    if (railwayOrigin && hostname === LEGACY_RAILWAY_HOST &&
+        (req.method === 'GET' || req.method === 'HEAD') && url.pathname !== '/health') {
+      const destination = new URL(railwayOrigin);
+      destination.pathname = url.pathname;
+      destination.search = url.search;
+      return res.writeHead(308, { Location: destination.href }).end();
+    }
     if (await handleAccount(req, res, url, accountUsername)) return;
     if (url.pathname === '/api/account/username') return await updateUsername(req, res);
     if (url.pathname === '/api/account/progress') return await handleProgress(req, res, DATA_DIR);

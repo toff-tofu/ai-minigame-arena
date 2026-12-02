@@ -71,11 +71,15 @@ Saves live in your browser's local storage and sync across devices when you sign
 
 ## Enable Google sign-in
 
-Set `APP_ORIGIN` to the game's public HTTPS origin and set `GOOGLE_CLIENT_ID` and
-`GOOGLE_CLIENT_SECRET` on the game service. The previous Google web application
-client can be reused if its authorized redirect URI matches
-`APP_ORIGIN` followed by `/auth/google/callback`. For local testing, set the
-origin to the exact loopback URL you open and register its callback separately.
+Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` on the game service. In Railway's
+`production` environment, use `skirry.up.railway.app` as the public hostname and add
+`https://skirry.up.railway.app/auth/google/callback` to the Google web application's
+authorized redirect URIs. Visits to `ai-minigame-arena-production.up.railway.app`
+redirect to the short hostname while the old hostname is attached to the service.
+
+For other deployments, set `APP_ORIGIN` to the game's public HTTPS origin and
+register that origin followed by `/auth/google/callback`. For local testing, use
+the exact loopback URL you open as `APP_ORIGIN` and register its callback separately.
 
 Google sign-in gives each account its own ladder profile. Vessel and training
 progress is saved locally and synced to the server while signed in. Open
