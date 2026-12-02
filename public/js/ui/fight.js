@@ -1382,7 +1382,7 @@ export class FightScreen {
       // Each of your bots in the fight moves its own rating.
       ...(this.mode === 'online' && this.rated ? (extra.bots || []).map((b) => el('p', { class: `delta ${b.delta >= 0 ? 'up' : 'down'}`, html: `${b.name}: <b>${b.delta >= 0 ? '+' : '−'}${Math.abs(b.delta)}</b> to ${b.rating}${b.savedNow ? '<br><small>Saved to the hall. Other players can now duel it once a day.</small>' : b.toGo ? `<br><small>${b.toGo} more rated ${b.toGo === 1 ? 'fight' : 'fights'} until it is saved to the hall.</small>` : ''}` })) : []),
       self ? null
-        : el('p', { class: 'xp-gain', html: `<b>+${this.lastXp || 0} XP</b> toward level ${this.app.level + 1}${this.lastStreakXp ? `, ${this.lastStreakXp * XP_MULT} of it for your win streak` : ''}` }),
+        : el('p', { class: 'xp-gain', html: `<b>+${this.lastXp || 0} XP</b> toward level ${this.app.level + 1}${this.lastStreakXp ? `, ${Math.round(this.lastStreakXp * XP_MULT)} of it for your win streak` : ''}` }),
       (extra.learned ?? this.combatLearned) ? el('p', { class: 'xp-gain', text: 'Your vessel learned from this fight.' }) : null,
       el('div', { class: 'result-table', style: `grid-template-columns: 1fr repeat(${cols}, auto)` },
         el('span', { class: 'h' }), ...order.map((i) => el('b', { class: `h${team(i) === myTeam ? ' ally' : ' foe'}`, text: v[i].name, title: v[i].owner ? `${v[i].name}, ${v[i].owner}'s bot` : v[i].name })),
