@@ -71,7 +71,7 @@ function drag(t, x, y, amount) {
 export function weaponHit(world, f, t, dmg, dx, dy, kb, stun, kind) {
   if (f.pactN > 0 && kind !== 'flame' && kind !== 'bleed') dmg *= SPELLS.pact.mul;
   if (!tryHit(world, f, t, dmg, dx, dy, kb, stun, kind)) return false;
-  f.spirit = Math.min(SPIRIT_MAX, f.spirit + dmg * SPIRIT_PER_DMG * (f.cloak.spiritOnHit ?? 1) * (kind === 'flame' || kind === 'bleed' ? 0.4 : 1));
+  f.spirit = Math.min(SPIRIT_MAX, f.spirit + dmg * SPIRIT_PER_DMG * (f.cloak.spiritOnHit ?? 1) * (f.delve?.spiritOnHit ?? 1) * (kind === 'flame' || kind === 'bleed' ? 0.4 : 1));
   if (f.pactN > 0 && kind !== 'flame' && kind !== 'bleed') {
     const heal = dmg * SPELLS.pact.drink;
     f.hp = Math.min(f.maxHp, f.hp + heal);

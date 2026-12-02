@@ -9,9 +9,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeRng } from '../public/js/sim/rng.js';
 import { createMind, encodeParams, decodeParams } from '../public/js/sim/brain.js';
-import { createWorld, step } from '../public/js/sim/sim.js';
-import { Dungeon, planRun, dungeonView, MAX_PARTY } from '../public/js/sim/dungeon.js';
-import { initDungeonWorld, spawnMonster } from '../public/js/sim/monsters.js';
+import { applyDamage, createWorld, step } from '../public/js/sim/sim.js';
+import { DELVE, Dungeon, planRun, dungeonView, MAX_PARTY } from '../public/js/sim/dungeon.js';
+import { dropHeart, initDungeonWorld, spawnMonster } from '../public/js/sim/monsters.js';
+import { spellCostOf } from '../public/js/sim/cloaks.js';
+import { MAX_HP } from '../public/js/sim/constants.js';
+import { PARTY_MODIFIERS, ENEMY_MODIFIERS, rollDelveModifiers } from '../public/js/sim/delve-modifiers.js';
+import { DELVE_GLYPHS } from '../public/js/render/delve-glyphs.js';
 import { DUNGEONS, MONSTERS, BOSSES, MONSTER_IDS, BOSS_IDS, ALL } from '../public/js/sim/bestiary.js';
 
 const rivals = (() => {
@@ -51,6 +55,81 @@ test('a run has 8 to 10 rooms and then a boss room, with traps and no walls', ()
     assert.ok(plan.rooms.slice(1).some((r) => r.traps.length), 'rooms have traps');
     assert.ok(plan.rooms.every((r) => r.props.every((p) => !p.solid)), 'no prop blocks movement');
   }
+});
+
+function withModifiers(party, enemy, dungeon = 'grove') {
+  for (let seed = 1; seed <= 20_000; seed++) {
+    const roll = rollDelveModifiers(seed, 0);
+    if ((!party || roll.party.id === party) && (!enemy || roll.enemy.id === enemy)) {
+      return new Dungeon({ vessels: rivals.slice(0, 2), dungeon, seed });
+    }
+  }
+  assert.fail(`missing roll for ${party} and ${enemy}`);
+}
+
+test('Delve rolls fifty distinct illustrated modifiers per side', () => {
+  assert.equal(PARTY_MODIFIERS.length, 50);
+  assert.equal(ENEMY_MODIFIERS.length, 50);
+  const all = [...PARTY_MODIFIERS, ...ENEMY_MODIFIERS];
+  assert.equal(new Set(all.map((card) => card.id)).size, 100);
+  assert.equal(new Set(Object.values(DELVE_GLYPHS)).size, 100);
+  for (const card of all) assert.ok(DELVE_GLYPHS[card.id] && Object.keys(card.effects).length);
+
+  const seen = new Set();
+  for (let seed = 1; seed <= 500; seed++) {
+    const { party, enemy } = rollDelveModifiers(seed, 0);
+    seen.add(party.id);
+    seen.add(enemy.id);
+  }
+  assert.equal(seen.size, 100, 'every card can roll');
+});
+
+test('each room reveals its own modifiers before the combat clock and enemies start', () => {
+  const d = withModifiers('open-well', 'lights-out');
+  const first = d.layout().modifiers;
+  assert.equal(d.phase, 'reveal');
+  assert.equal(d.dark, false);
+  assert.equal(spellCostOf(d.world.fighters[0]).spirit, 0);
+  assert.deepEqual(d.snapshot(true).L.modifiers, first);
+  for (let t = 0; t < DELVE.reveal * 60 - 1; t++) d.tick([]);
+  assert.equal(d.world.tick, 0);
+  assert.equal(d.world.fighters.length, d.vessels.length);
+  const events = [];
+  while (d.phase !== 'fight') d.tick(events);
+  assert.equal(d.roomTime, 0);
+  assert.ok(d.world.ring);
+  assert.ok(events.findIndex((e) => e.type === 'dark') > events.findIndex((e) => e.type === 'begin'));
+
+  d.enterRoom(d.roomCount - 1, []);
+  const boss = rollDelveModifiers(d.seed, d.roomIndex);
+  assert.equal(d.phase, 'reveal');
+  assert.equal(d.layout().kind, 'boss');
+  assert.deepEqual(d.layout().modifiers, { party: boss.party.id, enemy: boss.enemy.id });
+  assert.equal(d.world.fighters.length, d.vessels.length);
+});
+
+test('combat bonuses apply to room vessels and monsters and can stack across sides', () => {
+  const d = withModifiers('iron-oath', 'black-iron');
+  const w = d.world;
+  const vessel = w.fighters[0];
+  const enemy = spawnMonster(w, d.D.enemies[0], 0, 0, 0);
+  const hp = enemy.hp;
+  applyDamage(w, enemy, vessel, 20, 0, 0, 0, 0, 'blast');
+  assert.ok(Math.abs((hp - enemy.hp) - 20 * 1.5 * 0.8) < 0.001);
+
+  const health = withModifiers('second-heart');
+  const snap = JSON.parse(JSON.stringify(health.snapshot(true)));
+  const view = dungeonView(snap, health.vessels, snap.L, null);
+  assert.equal(view.fighters[0].maxHp, MAX_HP + 60);
+  assert.equal(view.fighters[0].hp, MAX_HP + 60);
+  health.saveVessels();
+  assert.equal(health.vesselState[0].hp, MAX_HP);
+
+  assert.equal(withModifiers('borrowed-light', 'lights-out').timeLeft, 30);
+
+  const hearts = withModifiers('heart-bloom', 'withered-hearts');
+  dropHeart(hearts.world, 0, 0);
+  assert.equal(hearts.world.pickups[0].heal, 30);
 });
 
 test('every monster and boss can fight a vessel without errors', () => {
@@ -148,6 +227,11 @@ test('up to six players form a circle and descend together online', async () => 
     assert.ok(starts.every((s) => s.vessels.every((v) => !v.bot)), 'no house rival takes a seat');
     assert.deepEqual(starts.map((s) => s.side).sort(), [0, 1, 2, 3, 4, 5]);
     assert.ok(starts[0].snap.L.traps, 'the first snapshot carries the room plan');
+    assert.ok(starts.every((s) => s.snap.ph === 'reveal'));
+    const modifiers = starts[0].snap.L.modifiers;
+    assert.ok(PARTY_MODIFIERS.some((card) => card.id === modifiers.party));
+    assert.ok(ENEMY_MODIFIERS.some((card) => card.id === modifiers.enemy));
+    for (const s of starts) assert.deepEqual(s.snap.L.modifiers, modifiers);
     await waitFor(cs[3], (m) => m.t === 'dsnap' && m.s.f.length > 6);
     cs[2].ws.send(JSON.stringify({ t: 'dcmd', card: -1 }));
     for (const c of cs) c.ws.close();

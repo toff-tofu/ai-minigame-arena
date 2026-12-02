@@ -534,7 +534,7 @@ export class Arena {
     let tilt = moving ? Math.sin(a.walk) * 0.06 : 0;
     let sx = a.sx, sy = a.sy;
     if (f.st === 'attack') {
-      const wpn = WEAPONS[loadout.weapon];
+      const wpn = f.weapon || WEAPONS[loadout.weapon];
       const step = wpn.combo[f.atk.i] || wpn.combo[0];
       const dir = (f.atk.i % 2 ? -1 : 1) * a.facing;
       const half = Math.min(wpn.arc, 2.4) / 2;
@@ -957,7 +957,7 @@ export class Arena {
       const col = this.col(f.side);
       // Charging beam telegraph.
       if (f.st === 'cast' && f.cast.phase === 0) {
-        const sp = SPELLS[f.loadout.spell];
+        const sp = f.spell || SPELLS[f.loadout.spell];
         const k = clamp(f.cast.t / sp.windup, 0, 1);
         const ax = Math.cos(f.aim), ay = Math.sin(f.aim);
         if (drawCastTelegraph(this, ctx, f, k, col)) { /* a higher-level spell */ }

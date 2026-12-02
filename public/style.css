@@ -1057,6 +1057,87 @@ details > * + * { margin-top: 10px; }
 .delve-run .target-hint { top: 150px; }
 .delve-run.targeting .target-hint { display: block; }
 
+/* The reveal shares the training tarot frame. Its two cards collapse into the room HUD. */
+.dv-modifiers {
+  position: absolute; z-index: 2; top: 16px; right: 14px; pointer-events: none;
+}
+.dv-modifiers h2 { display: none; }
+.dv-mod-cards { display: grid; gap: 7px; }
+.dv-mod-card {
+  --mod-ink: var(--candle);
+  position: relative; transform-origin: top left; width: min(168px, 44vw); min-width: 0;
+}
+.dv-mod-card.enemy { --mod-ink: #ef8a99; }
+.dv-mod-flight { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.dv-mod-flight.revealing .dv-mod-card { position: absolute; animation: none; }
+.dv-mod-summary {
+  position: relative; display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: center;
+  gap: 6px; width: 100%; padding: 4px 7px 4px 4px; border: 1px solid var(--line-strong); border-radius: 6px;
+  text-align: left; color: var(--bone); background: #23192c; box-shadow: 0 4px 12px #110a17a6;
+  cursor: pointer; pointer-events: auto;
+}
+.dv-mod-summary:hover, .dv-mod-summary[aria-expanded="true"], .dv-mod-summary:focus-visible { border-color: var(--mod-ink); }
+.dv-mod-summary span { display: grid; gap: 2px; min-width: 0; }
+.dv-mod-summary small { color: var(--mod-ink); font: 800 10px/1.1 var(--body); letter-spacing: .095em; text-transform: uppercase; }
+.dv-mod-summary strong { font: 700 17px/1 var(--display); overflow-wrap: anywhere; }
+.dv-mod-thumb { display: block; width: 32px !important; height: 40px !important; }
+.dv-mod-face { display: none; }
+.dv-mod-detail {
+  position: absolute; z-index: 1; top: 0; right: calc(100% + 8px); width: min(210px, 47vw); margin: 0;
+  padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 6px;
+  background: #23192c; color: var(--bone-dim); font: 500 15px/1.18 var(--body);
+  box-shadow: 0 5px 14px #110a17a6; opacity: 0;
+}
+.dv-mod-summary[aria-expanded="true"] + .dv-mod-detail { opacity: 1; }
+@media (hover: hover) {
+  .dv-mod-summary:hover + .dv-mod-detail { opacity: 1; }
+}
+.dv-modifiers.revealing {
+  inset: 0; display: grid; align-content: center; justify-items: center; gap: 10px; padding: 10px;
+  background: radial-gradient(ellipse at center, #160f1aeb, #160f1a99 55%, #160f1a32);
+}
+.dv-modifiers.revealing h2 {
+  display: block; color: var(--bone); font: 700 25px/1 var(--display); text-shadow: 0 2px 0 var(--ink);
+}
+.revealing .dv-mod-cards { display: flex; gap: clamp(8px, 2vw, 18px); }
+.revealing .dv-mod-card {
+  width: min(180px, 43vw, 41dvh); aspect-ratio: 180 / 264;
+  container-type: inline-size; animation: dv-mod-reveal 320ms ease-out both;
+}
+.revealing .dv-mod-card.enemy { animation-delay: 70ms; }
+.revealing .dv-mod-face {
+  display: block; position: absolute; inset: 0; width: 100% !important; height: 100% !important;
+  border-radius: 6px; box-shadow: 0 12px 34px #110a17bf;
+}
+.revealing .dv-mod-summary {
+  position: absolute; inset: 43% 8% 31%; grid-template-columns: 1fr; align-content: center; width: auto; padding: 0; text-align: center;
+  border: 0; background: none; box-shadow: none; pointer-events: none;
+}
+.revealing .dv-mod-summary span { gap: 4px; }
+.revealing .dv-mod-summary small { font-size: clamp(9px, 6.7cqi, 12px); }
+.revealing .dv-mod-summary strong { font-size: clamp(14px, 12cqi, 22px); }
+.revealing .dv-mod-thumb { display: none; }
+.revealing .dv-mod-detail {
+  inset: 70% 8% 5%; width: auto; display: grid; place-content: center; padding: 0; border: 0; background: none; box-shadow: none; opacity: 1;
+  text-align: center; font-size: clamp(10px, 7.8cqi, 14px);
+}
+@keyframes dv-mod-reveal {
+  from { opacity: 0; transform: translateY(10px) scale(.96); }
+  to { opacity: 1; transform: none; }
+}
+@media (max-width: 940px) {
+  .dv-modifiers:not(.revealing) { top: 106px; }
+}
+@media (max-width: 480px) {
+  .dv-modifiers:not(.revealing) { right: 8px; }
+  .dv-mod-card { width: min(143px, 44vw); }
+  .dv-mod-summary strong { font-size: 15px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .revealing .dv-mod-card { animation: none; }
+}
+.delve-run .result { z-index: 3; }
+
 /* The boss's name card, painted across the room as it arrives. */
 .title-card {
   position: absolute; left: 50%; top: 30%; transform: translate(-50%, -50%); display: grid; justify-items: center; gap: 4px; pointer-events: none;

@@ -10,9 +10,11 @@
 import { MAX_HP, HEARTS, MAX_CARDS, USUAL_CARD, CARD_TARGETS, XP_MULT, cardTarget } from '../sim/constants.js';
 import { createWorld } from '../sim/sim.js';
 import { Dungeon, dungeonView, dungeonCardPick, MAX_PARTY, planRun, delveRewards } from '../sim/dungeon.js';
+import { MODIFIERS_BY_ID } from '../sim/delve-modifiers.js';
 import { initDungeonWorld, spawnMonster } from '../sim/monsters.js';
 import { DUNGEONS, DUNGEON_BY_ID, ALL } from '../sim/bestiary.js';
 import { DungeonArena } from '../render/dungeon.js';
+import { drawDelveGlyph } from '../render/delve-glyphs.js';
 import { drawCreature, idleCreaturePose } from '../render/creatures.js';
 import { portrait, drawSigil, tarotCanvas, WISP, BLOOD, CANDLE, BONE } from '../render/art.js';
 import { $, el, heartsHTML, tarotButton, toast, fmt } from './widgets.js';
@@ -394,10 +396,11 @@ export class DelveScreen {
     this.arena.fade = 1;
     this.arena.fadeTo = 0;
     this.buildRosary();
-    const boss = layout.kind === 'boss';
+    this.stopTargeting();
+    this.showModifiers(layout, this.run.phase === 'reveal');
     $('#dv-boss').hidden = true;
     this.bossSide = -1;
-    if (!boss) this.callout(`Room ${layout.i + 1}`);
+    this.callout('');
   }
 
   // ---------------------------------------------------------------- online updates
@@ -405,6 +408,7 @@ export class DelveScreen {
   onSnap(m) {
     if (!this.run?.online) return;
     if (m.s.L) this.layoutNow = m.s.L;
+    this.run.phase = m.s.ph;
     const prevView = this.view;
     const v = dungeonView(m.s, this.vessels, this.layoutNow, this.view);
     if (v !== prevView) {
@@ -419,7 +423,7 @@ export class DelveScreen {
         if (p && Math.hypot(f.tx - p.x, f.ty - p.y) < 140) { f.x = p.x; f.y = p.y; f.aim = p.aim; }
       });
     }
-    this.run.phase = m.s.ph;
+    this.syncModifiers(m.s.ph);
     if (m.e.length) {
       const saved = v.fighters.map((f) => [f.x, f.y]);
       v.fighters.forEach((f) => { if (f.tx !== undefined) { f.x = f.tx; f.y = f.ty; } });
@@ -503,6 +507,93 @@ export class DelveScreen {
     c.classList.toggle('red', red);
   }
 
+  // ---------------------------------------------------------------- room modifiers
+
+  showModifiers(layout, revealing) {
+    const host = $('#dv-modifiers');
+    const cards = $('#dv-mod-cards');
+    $('#dv-run .dv-mod-flight')?.remove();
+    cards.replaceChildren();
+    host.hidden = true;
+    if (!layout.modifiers) return;
+
+    $('#dv-mod-room').textContent = layout.kind === 'boss' ? 'Boss room' : `Room ${layout.i + 1}`;
+    for (const [side, label, accent] of [['party', 'Party boon', CANDLE], ['enemy', 'Enemy boon', '#ef8a99']]) {
+      const modifier = MODIFIERS_BY_ID[layout.modifiers[side]];
+      if (!modifier) continue;
+      const art = (ctx, size) => drawDelveGlyph(ctx, size, modifier.id, accent);
+      const face = tarotCanvas(180, 264, accent, true, (ctx, size) => {
+        ctx.translate(0, -37);
+        art(ctx, size * 0.7);
+      });
+      face.className = 'dv-mod-face';
+      face.setAttribute('aria-hidden', 'true');
+      const glyph = tarotCanvas(40, 50, accent, true, art);
+      glyph.className = 'dv-mod-thumb';
+      glyph.setAttribute('aria-hidden', 'true');
+      const detailId = `dv-mod-${side}-detail`;
+      const button = el('button', {
+        type: 'button', class: 'dv-mod-summary', tabindex: revealing ? '-1' : '0',
+        'aria-expanded': 'false', 'aria-controls': detailId, 'aria-describedby': detailId,
+        onclick: () => {
+          if (host.classList.contains('revealing')) return;
+          const open = button.getAttribute('aria-expanded') === 'true';
+          for (const other of cards.querySelectorAll('button')) other.setAttribute('aria-expanded', 'false');
+          button.setAttribute('aria-expanded', String(!open));
+        },
+        onkeydown: (event) => {
+          if (event.key === 'Escape') button.setAttribute('aria-expanded', 'false');
+        },
+      }, glyph, el('span', {},
+        el('small', { text: label }), el('strong', { text: modifier.name })));
+      cards.append(el('article', { class: `dv-mod-card ${side}` }, face, button,
+        el('p', { class: 'dv-mod-detail', id: detailId, text: modifier.text })));
+    }
+    host.classList.toggle('revealing', revealing);
+    host.hidden = !cards.childElementCount;
+  }
+
+  syncModifiers(phase) {
+    const host = $('#dv-modifiers');
+    if (phase === 'reveal' || host.hidden || !host.classList.contains('revealing')) return;
+    const cards = [...host.querySelectorAll('.dv-mod-card')];
+    const run = $('#dv-run');
+    const animate = this.app.active === 'delve' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const start = animate ? cards.map((card) => card.getBoundingClientRect()) : [];
+    host.classList.remove('revealing');
+    cards.forEach((card) => { card.querySelector('button').tabIndex = 0; });
+    if (!animate || !start[0]?.width) return;
+
+    const bounds = run.getBoundingClientRect();
+    const flight = el('div', { class: 'dv-mod-flight revealing', 'aria-hidden': 'true', inert: true });
+    run.append(flight);
+    const duration = 470;
+    for (const [i, card] of cards.entries()) {
+      const from = start[i], to = card.querySelector('.dv-mod-thumb').getBoundingClientRect();
+      const scale = to.width / from.width;
+      const ghost = card.cloneNode(true);
+      const face = card.querySelector('.dv-mod-face');
+      ghost.querySelector('.dv-mod-face').getContext('2d').drawImage(face, 0, 0);
+      ghost.querySelector('.dv-mod-detail').removeAttribute('id');
+      Object.assign(ghost.style, {
+        left: `${from.left - bounds.left}px`,
+        top: `${from.top - bounds.top}px`,
+        width: `${from.width}px`,
+      });
+      flight.append(ghost);
+      ghost.animate([
+        { transform: 'none', opacity: 1 },
+        { opacity: 1, offset: 0.64 },
+        { transform: `translate(${to.left - from.left}px, ${to.top - from.top}px) scale(${scale})`, opacity: 0 },
+      ], { duration, easing: 'cubic-bezier(.22,.65,.29,1)' });
+      const landing = card.animate([{ opacity: 0 }, { opacity: 0, offset: 0.52 }, { opacity: 1 }], duration);
+      landing.onfinish = () => {
+        ghost.remove();
+        if (!flight.childElementCount) flight.remove();
+      };
+    }
+  }
+
   // ---------------------------------------------------------------- HUD
 
   buildRosary() {
@@ -548,10 +639,11 @@ export class DelveScreen {
       if (c.textContent !== txt) c.textContent = txt;
     }
     const phase = this.mode === 'local' ? this.run.phase : this.view.phase;
+    this.syncModifiers(phase);
     const left = this.mode === 'local' ? this.run.timeLeft : this.view.timeLeft;
     const t = $('#dv-timer');
     const dark = w.borderR < 5000;
-    t.textContent = phase === 'clear' || phase === 'travel' ? 'Cleared' : dark ? 'The dark is closing' : mmss(left);
+    t.textContent = phase === 'reveal' ? '' : phase === 'clear' || phase === 'travel' ? 'Cleared' : dark ? 'The dark is closing' : mmss(left);
     t.classList.toggle('hurry', dark || left <= 10);
     // Boss bar.
     if (this.bossSide >= 0) {
@@ -760,6 +852,8 @@ export class DelveScreen {
     this.stopTargeting();
     $('#dv-run').hidden = true;
     $('#dv-result').hidden = true;
+    $('#dv-modifiers').hidden = true;
+    $('#dv-run .dv-mod-flight')?.remove();
     this.renderLobby();
   }
 

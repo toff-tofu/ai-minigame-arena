@@ -52,9 +52,12 @@ export function spawnMonster(world, type, x, y, delay = 0.9, extra = {}) {
   const p = clampToBounds(world, x, y, def.r + 6);
   const side = world.fighters.length;
   const sc = world.scale;
-  const hpMul = def.boss ? sc.bossHp ?? sc.hp : sc.hp;
+  const effects = world.delveEnemy;
+  delay *= effects?.spawnTime ?? 1;
+  const hpMul = (def.boss ? sc.bossHp ?? sc.hp : sc.hp) * (effects?.health ?? 1);
   const f = makeFighter(side, { name: def.name, team: 1, hp: Math.round(def.hp * hpMul), loadout: { weapon: 'sword', spell: 'blast', cloak: 'none' } }, p.x, p.y, Math.PI / 2);
   f.loadout = { weapon: 'sword', spell: 'none', cloak: 'none' };
+  f.delve = effects;
   f.r = def.r;
   f.mass = def.mass ?? Math.max(0.6, (def.r / 18) ** 2);
   f.cloak = { name: '', kbMul: def.kbMul ?? 1, stunMul: def.stunMul ?? 1 };
@@ -87,7 +90,7 @@ function nextId(world) { return world.nextId++; }
 
 function fireBolt(world, f, ang, a, x = f.x + Math.cos(ang) * (rad(f) + 6), y = f.y + Math.sin(ang) * (rad(f) + 6)) {
   world.bolts.push({
-    id: nextId(world), x, y, ang, speed: a.speed, turn: a.turn || 0, r: a.size || 8,
+    id: nextId(world), x, y, ang, speed: a.speed * (f.delve?.boltSpeed ?? 1), turn: a.turn || 0, r: (a.size || 8) * (f.delve?.boltSize ?? 1),
     dmg: a.dmg * world.scale.dmg, kb: a.kb ?? 120, life: a.life || 3, t: 0, team: f.team, owner: f.side, look: a.look || 'orb',
   });
 }
@@ -118,7 +121,8 @@ function addWave(world, f, x, y, a) {
 }
 
 function addZone(world, z) {
-  world.zones.push({ id: nextId(world), t: 0, tickT: 0, team: 1, slow: 1, dps: 0, ...z });
+  const life = z.life * (world.delveEnemy?.zoneLife ?? 1);
+  world.zones.push({ id: nextId(world), t: 0, tickT: 0, team: 1, slow: 1, dps: 0, ...z, life });
 }
 
 // Damage from a monster's attack to one vessel.
@@ -167,9 +171,14 @@ function steer(f, vx, vy, k = 8) {
   f.vy += (vy - f.vy) * a;
 }
 
+function roamingSpeed(world, f) {
+  const packHaste = world.enemyFallen ? f.delve?.allyDeathSpeed ?? 1 : 1;
+  return (f.delve?.speed ?? 1) * packHaste;
+}
+
 function locomote(world, f, m, t) {
   const def = m.def;
-  const speed = def.speed * m.pace;
+  const speed = def.speed * m.pace * roamingSpeed(world, f);
   let dvx = 0, dvy = 0;
   if (!t || speed <= 0) { steer(f, 0, 0); return; }
   const dx = t.x - f.x, dy = t.y - f.y, d = Math.hypot(dx, dy) || 1;
@@ -513,7 +522,7 @@ function shootBolts(world, f, m, a, t) {
   let aim = f.aim;
   if (t && a.lead) {
     const d = Math.hypot(t.x - f.x, t.y - f.y);
-    const time = d / a.speed;
+    const time = d / (a.speed * (f.delve?.boltSpeed ?? 1));
     aim = Math.atan2(t.y + (t.vy || 0) * time * 0.8 - f.y, t.x + (t.vx || 0) * time * 0.8 - f.x);
   }
   for (let i = 0; i < a.count; i++) fireBolt(world, f, aim + (i - (a.count - 1) / 2) * a.spread, a);
@@ -735,7 +744,7 @@ function endActive(world, f, m, a, t) {
     }
     case 'explode':
       // Goes up with its own blast.
-      applyDamage(world, f, null, f.hp + 1, 0, 0, 0, 0, 'burn');
+      applyDamage(world, f, f, f.hp + 1, 0, 0, 0, 0, 'burn');
       return 'done';
   }
   return null;
@@ -817,7 +826,8 @@ function control(world, f) {
     }
     return;
   }
-  for (const k in m.cd) if (m.cd[k] > 0) m.cd[k] -= DT;
+  if (world.delveFighting === false) return;
+  for (const k in m.cd) if (m.cd[k] > 0) m.cd[k] -= DT * (f.delve?.cooldownRate ?? 1);
   if (m.onHitCd > 0) m.onHitCd -= DT;
 
   // Bosses change phase at health thresholds: a roar, then a wave of adds.
@@ -859,7 +869,8 @@ function control(world, f) {
     if (t) {
       const d = Math.hypot(t.x - f.x, t.y - f.y);
       const dx = t.x - f.x, dy = t.y - f.y;
-      steer(f, dx / (d || 1) * m.def.speed * 0.55, dy / (d || 1) * m.def.speed * 0.55);
+      const speed = m.def.speed * 0.55 * roamingSpeed(world, f);
+      steer(f, dx / (d || 1) * speed, dy / (d || 1) * speed);
       if (d < 150) {
         m.lurking = false;
         f.hidden = false;
@@ -1080,6 +1091,10 @@ export function trapState(tr, time) {
   return { warn: p >= 0.62, p, k: p >= 0.62 ? (p - 0.62) / 0.38 : 0 };
 }
 
+function trapDamage(world, f, damage, dx, dy, kb, stun, kind = 'trap') {
+  applyDamage(world, f, null, damage * (f.delve?.trapGuard ?? 1), dx, dy, kb, stun, kind);
+}
+
 function updateTraps(world) {
   const time = world.time;
   for (const tr of world.traps) {
@@ -1092,7 +1107,7 @@ function updateTraps(world) {
           if (tr.hit.has(f.side) || (f.mon && f.mon.def.flies)) continue;
           if (Math.abs(f.x - tr.x) < tr.s + rad(f) * 0.4 && Math.abs(f.y - tr.y) < tr.s + rad(f) * 0.4) {
             tr.hit.add(f.side);
-            applyDamage(world, f, null, f.mon ? 14 : TRAP.spikes, 0, -1, 140, 0.25, 'trap');
+            trapDamage(world, f, f.mon ? 14 : TRAP.spikes, 0, -1, 140, 0.25);
           }
         }
       }
@@ -1103,7 +1118,7 @@ function updateTraps(world) {
         if (tr.tickT <= 0) {
           tr.tickT = 0.25;
           const x2 = tr.x + Math.cos(tr.ang) * tr.len, y2 = tr.y + Math.sin(tr.ang) * tr.len;
-          for (const f of victims(world, -1)) if (nearLine(f, tr.x, tr.y, x2, y2, 44)) applyDamage(world, f, null, f.mon ? 6 : TRAP.vent, Math.cos(tr.ang), Math.sin(tr.ang), 60, 0, 'trap');
+          for (const f of victims(world, -1)) if (nearLine(f, tr.x, tr.y, x2, y2, 44)) trapDamage(world, f, f.mon ? 6 : TRAP.vent, Math.cos(tr.ang), Math.sin(tr.ang), 60, 0);
         }
       }
     } else if (tr.type === 'blade') {
@@ -1115,7 +1130,7 @@ function updateTraps(world) {
         if (nearLine(f, x0, y0, x2, y2, 14)) {
           tr.cd[f.side] = time + 1.4;
           const tx = -Math.sin(a) * Math.sign(tr.spin), ty = Math.cos(a) * Math.sign(tr.spin);
-          applyDamage(world, f, null, f.mon ? 12 : TRAP.blade, tx, ty, 320, 0.2, 'trap');
+          trapDamage(world, f, f.mon ? 12 : TRAP.blade, tx, ty, 320, 0.2);
           emit(world, { type: 'trapBlade', x: f.x, y: f.y });
         }
       }
@@ -1125,7 +1140,7 @@ function updateTraps(world) {
         tr.tickT = 0.6;
         for (const f of victims(world, -1)) {
           if (f.mon && f.mon.def.biome === 'grove') continue;
-          if (Math.hypot(f.x - tr.x, (f.y - tr.y) * tr.rx / tr.ry) < tr.rx) applyDamage(world, f, null, f.mon ? 4 : TRAP.brambles, 0, 0, 0, 0, 'burn');
+          if (Math.hypot(f.x - tr.x, (f.y - tr.y) * tr.rx / tr.ry) < tr.rx) trapDamage(world, f, f.mon ? 4 : TRAP.brambles, 0, 0, 0, 0, 'burn');
         }
       }
     } else if (tr.type !== 'pool') {
@@ -1133,7 +1148,7 @@ function updateTraps(world) {
       if (now.p < prev.p) {
         for (const f of victims(world, -1)) {
           const dx = f.x - tr.x, dy = f.y - tr.y, d = Math.hypot(dx, dy);
-          if (d < tr.r + rad(f) * 0.5) applyDamage(world, f, null, f.mon ? 15 : TRAP.rune, d > 1 ? dx / d : 1, d > 1 ? dy / d : 0, 260, 0.25, 'trap');
+          if (d < tr.r + rad(f) * 0.5) trapDamage(world, f, f.mon ? 15 : TRAP.rune, d > 1 ? dx / d : 1, d > 1 ? dy / d : 0, 260, 0.25);
         }
         emit(world, { type: 'strike', shape: 'circle', x: tr.x, y: tr.y, r: tr.r, look: tr.type === 'icicles' ? 'icicle' : tr.type === 'embers' ? 'fire' : 'rune', trap: true });
         breakProps(world, tr.x, tr.y, tr.r);
@@ -1145,7 +1160,7 @@ function updateTraps(world) {
 // ---------------------------------------------------------------- props and pickups
 
 export function dropHeart(world, x, y) {
-  world.pickups.push({ id: nextId(world), x, y, t: 0, kind: 'heart', heal: 30 });
+  world.pickups.push({ id: nextId(world), x, y, t: 0, kind: 'heart', heal: 30 * (world.delveParty?.heartHeal ?? 1) * (world.delveEnemy?.heartHeal ?? 1) });
 }
 
 function breakProps(world, x, y, r) {
@@ -1179,7 +1194,7 @@ function updatePickups(world) {
     const p = world.pickups[i];
     p.t += DT;
     if (p.t < 0.4) continue;
-    let best = null, bd = world.sweep ? Infinity : 120;
+    let best = null, bd = world.sweep ? Infinity : 120 * (world.delveParty?.heartRange ?? 1);
     for (const v of world.fighters) {
       if (v.mon || v.st === 'dead') continue;
       const d = Math.hypot(v.x - p.x, v.y - p.y);

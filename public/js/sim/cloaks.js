@@ -180,7 +180,7 @@ export function cloakTick(world) {
 export function spellCostOf(f) {
   const spirit = f.spell.cost * (f.cloak.spellCost ?? 1);
   if (f.cloak.bloodCast) return { spirit: 0, hp: Math.round(spirit * f.cloak.bloodCast) };
-  return { spirit, hp: 0 };
+  return { spirit: spirit * (f.delve?.spiritCost ?? 1), hp: 0 };
 }
 export function castReady(f) {
   const c = spellCostOf(f);

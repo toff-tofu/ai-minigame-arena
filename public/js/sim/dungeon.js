@@ -12,10 +12,12 @@ import { createWorld, step, rad } from './sim.js';
 import { mindController } from './brain.js';
 import { CombatExperience } from './combat-experience.js';
 import { markPoint, headRules } from './rules.js';
-import { DT, DECIDE_EVERY, MAX_CARDS, MAX_HP, WEAPONS, SPELLS, CLOAKS, cardTarget } from './constants.js';
+import { DT, DECIDE_EVERY, MAX_CARDS, MAX_HP, SPIRIT_MAX, WEAPONS, SPELLS, CLOAKS, cardTarget } from './constants.js';
 import { initDungeonWorld, spawnMonster, liveMonsters, dropHeart } from './monsters.js';
 import { DUNGEON_BY_ID, MONSTERS, ALL, TYPE_LIST, TYPE_INDEX } from './bestiary.js';
 import { makeRng } from './rng.js';
+import { MODIFIERS_BY_ID, rollDelveModifiers } from './delve-modifiers.js';
+import { delveSpell, delveWeapon } from './delve-effects.js';
 import { STATES } from './match.js';
 import { packArcana, unpackArcana, packStatus, unpackStatus } from './arcana.js';
 
@@ -28,6 +30,7 @@ const r2 = (v) => Math.round(v * 100) / 100;
 const TAU = Math.PI * 2;
 
 export const DELVE = {
+  reveal: 4, // read the room cards before anything moves
   enter: 1.6, // walking in before monsters wake
   clear: 2.6, // the door opens, then the party walks through
   travel: 1.1, // the screen goes dark between rooms
@@ -252,6 +255,16 @@ export class Dungeon {
     this.experience?.endStretch(true);
     this.roomIndex = i;
     const R = this.room;
+    const { party, enemy } = rollDelveModifiers(this.seed, i);
+    const P = party.effects, E = enemy.effects;
+    this.modifiers = { party: party.id, enemy: enemy.id };
+    this.darkAt = Math.max(0, (E.darkNow ? 0 : R.limit) + (P.darkDelay ?? 0) + (E.darkDelay ?? 0));
+    this.darkDuration = 24 * (P.darkDuration ?? 1) * (E.darkDuration ?? 1);
+    this.darkRadius = 110 + (P.darkRadius ?? 0) + (E.darkRadius ?? 0);
+    const trapPace = (P.trapPace ?? 1) * (E.trapPace ?? 1);
+    this.roomTraps = R.traps.map((t) => t.type === 'blade'
+      ? { ...t, spin: t.spin * trapPace }
+      : { ...t, period: t.period / trapPace, offset: t.offset / trapPace });
     const n = this.vessels.length;
     const fighters = this.vessels.map((v, k) => {
       const x = (k - (n - 1) / 2) * 56;
@@ -261,17 +274,43 @@ export class Dungeon {
     w.room = { hw: R.hw, hh: R.hh };
     w.borderR = 99999;
     w.burnDps = DELVE.darkDps;
-    w.traps = R.traps.map((t) => ({ ...t }));
+    w.traps = this.roomTraps.map((t) => ({ ...t }));
     w.props = R.props.map((p) => ({ ...p }));
-    initDungeonWorld(w, this.scale);
+    w.delveParty = P;
+    w.delveEnemy = {
+      ...E,
+      trapGuard: (E.trapGuard ?? 1) * (P.enemyTrapDamage ?? 1),
+    };
+    w.delveFighting = false;
+    w.delveCombatTime = 0;
+    initDungeonWorld(w, {
+      ...this.scale,
+      dmg: this.scale.dmg * (E.damage ?? 1),
+      pace: this.scale.pace * (E.pace ?? 1),
+    });
+    const vesselEffects = {
+      ...P,
+      darkGuard: (P.darkGuard ?? 1) * (E.partyDarkDamage ?? 1),
+      trapGuard: (P.trapGuard ?? 1) * (E.partyTrapDamage ?? 1),
+      spiritRegen: (P.spiritRegen ?? 1) * (E.partySpiritRegen ?? 1),
+      spellCooldown: (P.spellCooldown ?? 1) * (E.partySpellCooldown ?? 1),
+      spiritCost: (P.spiritCost ?? 1) * (E.partySpiritCost ?? 1),
+    };
     // Carry health over; the fallen get back up.
     w.fighters.forEach((f, k) => {
       const prev = this.vesselState[k];
-      f.hp = prev.hp > 0 ? prev.hp : Math.round(MAX_HP * DELVE.reviveShare);
+      f.delve = vesselEffects;
+      f.weapon = delveWeapon(f.weapon, P);
+      f.spell = delveSpell(f.spell, vesselEffects);
+      const extra = P.bonusHealth ?? 0;
+      f.maxHp = MAX_HP + extra;
+      const carried = prev.hp > 0 ? prev.hp : Math.round(MAX_HP * (P.reviveShare ?? DELVE.reviveShare));
+      f.hp = Math.min(f.maxHp, carried + extra + (P.entryHeal ?? 0));
+      if (P.fullSpirit) f.spirit = SPIRIT_MAX;
       f.cmd = prev.cmd ?? -1;
     });
     this.world = w;
-    this.phase = 'enter';
+    this.phase = 'reveal';
     this.phaseT = 0;
     this.spawned = false;
     this.wave = 0;
@@ -282,18 +321,21 @@ export class Dungeon {
     out.push({ type: 'room', index: i, boss: R.kind === 'boss' });
   }
 
-  get timeLeft() { return Math.max(0, this.room.limit - this.roomTime); }
+  get timeLeft() { return Math.max(0, this.darkAt - this.roomTime); }
 
   // Monsters of wave w come out of summoning circles.
   spawnWave(w, out) {
     const R = this.room, world = this.world;
-    const list = R.waves[w];
-    if (!list) return;
+    const wave = R.waves[w];
+    if (!wave) return;
+    const extra = world.delveEnemy.extraEnemy;
     if (R.kind === 'boss') {
       this.boss = spawnMonster(world, R.boss, 0, -R.hh * 0.32, 1.4);
+      if (extra) spawnMonster(world, this.D.enemies[0], R.hw * 0.3, -R.hh * 0.2, 1.4);
       out.push({ type: 'bossIntro', who: this.boss.side, boss: R.boss });
       return;
     }
+    const list = extra && wave.length ? [...wave, wave[0]] : wave;
     const rng = world.rng;
     list.forEach((type, k) => {
       const def = ALL[type];
@@ -353,6 +395,16 @@ export class Dungeon {
     if (this.result) return;
     const w = this.world;
     const n = this.vessels.length;
+    if (this.phase === 'reveal') {
+      this.phaseT += DT;
+      if (this.phaseT >= DELVE.reveal) { this.phase = 'enter'; this.phaseT = 0; }
+      return;
+    }
+    if (this.phase === 'fight') {
+      this.roomTime += DT;
+      w.delveCombatTime = this.roomTime;
+      if (w.delveEnemy.lateDamage && this.roomTime >= 25) w.scale.dmg = this.scale.dmg * w.delveEnemy.lateDamage;
+    }
     const fighting = this.phase === 'fight' || this.phase === 'clear';
     if (fighting && w.tick % DECIDE_EVERY === 0) {
       for (let i = 0; i < n; i++) {
@@ -373,10 +425,15 @@ export class Dungeon {
     switch (this.phase) {
       case 'enter':
         if (this.phaseT >= (this.isBoss ? 0.6 : DELVE.enter * 0.5) && !this.spawned) { this.spawned = true; this.spawnWave(0, out); }
-        if (this.phaseT >= (this.isBoss ? DELVE.bossIntro : DELVE.enter)) { this.phase = 'fight'; this.phaseT = 0; out.push({ type: 'begin' }); }
+        if (this.phaseT >= (this.isBoss ? DELVE.bossIntro : DELVE.enter)) {
+          this.phase = 'fight';
+          this.phaseT = 0;
+          w.delveFighting = true;
+          out.push({ type: 'begin' });
+          if (this.darkAt === 0) this.startDark(out);
+        }
         break;
       case 'fight': {
-        this.roomTime += DT;
         const live = liveMonsters(w);
         // A second wave comes when the first is nearly gone.
         if (this.wave + 1 < this.room.waves.length && live.length <= Math.max(1, Math.floor(this.vessels.length / 3))) {
@@ -384,15 +441,7 @@ export class Dungeon {
           this.wave += 1;
           this.spawnWave(this.wave, out);
         }
-        if (!this.dark && this.roomTime >= this.room.limit) {
-          this.experience?.endStretch();
-          // The candles gutter: darkness closes in from the walls.
-          this.dark = true;
-          const R = this.room;
-          w.ring = { from: Math.hypot(R.hw, R.hh), to: 110, start: w.time, end: w.time + 24 };
-          w.borderR = w.ring.from;
-          out.push({ type: 'dark' });
-        }
+        if (!this.dark && this.roomTime >= this.darkAt) this.startDark(out);
         if (!live.length && this.wave + 1 >= this.room.waves.length && w.fighters.some((f) => f.mon)) this.roomClear(out);
         else if (w.fighters.every((f) => f.mon || f.st === 'dead')) this.finish(false, out);
         break;
@@ -409,6 +458,15 @@ export class Dungeon {
     }
   }
 
+  startDark(out) {
+    this.experience?.endStretch();
+    const w = this.world;
+    this.dark = true;
+    w.ring = { from: Math.hypot(this.room.hw, this.room.hh), to: this.darkRadius, start: w.time, end: w.time + this.darkDuration };
+    w.borderR = w.ring.from;
+    out.push({ type: 'dark' });
+  }
+
   // Before minds take over, vessels walk in through the south door.
   walkIn(i) {
     const f = this.world.fighters[i];
@@ -421,7 +479,7 @@ export class Dungeon {
   }
 
   saveVessels() {
-    this.world.fighters.forEach((f, k) => { if (!f.mon) this.vesselState[k] = { hp: f.st === 'dead' ? 0 : f.hp, cmd: f.cmd }; });
+    this.world.fighters.forEach((f, k) => { if (!f.mon) this.vesselState[k] = { hp: f.st === 'dead' ? 0 : Math.min(MAX_HP, f.hp), cmd: f.cmd }; });
   }
 
   roomClear(out) {
@@ -432,13 +490,15 @@ export class Dungeon {
     this.roomsCleared += 1;
     w.ring = null;
     w.borderR = 99999;
+    w.delveFighting = false;
     w.sweep = true; // hearts fly to the party
     w.bolts.length = 0;
     w.strikes = w.strikes.filter((s) => s.trap);
     w.beams.length = 0;
     w.tells.length = 0;
     w.waves.length = 0;
-    for (const f of w.fighters) if (!f.mon && f.st !== 'dead') f.hp = Math.min(f.maxHp, f.hp + DELVE.clearHeal);
+    const heal = DELVE.clearHeal * (w.delveParty.clearHeal ?? 1) * (w.delveEnemy.clearHeal ?? 1);
+    for (const f of w.fighters) if (!f.mon && f.st !== 'dead') f.hp = Math.min(f.maxHp, f.hp + heal);
     const boss = this.isBoss;
     this.xp += boss ? this.rewards.boss + this.rewards.win : this.rewards.room;
     out.push({ type: 'clear', index: this.roomIndex, boss, time: Math.round(this.roomTime) });
@@ -468,6 +528,11 @@ export class Dungeon {
       case 'ko':
         if (e.by >= 0 && e.by < n && e.who >= n) s[e.by].kos += 1;
         if (e.who < n) s[e.who].downs += 1;
+        else {
+          this.world.enemyFallen = true;
+          const heal = this.world.delveEnemy.allyDeathHeal;
+          if (heal) for (const f of liveMonsters(this.world)) f.hp = Math.min(f.maxHp, f.hp + heal);
+        }
         break;
       case 'pickup': if (e.who < n) s[e.who].hearts += 1; break;
     }
@@ -477,7 +542,7 @@ export class Dungeon {
 
   layout() {
     const R = this.room;
-    return { i: this.roomIndex, n: this.roomCount, kind: R.kind, hw: R.hw, hh: R.hh, limit: R.limit, boss: R.boss || null, traps: R.traps, props: R.props.map((p) => ({ ...p })) };
+    return { i: this.roomIndex, n: this.roomCount, kind: R.kind, hw: R.hw, hh: R.hh, limit: this.darkAt, boss: R.boss || null, modifiers: this.modifiers, traps: this.roomTraps, props: R.props.map((p) => ({ ...p })) };
   }
 
   snapshot(withLayout = false) {
@@ -546,7 +611,13 @@ export function dungeonView(snap, vessels, layout, view) {
         const v = vessels[i];
         f = { side: i, team: 0, name: v.name, look: v.look, loadout: v.loadout, weapon: WEAPONS[v.loadout.weapon], spell: SPELLS[v.loadout.spell], cloak: CLOAKS[v.loadout.cloak] || CLOAKS.none };
       }
-      Object.assign(f, { maxHp: MAX_HP, atk: { i: 0, phase: 0, t: 0 }, cast: { phase: 0, t: 0 }, rollDir: { x: 1, y: 0 }, x: a[0], y: a[1], px: a[0], py: a[1] });
+      const effects = MODIFIERS_BY_ID[layout.modifiers?.party]?.effects;
+      if (!mon && effects) {
+        if (f.weapon) f.weapon = delveWeapon(f.weapon, effects);
+        if (f.spell) f.spell = delveSpell(f.spell, effects);
+      }
+      const maxHp = MAX_HP + (mon ? 0 : effects?.bonusHealth ?? 0);
+      Object.assign(f, { maxHp, atk: { i: 0, phase: 0, t: 0 }, cast: { phase: 0, t: 0 }, rollDir: { x: 1, y: 0 }, x: a[0], y: a[1], px: a[0], py: a[1] });
       if (!f.weapon) f.weapon = { reach: 50, arc: 2, combo: [{}] };
       view.fighters[i] = f;
     }

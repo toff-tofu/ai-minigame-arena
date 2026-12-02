@@ -8,9 +8,10 @@ import {
 } from './constants.js';
 import { makeRng } from './rng.js';
 import {
-  freshStatus, weaponRelease, swingDamage, afterSwingHit, afterWhiff, weaponHit, releaseArcanaSpell, updateArcana, tickStatuses, TICK_KINDS,
+  freshStatus, weaponRelease, swingDamage, afterSwingHit, afterWhiff, weaponHit, releaseArcanaSpell, updateArcana, tickStatuses, TICK_KINDS, slow,
 } from './arcana.js';
 import { incomingMul, outgoingMul, afterDamage, onKnockout, cloakTick, spellCostOf, castReady } from './cloaks.js';
+import { delveDamageMul, delveOnHit, delveOnKnockout, delveRegen } from './delve-effects.js';
 import { fieldNorm, fieldPillarsCut, updateField, fieldFor } from './field.js';
 
 const TAU = Math.PI * 2;
@@ -180,6 +181,7 @@ export function applyDamage(world, t, src, dmg, dx, dy, kb, stun, kind) {
   dmg *= kind === 'burn' ? (t.cloak.burnMul ?? 1) : (t.cloak.dmgMul ?? 1);
   if (src && src !== t && kind !== 'burn') dmg *= outgoingMul(world, src, t, kind);
   dmg *= incomingMul(world, t, src, kind);
+  if (t.delve || src?.delve) dmg *= delveDamageMul(world, t, src, kind);
   if (t.mon && world.ext) dmg = world.ext.adjust(world, t, src, dmg, dx, dy, kind);
   if (dmg <= 0) return;
   // The mirror cloak turns a whole blow back on whoever struck.
@@ -189,15 +191,26 @@ export function applyDamage(world, t, src, dmg, dx, dy, kb, stun, kind) {
     applyDamage(world, src, t, dmg, -dx, -dy, kb * 0.5, stun * 0.5, 'mirror');
     return;
   }
+  const hpBefore = t.hp;
   t.hp -= dmg;
+  if (t.delve || src?.delve) {
+    delveOnHit(t, src, Math.min(hpBefore, dmg));
+    if (src?.delve?.hitSlow && src.team !== t.team) slow(t, src.delve.hitSlow, 1.5);
+    if (src && src.team !== t.team) {
+      kb *= src.delve?.push ?? 1;
+      stun *= src.delve?.stagger ?? 1;
+    }
+    if (src !== t) kb *= t.delve?.brace ?? 1;
+  }
   if (kind !== 'burn') t.calmT = 0;
   if (t.flourish && kind !== 'burn') { t.flourish = 0; t.flourishT = 0; }
   t.flash = 0.13;
   const kbm = t.cloak.kbMul ?? 1;
   t.kx += dx * kb * kbm;
   t.ky += dy * kb * kbm;
-  if (stun > 0 && (t.cloak.stunMul ?? 1) > 0) {
-    t.stun = stun * (t.cloak.stunMul ?? 1);
+  const stunMul = (t.cloak.stunMul ?? 1) * (t.delve?.stun ?? 1);
+  if (stun > 0 && stunMul > 0) {
+    t.stun = stun * stunMul;
     if (t.st !== 'dead') { t.st = 'hurt'; t.stT = 0; t.atk.buffered = false; }
   }
   const tick = TICK_KINDS.has(kind);
@@ -206,6 +219,7 @@ export function applyDamage(world, t, src, dmg, dx, dy, kb, stun, kind) {
   afterDamage(world, t, src, dmg, kind);
   if (t.hp <= 0 && onKnockout(world, t)) return;
   if (t.hp <= 0) {
+    if (src?.delve) delveOnKnockout(src, t);
     t.hp = 0;
     t.st = 'dead';
     t.stT = 0;
@@ -368,7 +382,7 @@ function control(world, f, act) {
   if (f.iframes > 0) f.iframes -= dt;
   if (f.flash > 0) f.flash -= dt;
   if (f.st === 'dead') { f.vx = f.vy = 0; return; }
-  f.spirit = Math.min(SPIRIT_MAX, f.spirit + SPIRIT_REGEN * (f.cloak.spiritRegen ?? 1) * (f.spiritBuff ?? 1) * dt);
+  f.spirit = Math.min(SPIRIT_MAX, f.spirit + SPIRIT_REGEN * (f.cloak.spiritRegen ?? 1) * (f.spiritBuff ?? 1) * (f.delve?.spiritRegen ?? 1) * dt);
   f.calmT += dt;
   if (f.swingDrag > 0) f.swingDrag -= dt;
   if (f.cloak.regen && f.calmT > f.cloak.regenAfter && f.hp < f.maxHp) f.hp = Math.min(f.maxHp, f.hp + f.cloak.regen * dt);
@@ -398,7 +412,7 @@ function control(world, f, act) {
 
   // Swinging weighs a vessel down for a moment after the blow, too.
   const drag = f.swingDrag > 0 ? SWING_DRAG : 1;
-  const speed = MOVE_SPEED * f.weapon.moveMul * (f.cloak.speedMul ?? 1) * (f.furySpeed ?? 1) * drag;
+  const speed = MOVE_SPEED * f.weapon.moveMul * (f.cloak.speedMul ?? 1) * (f.furySpeed ?? 1) * (f.delve?.speed ?? 1) * drag;
   let vdx = 0, vdy = 0, steer = true;
 
   switch (f.st) {
@@ -570,7 +584,9 @@ function physics(world) {
     f.px = f.x;
     f.py = f.y;
     // Dungeon mud and traps (slowMul), frost and tethers (arcana.js): walking only, never knockback.
-    const sm = (f.slowMul ?? 1) * (f.rootT > 0 ? 0 : f.slowT > 0 ? f.slowK : 1) * (f.venomN > 0 ? 1 - (f.venomSlow || 0) * f.venomN : 1) * (f.fieldSlow ?? 1);
+    let sm = (f.slowMul ?? 1) * (f.slowT > 0 ? f.slowK : 1) * (f.venomN > 0 ? 1 - (f.venomSlow || 0) * f.venomN : 1) * (f.fieldSlow ?? 1);
+    if (f.delve?.slowResist) sm += (1 - sm) * f.delve.slowResist;
+    if (f.rootT > 0) sm = 0;
     f.x += (f.vx * sm + f.kx) * dt;
     f.y += (f.vy * sm + f.ky) * dt;
     f.kx *= decay;
@@ -710,7 +726,7 @@ function ring(world) {
       f.burnT += DT;
       while (f.burnT >= 0.25 && f.st !== 'dead') {
         f.burnT -= 0.25;
-        applyDamage(world, f, null, world.burnDps * 0.25, 0, 0, 0, 0, 'burn');
+        applyDamage(world, f, null, (world.burnDps * 0.25) * (f.delve?.darkGuard ?? 1), 0, 0, 0, 0, 'burn');
       }
     } else {
       f.burnT = Math.max(0, f.burnT - DT);
@@ -725,6 +741,7 @@ export function step(world, actions) {
   const fs = world.fighters;
   const ext = world.ext;
   for (let i = 0; i < fs.length; i++) {
+    if (world.delveFighting) delveRegen(fs[i]);
     if (fs[i].mon && ext) ext.control(world, fs[i]);
     else control(world, fs[i], actions[i] || {});
   }
