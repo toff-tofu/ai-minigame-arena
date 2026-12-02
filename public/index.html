@@ -280,6 +280,7 @@
                 <button type="button" role="radio" data-mode="duel">Duel</button>
                 <button type="button" role="radio" data-mode="team">Pair fight</button>
                 <button type="button" role="radio" data-mode="ffa">Free-for-All</button>
+                <button type="button" role="radio" data-mode="squad">Squad 3v3</button>
                 <button type="button" role="radio" data-mode="friendly">Friendly Fight</button>
                 <button type="button" role="radio" data-mode="self">Vs. your bot</button>
               </div>
@@ -298,6 +299,11 @@
               </button>
             </div>
             <p class="gate-line" id="gate-line" role="status"></p>
+            <div class="squad-draft" id="squad-draft" hidden>
+              <div class="squad-picked" id="squad-picked" aria-label="Your squad"></div>
+              <p class="fine squad-hint" id="squad-hint"></p>
+              <div class="squad-pool" id="squad-pool" role="group" aria-label="Vessels to draft"></div>
+            </div>
             <div class="gate-invite" id="gate-invite" hidden>
               <div class="ffa-room" id="ffa-room" hidden>
                 <div class="ffa-slots" id="ffa-slots"></div>
@@ -349,6 +355,7 @@
         </div>
         <div class="callout" id="callout" aria-live="polite"></div>
         <p class="target-hint" id="target-hint" role="status"></p>
+        <div class="squad-switch" id="squad-switch" role="radiogroup" aria-label="Vessel you are calling cards for" hidden></div>
         <div class="commands" id="commands" aria-label="Strategy cards"></div>
         <button class="autoplay-btn" id="autoplay-toggle" type="button" aria-pressed="true"><span><span class="autoplay-label">Auto cards</span> <b>on</b></span><small>It calls the cards</small></button>
         <div class="match-exit">
@@ -386,14 +393,6 @@
             <button class="hexa-core" id="dv-go" type="button"><span class="seal-big" id="dv-go-big">Descend</span><span class="seal-small" id="dv-go-small"></span></button>
           </div>
           <p class="gate-line" id="dv-line" role="status"></p>
-          <div class="rivals-row">
-            <span>House rivals in empty seats</span>
-            <div class="stepper">
-              <button class="icon-btn" id="dv-rivals-less" type="button" aria-label="One fewer rival">&minus;</button>
-              <b id="dv-rivals-n">0</b>
-              <button class="icon-btn" id="dv-rivals-more" type="button" aria-label="One more rival">+</button>
-            </div>
-          </div>
           <div class="row party-actions" id="dv-party-actions"></div>
         </section>
         <section class="doors frame" aria-labelledby="dv-doors-title">

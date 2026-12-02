@@ -129,8 +129,11 @@ test('up to six players form a circle and descend together online', async () => 
     });
     const names = ['Ash', 'Briar', 'Cinder', 'Dusk', 'Ember', 'Fen', 'Gloam'];
     const cs = await Promise.all(names.map(client));
-    cs[0].ws.send(JSON.stringify({ t: 'dpCreate', dungeon: 'frost', rivals: 0 }));
+    // An old client still asking for house rivals gets none: only players delve.
+    cs[0].ws.send(JSON.stringify({ t: 'dpCreate', dungeon: 'frost', rivals: 5 }));
     const p = await waitFor(cs[0], (m) => m.t === 'dparty' && m.code);
+    assert.equal(p.bots, undefined);
+    assert.equal(p.members.length, 1);
     for (const c of cs.slice(1)) c.ws.send(JSON.stringify({ t: 'dpJoin', code: p.code }));
     // The seventh is turned away: a circle has six points.
     await waitFor(cs[6], (m) => m.t === 'error' && /six/.test(m.text));
@@ -142,6 +145,7 @@ test('up to six players form a circle and descend together online', async () => 
     cs[0].ws.send(JSON.stringify({ t: 'dpStart' }));
     const starts = await Promise.all(cs.slice(0, 6).map((c) => waitFor(c, (m) => m.t === 'dstart')));
     assert.ok(starts.every((s) => s.vessels.length === 6 && s.dungeon === 'frost'));
+    assert.ok(starts.every((s) => s.vessels.every((v) => !v.bot)), 'no house rival takes a seat');
     assert.deepEqual(starts.map((s) => s.side).sort(), [0, 1, 2, 3, 4, 5]);
     assert.ok(starts[0].snap.L.traps, 'the first snapshot carries the room plan');
     await waitFor(cs[3], (m) => m.t === 'dsnap' && m.s.f.length > 6);

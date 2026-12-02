@@ -2,11 +2,11 @@
 // dungeon, and descend through its rooms to the boss. As everywhere in Relay,
 // the vessels' minds do the fighting; you call strategy cards for your own.
 //
-// A party of just you (and any house rivals you bring) runs here in the page.
+// Only players' vessels descend: house rivals never fill the circle's seats.
+// A party of just you runs here in the page.
 // A party with other players runs on the server, which streams the rooms.
 
 import { MAX_HP, HEARTS, MAX_CARDS, CARD_TARGETS, cardTarget } from '../sim/constants.js';
-import { decodeParams } from '../sim/brain.js';
 import { createWorld } from '../sim/sim.js';
 import { Dungeon, dungeonView, dungeonCardPick, MAX_PARTY, planRun } from '../sim/dungeon.js';
 import { initDungeonWorld, spawnMonster } from '../sim/monsters.js';
@@ -28,13 +28,11 @@ export class DelveScreen {
   constructor(app) {
     this.app = app;
     this.arena = new DungeonArena($('#dv-canvas'), { mine: 0, maxZoom: 1.9 });
-    this.rivals = [];
     this.party = null;
     this.ws = null;
     this.run = null;
     this.mode = null;
     this.combatRoster = new CombatRoster();
-    this.loadRivals();
     $('#dv-leave').addEventListener('click', () => this.leaveRun());
     $('#dv-auto').addEventListener('click', () => this.setAuto(this.s.settings.autoPlay === false));
     const cv = $('#dv-canvas');
@@ -43,27 +41,17 @@ export class DelveScreen {
     cv.addEventListener('click', (e) => this.onGroundClick(e));
     window.addEventListener('keydown', (e) => this.onKey(e));
     $('#dv-go').addEventListener('click', () => this.descend());
-    $('#dv-rivals-less').addEventListener('click', () => this.setRivals((this.party?.rivals ?? this.prefs.rivals) - 1));
-    $('#dv-rivals-more').addEventListener('click', () => this.setRivals((this.party?.rivals ?? this.prefs.rivals) + 1));
     setTimeout(() => this.connect(), 600);
   }
 
   get s() { return this.app.state; }
   get c() { return this.app.character; }
   get prefs() {
-    const d = this.s.settings.delve ||= { dungeon: 'grove', rivals: 2 };
+    const d = this.s.settings.delve ||= { dungeon: 'grove' };
     if (!DUNGEON_BY_ID[d.dungeon]) d.dungeon = 'grove';
     return d;
   }
   unlocked(D) { return this.app.level >= D.level; }
-
-  async loadRivals() {
-    try {
-      const idx = await (await fetch('rivals/index.json')).json();
-      this.rivals = await Promise.all(idx.map(async (r) => ({ ...(await (await fetch(`rivals/${r.file}`)).json()), id: r.id })));
-    } catch { this.rivals = []; }
-    if (this.app.active === 'delve' && !this.run) this.renderLobby();
-  }
 
   // ---------------------------------------------------------------- lobby
 
@@ -83,15 +71,11 @@ export class DelveScreen {
     this.preview();
   }
 
-  // Who would walk in: party members, then house rivals in the empty seats.
+  // Who would walk in: the players on the circle, and nobody else.
   seats() {
     const s = this.c;
     const me = { name: this.app.username, look: s.vessel.look, loadout: s.vessel.loadout, you: true };
-    const people = this.party?.members?.length ? this.party.members : [me];
-    const want = Math.max(0, Math.min(MAX_PARTY - people.length, this.party ? this.party.rivals ?? this.prefs.rivals : this.prefs.rivals));
-    const taken = new Set(people.map((m) => m.name));
-    const bots = this.rivals.filter((r) => !taken.has(r.name)).slice(0, want).map((r) => ({ name: r.name, look: r.look, loadout: r.loadout, bot: true }));
-    return [...people, ...bots];
+    return this.party?.members?.length ? this.party.members : [me];
   }
 
   renderCoven() {
@@ -104,15 +88,12 @@ export class DelveScreen {
       const m = seats[i];
       const pos = `left:${50 + Math.cos(a) * 40}%;top:${50 + Math.sin(a) * 40}%`;
       if (m) {
-        host.append(el('div', { class: `seat${m.you ? ' you' : ''}${m.bot ? ' bot' : ''}`, style: pos, title: m.bot ? `${m.name}, a house rival` : m.you ? 'You' : m.name },
+        host.append(el('div', { class: `seat${m.you ? ' you' : ''}`, style: pos, title: m.you ? 'You' : m.name },
           el('span', { class: 'seat-medal' }, portrait(m.look, m.loadout, 56, 56, { scale: 0.85, feet: -5, weapon: false })),
-          el('b', { text: m.name }), el('small', { text: m.you ? 'You' : m.bot ? 'House rival' : 'Party' })));
+          el('b', { text: m.name }), el('small', { text: m.you ? 'You' : 'Party' })));
       } else {
-        const b = el('button', { type: 'button', class: 'seat empty', style: pos, title: leader ? 'Add a house rival to this seat' : 'An open seat' },
-          el('span', { class: 'seat-medal' }, el('i', { class: 'plus', 'aria-hidden': 'true' })), el('b', { text: 'Open' }), el('small', { text: leader ? 'Add a rival' : 'Waiting' }));
-        b.addEventListener('click', () => leader && this.setRivals((this.party?.rivals ?? this.prefs.rivals) + 1));
-        b.disabled = !leader;
-        host.append(b);
+        host.append(el('div', { class: 'seat empty', style: pos, title: 'An open seat for a friend' },
+          el('span', { class: 'seat-medal' }, el('i', { class: 'plus', 'aria-hidden': 'true' })), el('b', { text: 'Open' }), el('small', { text: 'For a friend' })));
       }
     }
     const n = seats.length;
@@ -122,14 +103,10 @@ export class DelveScreen {
     $('#dv-go-big').textContent = !leader ? 'Ready' : 'Descend';
     $('#dv-go-small').textContent = !leader ? 'Your leader begins' : `${n} ${n === 1 ? 'vessel' : 'vessels'}`;
     $('#dv-code').textContent = this.party?.code ? `Code ${this.party.code}` : '';
-    const rivalsN = this.party?.rivals ?? this.prefs.rivals;
-    $('#dv-rivals-n').textContent = String(Math.min(rivalsN, MAX_PARTY - (this.party?.members?.length || 1)));
-    $('#dv-rivals-less').disabled = !leader || rivalsN <= 0;
-    $('#dv-rivals-more').disabled = !leader || n >= MAX_PARTY;
     const line = $('#dv-line');
     if (!this.c.mind.rounds && !this.c.mind.combat) line.textContent = 'Its mind is fresh. It can learn here or in Train.';
     else if (this.party?.members?.length > 1) line.textContent = `${this.party.members.length} players on the circle. ${leader ? 'You lead: choose the dungeon and descend.' : 'The leader chooses the dungeon.'}`;
-    else line.textContent = 'Share the code to bring up to five friends, or fill the circle with house rivals.';
+    else line.textContent = 'Share the code to bring up to five friends, or descend alone. House rivals do not delve.';
     // Party buttons.
     const act = $('#dv-party-actions');
     act.innerHTML = '';
@@ -139,22 +116,13 @@ export class DelveScreen {
       act.append(leave);
     } else {
       const make = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Invite friends' });
-      make.addEventListener('click', () => this.withServer(() => { this.hello(); this.send({ t: 'dpCreate', dungeon: this.prefs.dungeon, rivals: this.prefs.rivals }); }));
+      make.addEventListener('click', () => this.withServer(() => { this.hello(); this.send({ t: 'dpCreate', dungeon: this.prefs.dungeon }); }));
       const form = el('form', { class: 'row join' });
       const code = el('input', { placeholder: 'Code', maxlength: 4, autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Party code' });
       form.append(code, el('button', { class: 'btn btn-quiet', type: 'submit', text: 'Join' }));
       form.addEventListener('submit', (e) => { e.preventDefault(); if (code.value.trim()) this.withServer(() => { this.hello(); this.send({ t: 'dpJoin', code: code.value }); }); });
       act.append(make, form);
     }
-  }
-
-  setRivals(n) {
-    const max = MAX_PARTY - (this.party?.members?.length || 1);
-    n = Math.max(0, Math.min(max, n));
-    if (this.party) this.send({ t: 'dpSet', rivals: n });
-    else { this.prefs.rivals = n; this.app.save(true); }
-    play('pick');
-    this.renderCoven();
   }
 
   renderDoors() {
@@ -266,7 +234,7 @@ export class DelveScreen {
   withServer(fn) {
     if (this.ws?.readyState === 1) { fn(); return; }
     this.connect();
-    setTimeout(() => { if (this.ws?.readyState === 1) fn(); else toast('Cannot reach the server right now. You can still descend with house rivals.'); }, 700);
+    setTimeout(() => { if (this.ws?.readyState === 1) fn(); else toast('Cannot reach the server right now. You can still descend alone.'); }, 700);
   }
   send(msg) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(msg)); }
   hello() {
@@ -302,10 +270,7 @@ export class DelveScreen {
   startLocal(dungeonId) {
     const s = this.c;
     const me = { ...vesselForFight(s, this.app.username), params: s.mind.params.slice() };
-    const seats = this.seats().filter((m) => m.bot);
-    const bots = seats.map((b) => this.rivals.find((r) => r.name === b.name)).filter(Boolean)
-      .map((r) => ({ name: r.name, look: r.look, loadout: r.loadout, cards: r.cards, rules: r.rules, params: decodeParams(r.params), bot: true })).filter((r) => r.params);
-    const vessels = [me, ...bots];
+    const vessels = [me];
     this.vessels = vessels;
     this.side = 0;
     this.mode = 'local';

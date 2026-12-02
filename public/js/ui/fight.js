@@ -30,7 +30,8 @@ const OLD_ID_KEY = 'relay.id.v1'; // identity from before the game was renamed
 const loadId = () => { try { return JSON.parse(localStorage.getItem(ID_KEY) || localStorage.getItem(OLD_ID_KEY) || 'null') || {}; } catch { return {}; } };
 const saveId = (v) => { try { localStorage.setItem(ID_KEY, JSON.stringify(v)); } catch { /* private mode */ } };
 const clock = (ms) => { const t = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
-const MODE_NAME = { duel: 'duel', team: 'pair fight', ffa: 'free-for-all' };
+const MODE_NAME = { duel: 'duel', team: 'pair fight', ffa: 'free-for-all', squad: 'squad fight' };
+const SQUAD_SIZE = 3;
 
 const lerpAngle = (a, b, k) => {
   let d = (b - a) % (Math.PI * 2);
@@ -50,7 +51,7 @@ export class FightScreen {
       () => this.match?.phase === 'fight' || this.match?.phase === 'sudden',
       () => this.endMatchView());
     this.rivals = [];
-    this.net = { state: 'idle', since: 0, waiting: { duel: 0, team: 0, ffa: 0 }, online: 0, fights: 0, party: null, profile: null, ladder: [] };
+    this.net = { state: 'idle', since: 0, waiting: { duel: 0, team: 0, ffa: 0, squad: 0 }, online: 0, fights: 0, party: null, profile: null, ladder: [] };
     this.loadRivals();
     $('#seal-core').addEventListener('click', () => {
       if (this.gateMode === 'self') this.startSelf();
@@ -66,6 +67,7 @@ export class FightScreen {
         const mode = b.dataset.mode;
         if (mode === this.gateMode) return;
         if (this.inPair && mode === 'duel') { toast('A party of two always fights as a pair. Leave the party to duel alone.'); return; }
+        if (this.inPair && mode === 'squad') { toast('Squad fights are one player a side. Leave the party to draft a squad.'); return; }
         this.gateOverride = MODE_NAME[mode] ? null : mode;
         if (!this.gateOverride) {
           this.s.settings.queueMode = mode;
@@ -78,6 +80,7 @@ export class FightScreen {
         }
         this.status('');
         this.paintGate();
+        this.renderSquad();
         this.renderInvite();
       });
     }
@@ -115,15 +118,15 @@ export class FightScreen {
     if (!this.match || $('#match').hidden || this.matchMode === 'self') return;
     this.pointer = this.groundAt(e);
     if (this.targeting) {
-      const card = this.vessels[this.side].cards[this.targeting.card];
-      this.arena.opts.ghostMark = { ...this.pointer, side: this.side, sigil: card.sigil, name: card.name };
+      const card = this.vessels[this.cs].cards[this.targeting.card];
+      this.arena.opts.ghostMark = { ...this.pointer, side: this.cs, sigil: card.sigil, name: card.name };
     }
   }
 
   onGroundClick(e) {
     if (!this.match || this.match.result || $('#match').hidden || this.matchMode === 'self') return;
     const at = this.groundAt(e);
-    this.manualUntil = performance.now() + 8000;
+    this.holdAutoplay();
     if (this.targeting) {
       const card = this.targeting.card;
       this.stopTargeting();
@@ -132,15 +135,15 @@ export class FightScreen {
     }
     // Clicking the ground while a place card is active moves its marker.
     const cur = this.activeCard();
-    if (cur >= 0 && needsSpot(this.vessels[this.side].cards[cur])) this.command(cur, at);
+    if (cur >= 0 && needsSpot(this.vessels[this.cs].cards[cur])) this.command(cur, at);
   }
 
   startTargeting(card) {
     this.targeting = { card };
     $('#match').classList.add('targeting');
-    const c = this.vessels[this.side].cards[card];
+    const c = this.vessels[this.cs].cards[card];
     $('#target-hint').innerHTML = `Choose where to <b>${c.name}</b>: click the ground. Esc cancels.`;
-    if (this.pointer) this.arena.opts.ghostMark = { ...this.pointer, side: this.side, sigil: c.sigil, name: c.name };
+    if (this.pointer) this.arena.opts.ghostMark = { ...this.pointer, side: this.cs, sigil: c.sigil, name: c.name };
   }
 
   stopTargeting() {
@@ -150,6 +153,14 @@ export class FightScreen {
   }
 
   get s() { return this.app.state; }
+
+  // The seat whose cards you are calling. Only a squad fight lets it differ from your own.
+  get cs() { return this.cmdSide ?? this.side; }
+
+  // Picking a card yourself pauses auto cards, but only for the vessel it drives.
+  holdAutoplay() {
+    if (this.cs === this.side) this.manualUntil = performance.now() + 8000;
+  }
 
   // ---------------------------------------------------------------- auto cards
 
@@ -192,7 +203,7 @@ export class FightScreen {
     if (!d) return;
     const name = d.card < 0 ? 'Usual' : this.vessels[side].cards?.[d.card]?.name;
     if (self) this.match.setCommand(side, d.card, d.x, d.y);
-    else this.command(d.card, d.x !== undefined ? { x: d.x, y: d.y } : null);
+    else this.command(d.card, d.x !== undefined ? { x: d.x, y: d.y } : null, side);
     this.paintAutoPlay(`Called ${name}`);
   }
 
@@ -252,6 +263,7 @@ export class FightScreen {
 
   renderLobby() {
     this.paintGate();
+    this.renderSquad();
     this.renderParty();
     this.renderStanding();
     this.renderLadder();
@@ -263,7 +275,89 @@ export class FightScreen {
 
   get gateMode() {
     const mode = this.s.settings.queueMode || 'duel';
-    return this.gateOverride || (this.inPair && mode !== 'ffa' ? 'team' : mode);
+    return this.gateOverride || (this.inPair && mode !== 'ffa' && mode !== 'squad' ? 'team' : mode);
+  }
+
+  // ---------------------------------------------------------------- squad draft
+
+  // Draft picks are saved as 'slot:<index>' for your own vessels or 'rival:<id>' for house rivals.
+  squadPool() {
+    const own = this.s.slots.map((slot, i) => ({
+      key: `slot:${i}`, slot, name: slot.vessel.name, look: slot.vessel.look, loadout: slot.vessel.loadout,
+      note: slot.mind.rounds ? `${fmt(slot.mind.rounds)} rounds` : 'Fresh mind',
+    }));
+    const house = this.rivals.map((r) => ({ key: `rival:${r.id}`, rival: r, name: r.name, look: r.look, loadout: r.loadout, note: 'House rival' }));
+    return [...own, ...house];
+  }
+
+  squadPicks() {
+    const pool = this.squadPool();
+    const keys = Array.isArray(this.s.settings.squad) ? this.s.settings.squad : [];
+    return [...new Set(keys)].map((k) => pool.find((p) => p.key === k)).filter(Boolean).slice(0, SQUAD_SIZE);
+  }
+
+  setSquad(picks) {
+    this.s.settings.squad = picks.map((p) => p.key);
+    this.app.save(true);
+    if (this.net.state === 'searching' && this.net.queueMode === 'squad') this.cancel();
+    this.renderSquad();
+    this.paintGate();
+  }
+
+  toggleSquad(entry) {
+    const picks = this.squadPicks();
+    const at = picks.findIndex((p) => p.key === entry.key);
+    if (at >= 0) picks.splice(at, 1);
+    else if (picks.length >= SQUAD_SIZE) { toast(`A squad holds ${SQUAD_SIZE}. Remove one first.`); return; }
+    else picks.push(entry);
+    play('pick');
+    this.setSquad(picks);
+  }
+
+  renderSquad() {
+    const host = $('#squad-draft');
+    const live = this.mode === 'online' && this.match && !this.match.result;
+    host.hidden = this.gateMode !== 'squad' || live;
+    if (host.hidden) return;
+    const picks = this.squadPicks();
+    const picked = $('#squad-picked'), pool = $('#squad-pool');
+    picked.innerHTML = '';
+    pool.innerHTML = '';
+    for (let i = 0; i < SQUAD_SIZE; i++) {
+      const p = picks[i];
+      if (!p) {
+        picked.append(el('div', { class: 'party-slot empty' }, el('span', { class: 'plus', 'aria-hidden': 'true' }), el('small', { text: i === 0 ? 'Lead' : 'Open pick' })));
+        continue;
+      }
+      const b = el('button', { type: 'button', class: `party-slot${i === 0 ? ' you' : ''}`, title: `Remove ${p.name} from the squad` },
+        el('span', { class: 'squad-order', text: String(i + 1) }),
+        portrait(p.look, p.loadout, 48, 48, { scale: 0.75, feet: -5 }),
+        el('b', { text: p.name }), el('small', { text: i === 0 ? 'Lead' : p.note }));
+      b.addEventListener('click', () => this.toggleSquad(p));
+      picked.append(b);
+    }
+    $('#squad-hint').textContent = picks.length < SQUAD_SIZE
+      ? `Draft ${SQUAD_SIZE - picks.length} more. Your own vessels bring their training; house rivals fill gaps.`
+      : 'Your first pick leads: you start out calling its cards. Tab switches between your three in the ring.';
+    const section = (label, list) => {
+      if (!list.length) return;
+      pool.append(el('span', { class: 'pool-label', text: label }));
+      for (const p of list) {
+        const on = picks.some((x) => x.key === p.key);
+        const b = el('button', { type: 'button', class: on ? 'on' : '', 'aria-pressed': String(on), title: on ? `Remove ${p.name}` : `Draft ${p.name}` },
+          portrait(p.look, p.loadout, 40, 40, { scale: 0.6, feet: -4 }), el('b', { text: p.name }), el('small', { text: p.note }));
+        b.addEventListener('click', () => this.toggleSquad(p));
+        pool.append(b);
+      }
+    };
+    const all = this.squadPool();
+    section('Your vessels', all.filter((p) => p.slot));
+    section('House rivals', all.filter((p) => p.rival));
+  }
+
+  // What the server needs to field each pick.
+  squadPayload() {
+    return this.squadPicks().map((p) => p.rival ? { rival: p.rival.name } : { ...this.combatRoster.prepare(p.slot), name: p.name });
   }
 
   renderInvite() {
@@ -345,6 +439,13 @@ export class FightScreen {
         const others = Math.max(0, (n.waiting[mode] || 0) - (n.party?.members.length || 1));
         line.textContent = `Looking for a ${MODE_NAME[mode]}. ${others ? `${others} other${others === 1 ? '' : 's'} looking too.` : 'Nobody else is looking yet.'}${Date.now() - n.since > 6000 ? ' If nobody turns up within 20 seconds, a house rival steps in for an unrated fight.' : ''}`;
       }
+    } else if (mode === 'squad') {
+      const short = SQUAD_SIZE - this.squadPicks().length;
+      big.textContent = short > 0 ? 'Draft a squad' : 'Find a fight';
+      small.textContent = short > 0 ? `${short} pick${short === 1 ? '' : 's'} to go` : 'Three against three';
+      line.textContent = short > 0
+        ? `Rated. Draft ${SQUAD_SIZE} vessels below, then face another player's squad.`
+        : `Rated. ${n.waiting.squad || 0} looking for a squad fight.`;
     } else if (mode === 'ffa') {
       big.textContent = 'Find a fight';
       small.textContent = 'Everyone for themselves';
@@ -362,6 +463,10 @@ export class FightScreen {
   }
 
   tickGate() {
+    if (this.app.active === 'fight' && !$('#squad-draft').hidden && this.squadPoolSize !== this.squadPool().length) {
+      this.squadPoolSize = this.squadPool().length;
+      this.renderSquad();
+    }
     if (this.net.state === 'searching' && this.app.active === 'fight') this.paintGate();
   }
 
@@ -460,6 +565,7 @@ export class FightScreen {
       this.rivals = [];
     }
     this.renderRivals();
+    this.renderSquad();
   }
 
   renderRivals() {
@@ -554,7 +660,10 @@ export class FightScreen {
     this.withServer(() => {
       if (this.gateMode !== mode || (this.mode === 'local' && this.match && !this.match.result)) return;
       this.hello();
-      this.send({ t: 'queue', mode });
+      if (mode === 'squad') {
+        if (this.squadPicks().length < SQUAD_SIZE) { toast(`Draft ${SQUAD_SIZE} vessels first.`); return; }
+        this.send({ t: 'queue', mode, squad: this.squadPayload() });
+      } else this.send({ t: 'queue', mode });
       this.net.auto = auto;
       if (!auto) play('pick');
     });
@@ -658,7 +767,7 @@ export class FightScreen {
     $('#commands').hidden = self;
     $('#self-controls-open').hidden = !self;
     this.arena.opts.aimLines = self;
-    this.arena.opts.labels = self;
+    this.arena.opts.labels = self || this.own?.length > 1;
     this.arena.opts.viewShift = 0;
     this.stopTargeting();
     this.resultShown = false;
@@ -669,6 +778,7 @@ export class FightScreen {
     $('#result').hidden = true;
     this.arena.resize();
     this.buildHud();
+    this.buildSquadSwitch();
     if (!self) this.buildCommands();
     this.callout('');
     this.introBeats = [3, 2, 1];
@@ -687,6 +797,9 @@ export class FightScreen {
     this.view = null;
     this.mode = null;
     this.matchMode = null;
+    this.own = null;
+    this.cmdSide = null;
+    $('#squad-switch').hidden = true;
     if (this.net.state === 'fighting') this.net.state = 'idle';
     $('#match').hidden = true;
     $('#lobby').hidden = false;
@@ -724,6 +837,8 @@ export class FightScreen {
   startPractice(vessels, slot, playerAction = null) {
     this.mode = 'local';
     this.side = 0;
+    this.cmdSide = 0;
+    this.own = [0];
     this.vessels = vessels;
     this.planVessels = this.vessels;
     this.rated = false;
@@ -747,6 +862,8 @@ export class FightScreen {
     if (m.mode === 'ffa') this.s.settings.queueMode = 'ffa';
     this.mode = 'online';
     this.side = m.side;
+    this.cmdSide = m.side;
+    this.own = Array.isArray(m.own) && m.own.length ? m.own : [m.side];
     this.matchMode = m.mode;
     this.vessels = m.vessels;
     this.planVessels = m.vessels.map((v) => ({ ...v, params: decodeParams(v.params) }));
@@ -759,6 +876,8 @@ export class FightScreen {
     this.match = { online: true, phase: m.snap.ph, result: null };
     this.combatContext = this.combatRoster.get(m.study);
     this.arena.opts.mine = m.side;
+    // Six vessels are hard to tell apart without their names over them.
+    this.arena.opts.labels = this.own.length > 1;
     this.arena.setArena(m.arena || 'grove');
     this.setCardArt();
     this.arena.setWorld(this.view);
@@ -805,7 +924,14 @@ export class FightScreen {
     if (this.mode !== 'online' || !this.match || this.match.result) return;
     this.net.state = 'idle';
     if (m.profile) this.net.profile = m.profile;
-    this.combatLearned = this.app.learnCombat(this.combatContext, m.lessons);
+    if (Array.isArray(m.squadLessons)) {
+      // Each drafted vessel of yours learns from its own part of the fight.
+      this.combatLearned = false;
+      for (const { study, lessons } of m.squadLessons) {
+        const context = study ? this.combatRoster.get(study) : null;
+        if (context && this.app.learnCombat(context, lessons)) this.combatLearned = true;
+      }
+    } else this.combatLearned = this.app.learnCombat(this.combatContext, m.lessons);
     if (this.sentCharacter !== this.app.character) this.hello();
     if (this.app.active !== 'fight') {
       // It fought while you were elsewhere: tell you, and keep the result for later.
@@ -861,7 +987,7 @@ export class FightScreen {
   buildCommands() {
     const host = $('#commands');
     host.innerHTML = '';
-    const cards = this.vessels[this.side].cards || [];
+    const cards = this.vessels[this.cs].cards || [];
     const all = [{ i: -1, name: 'Usual', sigil: null, key: '0', target: 'none' }, ...cards.slice(0, MAX_CARDS).map((c, i) => ({ i, name: c.name, sigil: c.sigil, target: cardTarget(c), key: String(i + 1) }))];
     const mid = (all.length - 1) / 2;
     all.forEach((c, n) => {
@@ -888,9 +1014,9 @@ export class FightScreen {
   // cursor (keyboard) or wait for a click on the ground.
   pick(i, fromKey) {
     if (!this.match || this.match.result) return;
-    this.manualUntil = performance.now() + 8000;
+    this.holdAutoplay();
     this.paintAutoPlay();
-    const card = this.vessels[this.side].cards?.[i];
+    const card = this.vessels[this.cs].cards?.[i];
     if (i >= 0 && needsSpot(card)) {
       if (fromKey && this.pointer) { this.stopTargeting(); this.command(i, this.pointer); return; }
       if (this.targeting?.card === i) { this.stopTargeting(); return; }
@@ -903,17 +1029,17 @@ export class FightScreen {
   }
 
   activeCard() {
-    return this.view?.fighters[this.side]?.cmd ?? -1;
+    return this.view?.fighters[this.cs]?.cmd ?? -1;
   }
 
-  command(i, at = null) {
+  command(i, at = null, side = this.cs) {
     if (!this.match || this.match.result) return;
-    if (this.mode === 'local') this.match.setCommand(this.side, i, at?.x, at?.y);
+    if (this.mode === 'local') this.match.setCommand(side, i, at?.x, at?.y);
     else {
-      this.send({ t: 'cmd', card: i, x: at?.x, y: at?.y });
-      const f = this.view.fighters[this.side];
+      this.send({ t: 'cmd', card: i, x: at?.x, y: at?.y, ...(side !== this.side && { side }) });
+      const f = this.view.fighters[side];
       f.cmd = i;
-      const t = cardTarget(this.vessels[this.side].cards?.[i]);
+      const t = cardTarget(this.vessels[side].cards?.[i]);
       if (at && t === 'spot') f.mark = { x: at.x, y: at.y };
       else if (i < 0 || t === 'none') f.mark = null;
     }
@@ -933,10 +1059,65 @@ export class FightScreen {
   onKey(e) {
     if (!this.match || $('#match').hidden || this.matchMode === 'self' || e.target.tagName === 'INPUT') return;
     if (e.key === 'Escape' && this.targeting) { this.stopTargeting(); return; }
+    if (e.key === 'Tab' && this.own?.length > 1 && !this.match.result) {
+      e.preventDefault();
+      this.cycleSquad(e.shiftKey ? -1 : 1);
+      return;
+    }
     if (e.key >= '1' && e.key <= '4') {
       const i = +e.key - 1;
-      if (i < (this.vessels[this.side].cards?.length || 0)) this.pick(i, true);
+      if (i < (this.vessels[this.cs].cards?.length || 0)) this.pick(i, true);
     } else if (e.key === '0' || e.key === '`') this.pick(-1, true);
+  }
+
+  // ---------------------------------------------------------------- squad switching
+
+  buildSquadSwitch() {
+    const host = $('#squad-switch');
+    host.innerHTML = '';
+    host.hidden = !(this.own?.length > 1);
+    if (host.hidden) return;
+    this.own.forEach((side, n) => {
+      const v = this.vessels[side];
+      const b = el('button', { type: 'button', role: 'radio', title: `Call cards for ${v.name}` },
+        portrait(v.look, v.loadout, 30, 30, { scale: 0.5, feet: -3, weapon: false }),
+        el('span', { text: v.name }), el('kbd', { text: n === 0 ? 'Lead' : '' }));
+      b.dataset.side = side;
+      b.addEventListener('click', () => this.commandSeat(side));
+      host.append(b);
+    });
+    this.paintSquadSwitch();
+  }
+
+  paintSquadSwitch() {
+    const host = $('#squad-switch');
+    if (host.hidden) return;
+    for (const b of host.children) {
+      const side = +b.dataset.side;
+      const on = side === this.cs;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(on));
+      b.classList.toggle('down', this.view?.fighters[side]?.st === 'dead');
+    }
+  }
+
+  commandSeat(side) {
+    if (!this.own?.includes(side) || side === this.cs) return;
+    this.stopTargeting();
+    this.cmdSide = side;
+    this.buildCommands();
+    this.paintSquadSwitch();
+    play('card');
+  }
+
+  // Tab skips vessels that are already down.
+  cycleSquad(dir) {
+    const own = this.own;
+    const at = own.indexOf(this.cs);
+    for (let k = 1; k <= own.length; k++) {
+      const side = own[(at + dir * k + own.length * k) % own.length];
+      if (this.view?.fighters[side]?.st !== 'dead') { this.commandSeat(side); return; }
+    }
   }
 
   callout(text, red = false) {
@@ -1032,6 +1213,10 @@ export class FightScreen {
       }
     }
     if (!self) this.paintCommands();
+    if (this.own?.length > 1) {
+      this.hudFor.forEach((unit, i) => unit?.classList.toggle('commanded', i === this.cs));
+      this.paintSquadSwitch();
+    }
   }
 
   // Rivals call their own cards, the way a player might.

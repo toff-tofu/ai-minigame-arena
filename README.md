@@ -37,14 +37,15 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 
 **Fight.** One life each, a ring of darkness that starts closing at 30 seconds, and a 120-second limit with sudden death on a tie.
 
-- **The gate** queues you for a **duel**, a **pair fight** (two against two), or a rated **Free-for-All**. Free-for-All starts with at least three players, and invite circles hold up to six. Your Elo changes with the result, and your vessel can learn combat lessons. Select **Friendly Fight** at the gate to share a code for an unrated duel.
+- **The gate** queues you for a **duel**, a **pair fight** (two against two), a **Squad 3v3**, or a rated **Free-for-All**. Free-for-All starts with at least three players, and invite circles hold up to six. Your Elo changes with the result, and your vessel can learn combat lessons. Select **Friendly Fight** at the gate to share a code for an unrated duel.
+- **Squad 3v3.** Draft three vessels at the gate from your own vessel slots, with house rivals to fill gaps, then face another player's squad. Squad fights are rated, and your Elo changes once per fight. Your first pick leads: you call its cards, and **Tab** switches to your other two. A vessel you are not commanding calls its own cards. Each of your drafted vessels learns from its part of the fight.
 - **Vs. your bot.** Select this at the gate to fight your active vessel with the same weapon, spell, and cloak. Review or rebind the controls before starting. Use **WASD** or **arrow keys** to move, aim with the pointer, click to attack, and hold **Shift** while attacking to cast your spell. With **Auto cards** enabled, your bot chooses among its practiced cards. Your vessel can learn from these bouts. They award no XP or record changes.
 - **Parties.** Start a party and share its code so a friend can fight beside you.
 - **Ladder.** Rated fights move an Elo rating with tiers from Ash to Eclipse. Your record, win rate, knockouts, damage per fight and recent fights sit beside the top 25.
 - **Practice.** Fight one of six house rivals. Pick an unlocked arena for practice and training from Moss grove, Bone crypt, Frost hollow, Ember shrine and Witch bog.
 - Press **1** to **4** to call a card and **0** to fight as usual. Cards with a picked spot wait for a click on the ground.
 
-**Delve.** Gather a party of up to six on the summoning circle and descend into a dungeon. Share the circle's code with friends, or fill empty seats with house rivals. As in fights, the minds do the fighting and you call cards for your own vessel.
+**Delve.** Gather a party of up to six on the summoning circle and descend into a dungeon. Share the circle's code with friends or descend alone. House rivals cannot be drafted into a delve. As in fights, the minds do the fighting and you call cards for your own vessel.
 
 - Five dungeons open as you level up: the Hollow Grove (level 1), the Ossuary (3), Rime Hollow (5), the Cinder Shrine (7) and the Drowned Mire (9). Each has six monsters and two bosses, 30 monsters and 10 bosses in all, every one with its own art and attacks.
 - A run is 8 to 10 rooms, then a larger boss room. Monsters summon in on red circles, some rooms send a second wave, and the far door opens once every monster is dead. Rooms have spike plates, flame vents, spinning blades, rune circles, falling icicles, pools and brambles. Traps hurt monsters too. Urns break and sometimes drop a heart.

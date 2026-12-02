@@ -204,7 +204,8 @@ function ladderTop(n = 25) {
 // ---------------------------------------------------------------- players
 
 const clients = new Map(); // id -> client
-const queue = []; // entries: { unit: [clients], mode: 'duel' | 'team' | 'ffa', since }
+const queue = []; // entries: { unit: [clients], mode: 'duel' | 'team' | 'ffa' | 'squad', since }
+const SQUAD_SIZE = 3;
 const rooms = new Map(); // invite code -> { code, mode: 'duel' | 'ffa', members: [clients] }
 const parties = new Map(); // party code -> { code, members: [clients] }
 const matches = new Set();
@@ -247,9 +248,31 @@ function cleanVessel(v) {
   };
 }
 
+// The vessel a seat fights with: a squad's lead fights with its first draft pick.
+const seatVessel = (c) => c.fightVessel || c.vessel;
+
 function publicVessel(c, team) {
-  const v = c.vessel;
-  return { name: v.name, look: v.look, loadout: v.loadout, cards: v.cards, rules: v.rules, rounds: v.rounds, params: v.paramsB64, team, rating: c.profile?.rating ?? START_RATING, pid: c.profile?.id };
+  const v = seatVessel(c), owner = c.owner || c;
+  return { name: v.name, look: v.look, loadout: v.loadout, cards: v.cards, rules: v.rules, rounds: v.rounds, params: v.paramsB64, team, rating: owner.profile?.rating ?? START_RATING, pid: owner.profile?.id };
+}
+
+// A squad's second and third vessels take seats of their own. Like house
+// rivals they call cards on autopilot, but their owner can take over, and they
+// carry no profile, so a squad is rated once, through its owner.
+function makePuppet(owner, vessel) {
+  return { id: nextId++, ws: { open: false, send() {} }, vessel, profile: null, puppet: true, owner, autopilot: new Autopilot(), manualUntil: 0, match: null, side: 0, team: 0, party: null, lastMatch: null };
+}
+
+// Reads a drafted squad: vessels from the player's own slots, or house rivals by name.
+function cleanSquad(list) {
+  if (!Array.isArray(list) || list.length !== SQUAD_SIZE) return null;
+  const squad = [];
+  for (const pick of list) {
+    const v = typeof pick?.rival === 'string' ? rivals.find((r) => r.name === pick.rival) : cleanVessel(pick);
+    if (!v) return null;
+    squad.push(pick?.rival ? { ...v, study: null } : v);
+  }
+  return squad;
 }
 
 // ---------------------------------------------------------------- house rivals
@@ -310,7 +333,7 @@ function leaveRoom(c) {
 }
 
 function waitingCounts() {
-  const w = { duel: 0, team: 0, ffa: 0 };
+  const w = { duel: 0, team: 0, ffa: 0, squad: 0 };
   for (const e of queue) w[e.mode] += e.unit.length;
   return w;
 }
@@ -353,8 +376,21 @@ function leaveParty(c) {
 
 // ---------------------------------------------------------------- matchmaking
 
-function enqueue(c, mode) {
+function enqueue(c, mode, draft) {
   if (!c.vessel || c.match) return;
+  if (mode === 'squad') {
+    if (c.party?.members.length > 1) { send(c, { t: 'error', text: 'Squad fights are one player a side. Leave the party to draft a squad.' }); return; }
+    const squad = cleanSquad(draft);
+    if (!squad) { send(c, { t: 'error', text: `Draft ${SQUAD_SIZE} vessels before looking for a squad fight.` }); return; }
+    c.squad = squad;
+    leaveLastMatches(c);
+    leaveQueue(c);
+    queue.push({ unit: [c], mode, since: Date.now() });
+    send(c, { t: 'queued', mode, since: Date.now() });
+    tryMatch();
+    broadcastOnline();
+    return;
+  }
   const unit = mode === 'ffa' ? [c] : unitOf(c);
   if (mode !== 'ffa' && c.party && c.party.members[0] !== c) { send(c, { t: 'error', text: 'Only the party leader can start looking.' }); return; }
   if (unit.some((m) => !m.vessel || m.match)) { send(c, { t: 'error', text: 'Your partner is still in a fight. Wait for it to end.' }); return; }
@@ -377,18 +413,21 @@ const clash = (a, b) => { const ids = new Set(profileIds(a)); return profileIds(
 function tryMatch() {
   const now = Date.now();
   const allow = (e) => 150 + (now - e.since) / 1000 * 25;
-  const duels = queue.filter((e) => e.mode === 'duel' && e.unit.every((c) => c.ws.open));
-  while (duels.length >= 2) {
-    const a = duels.shift();
-    let best = -1, gap = Infinity;
-    duels.forEach((b, i) => {
-      if (clash(a.unit, b.unit)) return;
-      const g = Math.abs(unitRating(a.unit) - unitRating(b.unit));
-      if (g <= Math.max(allow(a), allow(b)) && g < gap) { gap = g; best = i; }
-    });
-    if (best < 0) continue;
-    const [b] = duels.splice(best, 1);
-    startMatch([a.unit, b.unit], 'duel', [a, b]);
+  // Duels and squad fights are both one player a side.
+  for (const mode of ['duel', 'squad']) {
+    const duels = queue.filter((e) => e.mode === mode && e.unit.every((c) => c.ws.open));
+    while (duels.length >= 2) {
+      const a = duels.shift();
+      let best = -1, gap = Infinity;
+      duels.forEach((b, i) => {
+        if (clash(a.unit, b.unit)) return;
+        const g = Math.abs(unitRating(a.unit) - unitRating(b.unit));
+        if (g <= Math.max(allow(a), allow(b)) && g < gap) { gap = g; best = i; }
+      });
+      if (best < 0) continue;
+      const [b] = duels.splice(best, 1);
+      startMatch([a.unit, b.unit], mode, [a, b]);
+    }
   }
   // Give each queued player their own team. A second tab on the same profile
   // stays in the queue until it can face a different set of players.
@@ -431,7 +470,10 @@ function tryMatch() {
     const names = e.unit.map((c) => c.vessel.name);
     const bot = () => { const b = makeBot(names); names.push(b.vessel.name); return b; };
     if (e.mode === 'duel') startMatch([e.unit, [bot()]], 'duel', [e]);
-    else startMatch([e.unit.length > 1 ? e.unit : [...e.unit, bot()], [bot(), bot()]], 'team', [e]);
+    else if (e.mode === 'squad') {
+      for (const v of e.unit[0].squad) names.push(v.name);
+      startMatch([e.unit, [bot(), bot(), bot()]], 'squad', [e]);
+    } else startMatch([e.unit.length > 1 ? e.unit : [...e.unit, bot()], [bot(), bot()]], 'team', [e]);
   }
 }
 setInterval(tryMatch, 2000);
@@ -439,22 +481,31 @@ setInterval(tryMatch, 2000);
 function startMatch(sides, mode, entries = []) {
   for (const e of entries) { const i = queue.indexOf(e); if (i >= 0) queue.splice(i, 1); }
   const players = [];
-  sides.forEach((unit, team) => unit.forEach((c) => { leaveQueue(c); c.lastMatch = null; c.team = team; players.push(c); }));
+  sides.forEach((unit, team) => unit.forEach((c) => {
+    leaveQueue(c); c.lastMatch = null; c.team = team; players.push(c);
+    // In a squad fight each player brings three vessels: the lead seat plus two puppets.
+    c.fightVessel = mode === 'squad' && c.squad ? c.squad[0] : null;
+    if (c.fightVessel) for (const v of c.squad.slice(1)) { const p = makePuppet(c, v); p.team = team; players.push(p); }
+  }));
   const seed = Math.floor(Math.random() * 2 ** 31);
-  const vessels = players.map((c) => ({ ...c.vessel, team: c.team }));
+  const vessels = players.map((c) => ({ ...seatVessel(c), team: c.team }));
   const learn = vessels.flatMap((v, i) => v.study !== null && !players[i].bot ? [i] : []);
   const match = new Match({ vessels, seed, learn });
   const vsBots = players.some((c) => c.bot);
   const m = { match, players, profiles: players.map((c) => c.profile), mode, vsBots, rated: mode !== 'friendly' && !vsBots, last: performance.now(), sendAcc: 0, events: [], doneAt: 0, rematch: players.map(() => false), id: nextId++ };
   matches.add(m);
   const pub = players.map((c) => publicVessel(c, c.team));
+  players.forEach((c, side) => { c.match = m; c.side = side; });
   players.forEach((c, side) => {
-    c.match = m; c.side = side;
-    send(c, { t: 'start', side, study: vessels[side].study, team: c.team, mode, rated: m.rated, vsBots, seed, arena: ARENAS[seed % ARENAS.length].id, vessels: pub, snap: match.snapshot() });
+    const own = ownSides(m, c);
+    send(c, { t: 'start', side, own, studies: own.map((s) => vessels[s].study), study: vessels[side].study, team: c.team, mode, rated: m.rated, vsBots, seed, arena: ARENAS[seed % ARENAS.length].id, vessels: pub, snap: match.snapshot() });
   });
-  console.log(`[match ${m.id}] ${mode}: ${sides.map((u) => u.map((c) => c.vessel.name).join(' + ')).join(' vs ')}`);
+  console.log(`[match ${m.id}] ${mode}: ${sides.map((u) => u.map((c) => c.squad && mode === 'squad' ? c.squad.map((v) => v.name).join(' + ') : c.vessel.name).join(' + ')).join(' vs ')}`);
   broadcastOnline();
 }
+
+// The seats a player controls: its own, plus its squad's puppets.
+const ownSides = (m, c) => m.players.flatMap((o, i) => (o === c || o.owner === c ? [i] : []));
 
 // Elo on team averages: beating a stronger team moves you further.
 // Beating the same player again and again is worth less each time: rating
@@ -487,8 +538,9 @@ function settle(m, tickTime) {
   if (tickTime < (m.saveRetryAt ?? 0)) return false;
   const { teamIds, teams, vessels } = m.match;
   const ratings = teamIds.map((team) => {
-    const members = m.profiles.filter((_, side) => teams[side] === team);
-    return members.reduce((sum, p) => sum + (p?.rating ?? START_RATING), 0) / members.length;
+    // Puppet seats carry no profile: their owner already speaks for them.
+    const members = m.profiles.filter((p, side) => teams[side] === team && (p || !m.players[side].puppet));
+    return members.reduce((sum, p) => sum + (p?.rating ?? START_RATING), 0) / Math.max(1, members.length);
   });
   // Normalize Elo strengths across all teams. For two teams this gives
   // the usual duel expectation. A draw splits the outcome across the field.
@@ -504,7 +556,8 @@ function settle(m, tickTime) {
     const p = { ...profile, met: { ...profile.met } };
     const opponents = m.profiles.filter((o, i) => o && teams[i] !== team).map((o) => o.id);
     const repeat = recentMeetings(p, opponents, now);
-    const st = r.stats[side];
+    // A squad's stats are the sum of all three of its vessels.
+    const st = ownSides(m, m.players[side]).map((s) => r.stats[s]).reduce((a, b) => ({ kos: (a.kos || 0) + (b.kos || 0), dealt: a.dealt + b.dealt, taken: a.taken + b.taken }));
     const score = r.winner < 0 ? 0.5 : r.winner === team ? 1 : 0;
     const outcome = r.winner < 0 ? 1 / ratings.length : score;
     // Ranked swings are tripled: 120 while a player is new, then 72.
@@ -521,7 +574,9 @@ function settle(m, tickTime) {
     p.taken += Math.round(st.taken);
     if (!m.players[side].account) p.name = vessels[side].name;
     p.look = vessels[side].look;
-    const vs = vessels.filter((v) => v.team !== team).map((v) => v.name);
+    const vs = m.mode === 'squad'
+      ? m.players.filter((o, i) => !o.puppet && teams[i] !== team).map((o) => (o.profile ? profileName(o.profile) : seatVessel(o).name))
+      : vessels.filter((v) => v.team !== team).map((v) => v.name);
     p.history = [{ at: now, mode: m.mode, score, vs, delta, repeat, rating: p.rating, reason: r.reason, time: r.time }, ...p.history].slice(0, 12);
     noteMeetings(p, opponents, now);
     return [{ side, profile, updated: p, delta, repeat }];
@@ -546,8 +601,10 @@ function endMatch(m) {
   for (const c of m.players) {
     if (c.match === m) {
       const lessons = m.match.experience?.lessonsFor(c.side);
+      const own = ownSides(m, c);
+      const squadLessons = own.length > 1 ? own.map((s) => ({ study: m.match.vessels[s].study, lessons: m.match.experience?.lessonsFor(s) || [] })) : undefined;
       const { delta = 0, repeat = 0 } = m.ratingChanges?.[c.side] || {};
-      send(c, { t: 'over', result: m.match.result, lessons, side: c.side, team: c.team, rated: m.rated, delta, repeat, profile: c.profile ? publicProfile(c.profile) : null });
+      send(c, { t: 'over', result: m.match.result, lessons, squadLessons, side: c.side, team: c.team, rated: m.rated, delta, repeat, profile: c.profile ? publicProfile(c.profile) : null });
       c.match = null;
       c.lastMatch = m;
     }
@@ -567,10 +624,11 @@ setInterval(() => {
   for (const m of matches) {
     const dt = Math.min(0.1, (now - m.last) / 1000);
     m.last = now;
-    // House rivals call their cards the way autoplay does.
+    // House rivals and squad puppets call their cards the way autoplay does.
+    // A puppet pauses while its owner is calling its cards by hand.
     const live = m.match.phase === 'fight' || m.match.phase === 'sudden';
     for (const c of m.players) {
-      if (!c.bot || !live) continue;
+      if (!(c.bot || c.puppet) || !live || (c.puppet && now < c.manualUntil)) continue;
       const d = c.autopilot.tick(dt, { src: m.match.world, vessels: m.match.vessels, side: c.side, ring: m.match.world.ring });
       if (d) m.match.setCommand(c.side, d.card, d.x, d.y);
     }
@@ -639,7 +697,7 @@ function leaveLastMatches(...group) {
 // ---------------------------------------------------------------- messages
 
 // Party dungeons (Delve) live in their own module.
-const delve = createDelve({ send, rivals, makeCode });
+const delve = createDelve({ send, makeCode });
 
 function onMessage(c, raw) {
   let msg;
@@ -664,7 +722,7 @@ function onMessage(c, raw) {
       broadcastOnline();
       break;
     }
-    case 'queue': enqueue(c, msg.mode); break;
+    case 'queue': enqueue(c, msg.mode, msg.squad); break;
     case 'ladder':
       send(c, { t: 'ladder', top: ladderTop(), me: c.profile ? publicProfile(c.profile) : null });
       break;
@@ -741,9 +799,20 @@ function onMessage(c, raw) {
       send(c, { t: 'cancelled' });
       broadcastOnline();
       break;
-    case 'cmd':
-      if (c.match) c.match.match.setCommand(c.side, Number(msg.card), Number(msg.x), Number(msg.y));
+    case 'cmd': {
+      const m = c.match;
+      if (!m) break;
+      // Squad players may command any of their own seats.
+      let side = c.side;
+      if (msg.side !== undefined) {
+        const seat = m.players[msg.side];
+        if (!Number.isInteger(msg.side) || !seat || (seat !== c && seat.owner !== c)) break;
+        side = msg.side;
+        if (seat.puppet) seat.manualUntil = performance.now() + 8000;
+      }
+      m.match.setCommand(side, Number(msg.card), Number(msg.x), Number(msg.y));
       break;
+    }
     case 'rematch': {
       const m = c.lastMatch;
       if (!m) return;

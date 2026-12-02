@@ -1,23 +1,20 @@
 // Delve parties on the server: up to six players gather on a summoning circle
-// (a party with a four-letter code), the leader picks a dungeon and how many
-// house rivals fill the empty seats, and the server runs the dungeon and
-// streams it to everyone in the party. Players only send card calls.
+// (a party with a four-letter code), the leader picks a dungeon, and the server
+// runs the dungeon and streams it to everyone in the party. Players only send
+// card calls. House rivals never take a seat: only players' vessels descend.
 
 import { Dungeon, dungeonCardPick, MAX_PARTY } from '../public/js/sim/dungeon.js';
 import { DUNGEON_BY_ID } from '../public/js/sim/bestiary.js';
 
-export function createDelve({ send, rivals, makeCode }) {
+export function createDelve({ send, makeCode }) {
   const parties = new Map(); // code -> party
   const runs = new Set();
 
   function partyState(p) {
-    const taken = new Set(p.members.map((m) => m.vessel?.name));
-    const bots = rivals.filter((r) => !taken.has(r.name)).slice(0, Math.max(0, Math.min(p.rivals, MAX_PARTY - p.members.length)));
     for (const c of p.members) {
       send(c, {
-        t: 'dparty', code: p.code, leader: p.members[0] === c, dungeon: p.dungeon, rivals: p.rivals,
+        t: 'dparty', code: p.code, leader: p.members[0] === c, dungeon: p.dungeon,
         members: p.members.map((m) => ({ name: m.vessel?.name || 'Vessel', look: m.vessel?.look, loadout: m.vessel?.loadout, you: m === c })),
-        bots: bots.map((b) => b.name),
       });
     }
   }
@@ -35,9 +32,7 @@ export function createDelve({ send, rivals, makeCode }) {
   function start(p) {
     const D = DUNGEON_BY_ID[p.dungeon] || DUNGEON_BY_ID.grove;
     const humans = p.members.filter((c) => c.vessel);
-    const taken = new Set(humans.map((c) => c.vessel.name));
-    const bots = rivals.filter((r) => !taken.has(r.name)).slice(0, Math.max(0, Math.min(p.rivals, MAX_PARTY - humans.length)));
-    const vessels = [...humans.map((c) => c.vessel), ...bots.map((b) => ({ ...b, bot: true }))];
+    const vessels = humans.map((c) => c.vessel);
     const seed = Math.floor(Math.random() * 2 ** 31);
     const learn = vessels.flatMap((v, i) => v.study !== null && !v.bot ? [i] : []);
     const dungeon = new Dungeon({ vessels, dungeon: D.id, seed, learn });
@@ -107,7 +102,7 @@ export function createDelve({ send, rivals, makeCode }) {
         if (!c.vessel) return true;
         leave(c);
         const code = makeCode(parties);
-        const p = { code, members: [c], dungeon: DUNGEON_BY_ID[msg.dungeon] ? msg.dungeon : 'grove', rivals: Math.max(0, Math.min(MAX_PARTY - 1, Number(msg.rivals) || 0)) };
+        const p = { code, members: [c], dungeon: DUNGEON_BY_ID[msg.dungeon] ? msg.dungeon : 'grove' };
         parties.set(code, p);
         c.dparty = p;
         partyState(p);
@@ -123,7 +118,6 @@ export function createDelve({ send, rivals, makeCode }) {
         leave(c);
         p.members.push(c);
         c.dparty = p;
-        p.rivals = Math.min(p.rivals, MAX_PARTY - p.members.length);
         for (const m of p.members) if (m !== c) send(m, { t: 'note', text: `${c.vessel.name} joined the circle.` });
         partyState(p);
         return true;
@@ -133,7 +127,6 @@ export function createDelve({ send, rivals, makeCode }) {
         const p = c.dparty;
         if (!p || p.members[0] !== c) return true;
         if (DUNGEON_BY_ID[msg.dungeon]) p.dungeon = msg.dungeon;
-        if (msg.rivals !== undefined) p.rivals = Math.max(0, Math.min(MAX_PARTY - p.members.length, Number(msg.rivals) || 0));
         partyState(p);
         return true;
       }

@@ -164,6 +164,75 @@ test('two players can find each other and fight online', async () => {
   }
 });
 
+test('two drafted squads fight three against three and each player is rated once', { timeout: 15_000 }, async () => {
+  const port = 4300 + Math.floor(Math.random() * 500);
+  const data = mkdtempSync(join(tmpdir(), 'skirry-'));
+  const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', SKIRRY_DATA: data }, stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    await new Promise((resolve, reject) => {
+      server.stdout.on('data', (d) => { if (String(d).includes('running')) resolve(); });
+      server.on('exit', () => reject(new Error('server exited')));
+      setTimeout(() => reject(new Error('server did not start')), 5000);
+    });
+    const rivalFile = JSON.parse(readFileSync(new URL('../public/rivals/index.json', import.meta.url), 'utf8'))[0].file;
+    const rivalName = JSON.parse(readFileSync(new URL(`../public/rivals/${rivalFile}`, import.meta.url), 'utf8')).name;
+    const vessel = (name, seed) => ({ name, look: {}, loadout: { weapon: 'dagger', spell: 'dash', cloak: 'moth' }, cards: [{ name: 'Press', sigil: 'fang' }], params: encodeParams(createMind(makeRng(seed))), rounds: 10, study: seed });
+    const client = () => new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+      const seen = [];
+      ws.onmessage = (e) => { seen.push(JSON.parse(e.data)); };
+      ws.onopen = () => resolve({ ws, seen });
+      ws.onerror = reject;
+    });
+    const waitFor = (c, pick) => new Promise((resolve, reject) => {
+      const iv = setInterval(() => { const m = c.seen.find(pick); if (m) { clearInterval(iv); resolve(m); } }, 20);
+      setTimeout(() => { clearInterval(iv); reject(new Error('timed out')); }, 5000);
+    });
+    const a = await client(), b = await client();
+    a.ws.send(JSON.stringify({ t: 'hello', vessel: vessel('Ana', 1) }));
+    b.ws.send(JSON.stringify({ t: 'hello', vessel: vessel('Bo', 2) }));
+    // Too small a squad is turned away.
+    a.ws.send(JSON.stringify({ t: 'queue', mode: 'squad', squad: [vessel('A1', 11)] }));
+    await waitFor(a, (m) => m.t === 'error');
+    a.ws.send(JSON.stringify({ t: 'queue', mode: 'squad', squad: [vessel('A1', 11), vessel('A2', 12), { rival: rivalName }] }));
+    b.ws.send(JSON.stringify({ t: 'queue', mode: 'squad', squad: [vessel('B1', 21), vessel('B2', 22), vessel('B3', 23)] }));
+    const startA = await waitFor(a, (m) => m.t === 'start');
+    const startB = await waitFor(b, (m) => m.t === 'start');
+    assert.equal(startA.mode, 'squad');
+    assert.equal(startA.vessels.length, 6);
+    assert.deepEqual(startA.vessels.map((v) => v.team).sort(), [0, 0, 0, 1, 1, 1]);
+    assert.equal(startA.own.length, 3);
+    assert.deepEqual(startA.own.map((s) => startA.vessels[s].name), ['A1', 'A2', rivalName]);
+    assert.deepEqual(startA.studies, [11, 12, null], 'drafted house rivals do not learn');
+    assert.ok(startA.rated);
+    assert.ok(!startA.own.some((s) => startB.own.includes(s)));
+    // A player may call cards for its own puppets, never for the other squad.
+    const mine = startA.own[1], theirs = startB.own[1];
+    a.ws.send(JSON.stringify({ t: 'cmd', card: 0, side: mine }));
+    a.ws.send(JSON.stringify({ t: 'cmd', card: 0, side: theirs }));
+    const snap = await waitFor(b, (m) => m.t === 'snap' && m.s.f[mine][11] === 0);
+    assert.equal(snap.s.f.length, 6);
+    assert.equal(snap.s.f[theirs][11], -1);
+    // Leaving finishes the fight at once; it still counts once per player.
+    a.ws.close();
+    b.ws.close();
+    let ladder = {};
+    for (let i = 0; i < 100 && Object.values(ladder).filter((p) => p.fights).length < 2; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      try { ladder = JSON.parse(readFileSync(join(data, 'ladder.json'), 'utf8')); } catch { /* not written yet */ }
+    }
+    const rated = Object.values(ladder).filter((p) => p.fights);
+    assert.equal(rated.length, 2);
+    for (const p of rated) {
+      assert.equal(p.fights, 1);
+      assert.equal(p.history[0].mode, 'squad');
+      assert.equal(p.history[0].vs.length, 1, 'the history names the other player, not its three vessels');
+    }
+  } finally {
+    server.kill();
+  }
+});
+
 test('a Railway redeploy keeps the latest Elo and match history on its volume', { timeout: 10_000 }, async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'skirry-redeploy-'));
   const volume = join(root, 'volume');

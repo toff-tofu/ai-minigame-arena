@@ -982,12 +982,9 @@ details > * + * { margin-top: 10px; }
 .seat small { font-size: 11px; color: var(--muted); line-height: 1; }
 .seat.you .seat-medal { box-shadow: inset 0 0 0 3px #1b1321, 0 0 0 2px var(--candle), 0 0 18px rgba(240, 178, 58, 0.45); }
 .seat.you b { color: var(--candle); }
-.seat.bot .seat-medal { box-shadow: inset 0 0 0 3px #1b1321, 0 0 0 1.5px rgba(196, 38, 61, 0.7); }
 .seat.empty .seat-medal { background: rgba(20, 12, 26, 0.65); box-shadow: inset 0 0 0 1.5px var(--line-strong); }
 .seat.empty b { color: var(--muted); font-weight: 500; }
-.seat.empty { cursor: pointer; }
-.seat.empty:not(:disabled):hover .seat-medal { box-shadow: inset 0 0 0 1.5px var(--bone-dim), 0 0 14px rgba(234, 215, 178, 0.2); }
-.seat.empty:disabled { cursor: default; }
+.seat.empty { cursor: default; }
 .seat .plus { width: 22px; height: 22px; position: relative; }
 .seat .plus::before, .seat .plus::after { content: ''; position: absolute; left: 50%; top: 50%; width: 14px; height: 1.6px; background: var(--bone-dim); transform: translate(-50%, -50%); }
 .seat .plus::after { transform: translate(-50%, -50%) rotate(90deg); }
@@ -1002,7 +999,6 @@ details > * + * { margin-top: 10px; }
 .hexa-core .seal-small { font-size: 11.5px; font-weight: 700; color: #ffd8dc; }
 .hexa-core:hover { transform: scale(1.05); box-shadow: 0 0 0 3px #2a1018, 0 0 0 5px rgba(255, 180, 190, 0.85), 0 0 56px rgba(196, 38, 61, 0.6), inset 0 -8px 16px rgba(60, 8, 20, 0.5); }
 .hexa-core:disabled { cursor: default; filter: saturate(0.4) brightness(0.75); transform: none; }
-.rivals-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; font-size: 14px; color: var(--bone-dim); }
 .stepper { display: flex; align-items: center; gap: 8px; }
 .stepper b { font: 700 22px/1 var(--display); min-width: 1.2em; text-align: center; }
 .stepper .icon-btn { font: 700 18px/1 var(--body); }
@@ -1108,3 +1104,36 @@ details > * + * { margin-top: 10px; }
 .hud-side.crowd .hud-name { font-size: 15px; }
 .hud-side.crowd .hearts svg { width: 12px; height: 11px; }
 .hud-side.crowd .hud-card { display: none; }
+
+/* Squad 3v3: drafting three vessels at the gate, and switching between them in the ring. */
+.squad-draft { display: grid; gap: 10px; width: 100%; }
+.squad-picked { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.squad-picked .party-slot { padding: 8px 6px; position: relative; }
+.squad-picked .party-slot b { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.squad-picked .party-slot.empty { min-height: 104px; opacity: 0.6; }
+.squad-picked button.party-slot { cursor: pointer; border: 0; color: inherit; font: inherit; }
+.squad-picked button.party-slot:hover { box-shadow: inset 0 0 0 1.5px var(--blood); }
+.squad-order { position: absolute; left: 8px; top: 6px; font: 700 13px/1 var(--display); color: var(--candle); }
+.squad-hint { text-align: center; margin: 0; }
+.squad-pool { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 2px; }
+.squad-pool button {
+  display: grid; justify-items: center; gap: 1px; width: 78px; padding: 6px 4px; border: 0; border-radius: 8px; cursor: pointer;
+  background: rgba(20, 12, 26, 0.55); box-shadow: inset 0 0 0 1px var(--line); color: var(--bone-dim); font: inherit;
+}
+.squad-pool button:hover { color: var(--bone); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.squad-pool button.on { color: var(--wisp); box-shadow: inset 0 0 0 1.5px rgba(143, 227, 196, 0.7); background: rgba(143, 227, 196, 0.08); }
+.squad-pool button b { font-size: 12.5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.squad-pool button small { font-size: 11px; color: var(--muted); }
+.squad-pool .pool-label { width: 100%; text-align: center; font-size: 12px; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; margin-top: 4px; }
+
+.squad-switch { position: absolute; left: 50%; bottom: 186px; transform: translateX(-50%); display: flex; gap: 6px; pointer-events: auto; }
+.squad-switch button {
+  display: flex; align-items: center; gap: 6px; padding: 3px 10px 3px 3px; border: 0; border-radius: 999px; cursor: pointer;
+  background: rgba(20, 12, 26, 0.8); box-shadow: inset 0 0 0 1px var(--line); color: var(--bone-dim); font: 600 13px/1 var(--body, inherit);
+}
+.squad-switch button canvas { width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle at 50% 40%, #3b5246, #1b1321); }
+.squad-switch button.on { color: var(--candle); box-shadow: inset 0 0 0 1.5px var(--candle); }
+.squad-switch button.down { opacity: 0.4; filter: grayscale(0.8); }
+.squad-switch kbd { font-size: 10px; color: var(--muted); }
+.hud-unit.commanded .hud-portrait { box-shadow: inset 0 0 0 3px #1b1321, 0 0 0 3px var(--candle), 0 0 14px rgba(240, 178, 58, 0.6); }
+@media (max-width: 720px) { .squad-switch { bottom: 204px; } .squad-switch button span { display: none; } }
