@@ -99,6 +99,7 @@ export function makePartner(kind, rng, mirrorParams, mirrorRules = null, rival =
 // mind learns to follow the marker rather than memorise a place.
 // `hold` forces one card (or -1 for none). `ghost` (a card index) works out
 // that card's markers without telling the mind, to measure where it would go anyway.
+// `cardsOnly` keeps one of the selected cards active throughout training.
 function randomMark(rng) {
   const a = rng.range(0, Math.PI * 2), r = Math.sqrt(rng.next()) * 330;
   return { x: Math.cos(a) * r, y: Math.sin(a) * r };
@@ -120,12 +121,13 @@ function segmentsFor(rng, cmd, duration, places, ghost = -1) {
   segs[segs.length - 1].until = Infinity;
   return segs;
 }
-export function makeSchedule(rng, rotation, duration, hold, places = [], ghost = -1) {
+export function makeSchedule(rng, rotation, duration, hold, places = [], ghost = -1, cardsOnly = false) {
   if (ghost >= 0) return segmentsFor(rng, -1, duration, places, ghost);
   if (hold !== undefined) return segmentsFor(rng, hold, duration, places);
   if (!rotation.length) return [{ until: Infinity, cmd: -1 }];
+  if (cardsOnly && rotation.length === 1) return segmentsFor(rng, rotation[0], duration, places);
   if (rng.next() < 0.5) {
-    const r = rng.int(rotation.length + 1);
+    const r = rng.int(rotation.length + (cardsOnly ? 0 : 1));
     return segmentsFor(rng, r === rotation.length ? -1 : rotation[r], duration, places);
   }
   const segs = [];
@@ -133,7 +135,7 @@ export function makeSchedule(rng, rotation, duration, hold, places = [], ghost =
   while (t < duration) {
     const len = rng.range(3, 6);
     let cmd = -1;
-    if (rng.next() < 0.75) cmd = rotation[rng.int(rotation.length)];
+    if (cardsOnly || rng.next() < 0.75) cmd = rotation[rng.int(rotation.length)];
     const target = targetOf(places, cmd);
     segs.push({ until: t + len, cmd, target, mark: target === 'spot' ? randomMark(rng) : null });
     t += len;
@@ -165,7 +167,7 @@ export function scheduleFollower(schedule) {
  *   profiles: [freePraise, card1Praise, ...], rotation: [card indexes practiced],
  *   seed, duration, ring: bool, trace: bool,
  *   places: [target id per card, or null], rules: [strict rules per head], schedule (optional precomputed),
- *   hold (optional single card), ghost (card index whose markers are measured but hidden)
+ *   hold (optional single card), ghost (card index whose markers are measured but hidden), cardsOnly
  * }
  */
 export function runEpisode(cfg) {
@@ -182,8 +184,9 @@ export function runEpisode(cfg) {
   const me = mindController(cfg.params, cfg.rules || null);
   const partner = makePartner(cfg.partner, makeRng(rng.seed()), cfg.mirrorParams || cfg.params, cfg.rules || null, cfg.rival);
   const places = cfg.places || [];
-  const schedule = cfg.schedule || makeSchedule(rng, cfg.rotation || [], duration, cfg.hold, places, cfg.ghost ?? -1);
-  const partnerSchedule = cfg.partner === 'mirror' ? makeSchedule(rng, cfg.rotation || [], duration, undefined, places) : null;
+  const schedule = cfg.schedule || makeSchedule(rng, cfg.rotation || [], duration, cfg.hold, places, cfg.ghost ?? -1, cfg.cardsOnly);
+  const partnerSchedule = cfg.partner === 'mirror'
+    ? makeSchedule(rng, cfg.rotation || [], duration, undefined, places, -1, cfg.cardsOnly) : null;
   const follow = scheduleFollower(schedule);
   const followP = partnerSchedule ? scheduleFollower(partnerSchedule) : null;
   let seg = schedule[0], point = null;

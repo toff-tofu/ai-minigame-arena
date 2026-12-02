@@ -418,6 +418,7 @@ export const CARD_TARGETS = [
 export const TARGET_IDS = CARD_TARGETS.map((t) => t.id);
 export const cardTarget = (c) => (c && TARGET_IDS.includes(c.target) ? c.target : c?.place ? 'spot' : 'none');
 
+export const USUAL_CARD = { name: 'Usual', sigil: 'usual', target: 'none' };
 export const CARD_SIGILS = ['fang', 'eye', 'star', 'moon', 'pin', 'flame', 'knot'];
 const P = (o) => ({ ...ZERO, hit: 1, spell: 1, hurt: 1, face: 1, inside: 1.5, win: 1, care: 0.5, ...o });
 export const CARD_TEMPLATES = [

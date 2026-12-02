@@ -1435,7 +1435,9 @@ export function drawSigil(ctx, sigil, s, color = BONE) {
   ctx.beginPath(); ctx.arc(0, 0, 29, 0, TAU); ctx.stroke();
   for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2; ctx.beginPath(); ctx.arc(Math.cos(a) * 29, Math.sin(a) * 29, 1.6, 0, TAU); ctx.fill(); }
   ctx.restore();
-  if (sigil === 'fang') {
+  if (sigil === 'usual') {
+    ctx.beginPath(); ctx.arc(0, 0, 6, 0, TAU); ctx.fill();
+  } else if (sigil === 'fang') {
     ctx.beginPath(); ctx.moveTo(-22, -14); ctx.quadraticCurveTo(0, -24, 22, -14); ctx.stroke();
     for (const sx of [-1, 1]) {
       ctx.beginPath(); ctx.moveTo(sx * 15, -16); ctx.bezierCurveTo(sx * 15, 0, sx * 9, 12, sx * 3, 21); ctx.bezierCurveTo(sx * 6, 6, sx * 5, -4, sx * 4, -18); ctx.closePath(); ctx.fill();

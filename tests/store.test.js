@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { freshVessel, loadState, resetMind, saveState, SAVE_KEY, vesselForFight } from '../public/js/store.js';
+import { freshVessel, loadState, removeCard, resetMind, saveState, SAVE_KEY, vesselForFight } from '../public/js/store.js';
 import { encodeParams } from '../public/js/sim/brain.js';
 
 function browserSave(t, initial = null) {
@@ -33,6 +33,7 @@ test('each vessel slot round-trips its own build, mind and training', (t) => {
   first.praise.hit = 0;
   first.rules.swing = 'never';
   first.training.partners.push('mirror');
+  first.training.selectedCards = [-1, 0, 2];
   first.training.settings.ring = !second.training.settings.ring;
   first.training.arena = 'crypt';
   first.training.pace = 'watch';
@@ -60,6 +61,17 @@ test('each vessel slot round-trips its own build, mind and training', (t) => {
   assert.equal(restored.slots[1].mind.rounds, 0);
 });
 
+test('removing a card preserves the other training picks', () => {
+  const vessel = freshVessel();
+  vessel.training.selectedCards = [-1, 0, 2];
+  const last = vessel.cards[2];
+  removeCard(vessel, 0);
+  assert.deepEqual(vessel.training.selectedCards, [-1, 1]);
+  assert.equal(vessel.cards[1], last);
+  removeCard(vessel, 1);
+  assert.deepEqual(vessel.training.selectedCards, [-1]);
+});
+
 test('a legacy save keeps its current vessel and converts its personal echoes once', (t) => {
   const original = freshVessel();
   const params = encodeParams(original.mind.params);
@@ -85,6 +97,7 @@ test('a legacy save keeps its current vessel and converts its personal echoes on
   assert.equal(current.mind.rounds, 32);
   assert.equal(current.training.arena, 'crypt');
   assert.deepEqual(current.training.partners, ['wander']);
+  assert.deepEqual(current.training.selectedCards, []);
   assert.equal(past.vessel.name, 'Old Vessel');
   assert.equal(past.vessel.look.kind, 'fox');
   assert.equal(past.vessel.loadout.weapon, 'dagger');

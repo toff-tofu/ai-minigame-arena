@@ -2,7 +2,7 @@
 // that show what the mind is doing and how it is changing.
 
 import {
-  DT, DECIDE_EVERY, ARENA_R, PRAISE, PRAISE_GROUPS, PRAISE_MAX, GOALS, RULES, CARD_TARGETS, CARD_TEMPLATES, CARD_SIGILS,
+  DT, DECIDE_EVERY, ARENA_R, PRAISE, PRAISE_GROUPS, PRAISE_MAX, GOALS, RULES, CARD_TARGETS, CARD_TEMPLATES, CARD_SIGILS, USUAL_CARD,
   MAX_CARDS, DEFAULT_PRAISE, TRAIN_HP, hasRules,
 } from '../sim/constants.js';
 import { createWorld, step } from '../sim/sim.js';
@@ -206,16 +206,55 @@ export class TrainScreen {
     if (rivals.length) $('#partners-note').textContent += ` Rivals are foes you kept after a fight (${rivals.length} of ${MAX_SPARRING}).`;
   }
 
+  buildTrainingCards() {
+    const s = this.s;
+    const host = $('#training-cards');
+    const options = { w: 42, h: 60, role: 'checkbox', accent: CANDLE };
+    const select = (indices) => {
+      s.training.selectedCards = indices;
+      const cycleSelected = indices.length === 0;
+      if ((cycle.getAttribute('aria-checked') === 'true') !== cycleSelected) cycle.setSelected(cycleSelected);
+      buttons.forEach((button, i) => {
+        const selected = indices.includes(i - 1);
+        if ((button.getAttribute('aria-checked') === 'true') !== selected) button.setSelected(selected);
+      });
+      this.refreshCardPractice();
+      this.app.save();
+    };
+    const cycle = tarotButton({
+      ...options, label: 'Cycle all', title: 'Rotate through Usual and every card in the Playbook',
+      selected: !s.training.selectedCards.length, art: (ctx, size) => drawSigil(ctx, 'knot', size, CANDLE),
+      onClick: () => { if (s.training.selectedCards.length) select([]); },
+    });
+    const buttons = [USUAL_CARD, ...s.cards].map((card, i) => {
+      const index = i - 1;
+      return tarotButton({
+        ...options, label: card.name, title: `Train ${card.name}`, selected: s.training.selectedCards.includes(index),
+        art: (ctx, size) => drawSigil(ctx, card.sigil, size, WISP),
+        onClick: () => {
+          const indices = s.training.selectedCards;
+          select(indices.includes(index) ? indices.filter((i) => i !== index) : [...indices, index]);
+        },
+      });
+    });
+    host.replaceChildren(cycle, ...buttons);
+  }
+
+  refreshCardPractice() {
+    this.s.lastObey = null;
+    if (this.tab === 'cards') this.renderObey();
+    if (this.active) this.startBout();
+  }
+
   buildPraise() {
     const s = this.s;
     const tabs = $('#praise-tabs');
     tabs.innerHTML = '';
     if (this.praiseTab > s.cards.length) this.praiseTab = 0;
-    const entries = [{ name: 'Usual', sigil: null }, ...s.cards];
+    const entries = [USUAL_CARD, ...s.cards];
     entries.forEach((c, i) => {
       const b = el('button', { type: 'button', role: 'tab', 'aria-selected': String(i === this.praiseTab) });
-      if (c.sigil) b.append(iconCanvas(18, 18, (ctx) => { ctx.translate(9, 9); drawSigil(ctx, c.sigil, 18, WISP); }));
-      else b.append(iconCanvas(18, 18, (ctx) => { ctx.fillStyle = BONE; ctx.beginPath(); ctx.arc(9, 9, 3, 0, Math.PI * 2); ctx.fill(); }));
+      b.append(iconCanvas(18, 18, (ctx) => { ctx.translate(9, 9); drawSigil(ctx, c.sigil, 18, WISP); }));
       b.append(c.name);
       b.addEventListener('click', () => { this.praiseTab = i; this.buildPraise(); });
       tabs.append(b);
@@ -224,7 +263,7 @@ export class TrainScreen {
     const profile = card ? card.praise : s.praise;
     const marked = hasTarget(card);
     $('#praise-note').textContent = !card
-      ? 'How it is judged when no card is active. Pick a goal to start from, then fine-tune. Only the balance between sliders matters; set one to off to stop rewarding it.'
+      ? 'How it is judged while playing Usual, its default card. Pick a goal to start from, then fine-tune. Only the balance between sliders matters.'
       : marked
         ? `While ${card.name} is active it is judged by these instead. In training its marker goes to ${CARD_TARGETS.find((t) => t.id === card.target).name.toLowerCase()}, so it learns to use it in a fight.`
         : `While ${card.name} is active it is judged by these instead.`;
@@ -311,6 +350,21 @@ export class TrainScreen {
     const s = this.s;
     const host = $('#playbook');
     host.innerHTML = '';
+    this.buildTrainingCards();
+    const editProfile = (index) => {
+      this.praiseTab = index;
+      this.buildPraise();
+      const tabs = $('#praise-tabs');
+      tabs.closest('details').open = true;
+      tabs.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+    const usualRules = ruleText(s.rules);
+    host.append(el('div', { class: 'pcard' },
+      iconCanvas(40, 40, (ctx) => { ctx.translate(20, 20); drawSigil(ctx, USUAL_CARD.sigil, 34, WISP); }),
+      el('span', { class: 'pcard-name', text: USUAL_CARD.name }), el('span', { class: 'key', text: '0' }),
+      el('p', { class: 'pcard-rules', text: usualRules.length ? `Rules: ${usualRules.join(', ')}` : 'No strict rules' }),
+      el('div', { class: 'pcard-meta' }, el('button', { type: 'button', class: 'link', text: 'Goals and rules', onclick: () => editProfile(0) })),
+    ));
     s.cards.forEach((c, i) => {
       const sig = el('button', { type: 'button', class: 'pcard-sigil', title: 'Change the sigil', 'aria-label': `Change sigil for ${c.name}` },
         iconCanvas(40, 40, (ctx) => { ctx.fillStyle = '#2a1f33'; ctx.beginPath(); ctx.arc(20, 20, 19, 0, Math.PI * 2); ctx.fill(); ctx.translate(20, 20); drawSigil(ctx, c.sigil, 34, WISP); }));
@@ -319,9 +373,7 @@ export class TrainScreen {
         this.buildPlaybook(); this.buildPraise(); this.app.save(true);
       });
       const name = el('input', { type: 'text', value: c.name, maxlength: 14, 'aria-label': `Card ${i + 1} name` });
-      name.addEventListener('change', () => { c.name = name.value.trim().slice(0, 14) || `Card ${i + 1}`; this.buildPraise(); this.app.save(true); });
-      const practice = el('input', { type: 'checkbox', checked: c.practice ? true : undefined });
-      practice.addEventListener('change', () => { c.practice = practice.checked; this.app.save(true); });
+      name.addEventListener('change', () => { c.name = name.value.trim().slice(0, 14) || `Card ${i + 1}`; this.buildTrainingCards(); this.buildPraise(); this.app.save(true); });
       const target = el('select', { 'aria-label': `Marker for ${c.name}` });
       for (const t of CARD_TARGETS) target.append(el('option', { value: t.id, text: t.name, selected: c.target === t.id ? true : undefined }));
       target.addEventListener('change', () => {
@@ -332,13 +384,13 @@ export class TrainScreen {
         this.buildPlaybook(); this.buildPraise(); this.app.save(true);
         toast(CARD_TARGETS.find((t) => t.id === c.target).line);
       });
-      const edit = el('button', { type: 'button', class: 'link', text: 'Goals and rules' });
-      edit.addEventListener('click', () => { this.praiseTab = i + 1; this.buildPraise(); $('#praise-tabs').closest('details').open = true; $('#praise-tabs').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+      const edit = el('button', { type: 'button', class: 'link', text: 'Goals and rules', onclick: () => editProfile(i + 1) });
       const remove = el('button', { type: 'button', class: 'link', text: 'Remove' });
       remove.addEventListener('click', () => {
         if (!confirm(`Remove ${c.name}? Whatever the mind learned for it is lost.`)) return;
         removeCard(s, i);
         this.praiseTab = 0;
+        this.refreshCardPractice();
         this.buildPlaybook(); this.buildPraise(); this.app.save();
       });
       const rules = ruleText(c.rules);
@@ -346,7 +398,7 @@ export class TrainScreen {
         sig, name, el('span', { class: 'key', text: `${i + 1}` }),
         el('label', { class: 'pcard-target' }, el('span', { text: 'Marker' }), target),
         el('p', { class: 'pcard-rules', text: rules.length ? `Rules: ${rules.join(', ')}` : 'No strict rules' }),
-        el('div', { class: 'pcard-meta' }, el('label', {}, practice, 'Practice'), edit, remove),
+        el('div', { class: 'pcard-meta' }, edit, remove),
       ));
     });
     $('#card-add').disabled = s.cards.length >= MAX_CARDS;
@@ -481,12 +533,12 @@ export class TrainScreen {
     const s = this.s;
     host.innerHTML = '';
     const ob = this.s.lastObey;
-    const practiced = s.cards.filter((c) => c.practice);
-    if (!practiced.length) { host.append(el('p', { class: 'obey-empty', text: 'No cards are being practiced. Tick "Practice in training" on a card in the playbook.' })); return; }
+    const rotation = this.trainer.cardRotation();
+    if (!rotation.some((i) => i >= 0)) { host.append(el('p', { class: 'obey-empty', text: 'Usual is the baseline for card drills. Select another card to compare it with Usual.' })); return; }
     if (!ob) { host.append(el('p', { class: 'obey-empty', text: 'Start training. Every dozen rounds the mind fights a few bouts holding each card, and this tab compares how it behaves against its usual self.' })); return; }
     const usual = ob.results.find((r) => r.hold === -1 && (r.ghost === undefined || r.ghost < 0));
     for (const r of ob.results) {
-      if (r.hold < 0) continue;
+      if (r.hold < 0 || !rotation.includes(r.hold)) continue;
       const card = s.cards[r.hold];
       if (!card) continue;
       // Place cards are compared with where the usual mind wanders relative to the same hidden markers.
@@ -789,10 +841,13 @@ export class TrainScreen {
     const rules = headRules(s.rules, s.cards);
     this.me = mindController(s.mind.params, rules);
     this.partner = makePartner(pk, makeRng(rng.seed()), s.mind.params, rules, rival);
-    const rotation = s.cards.map((c, i) => (c.practice ? i : -1)).filter((i) => i >= 0);
+    const rotation = this.trainer.cardRotation();
+    const cardsOnly = s.training.selectedCards.length > 0;
     const places = s.cards.map((c) => (hasTarget(c) ? c.target : null));
-    this.follow = scheduleFollower(makeSchedule(rng, rotation, dur, undefined, places));
-    this.followP = pk === 'mirror' ? scheduleFollower(makeSchedule(rng, rotation, dur, undefined, places)) : null;
+    this.follow = scheduleFollower(makeSchedule(rng, rotation, dur, undefined, places, -1, cardsOnly));
+    this.followP = pk === 'mirror' ? scheduleFollower(makeSchedule(rng, rotation, dur, undefined, places, -1, cardsOnly)) : null;
+    this.follow(this.world, 0);
+    if (this.followP) this.followP(this.world, 1);
     this.duration = dur;
     this.acc = 0;
     this.freeze = 0;
@@ -811,7 +866,7 @@ export class TrainScreen {
   updateTag() {
     const s = this.s;
     const f = this.world?.fighters[0];
-    const card = f && f.cmd >= 0 ? s.cards[f.cmd]?.name : null;
+    const card = f?.cmd === -1 ? USUAL_CARD.name : s.cards[f?.cmd]?.name;
     const rounds = s.mind.rounds;
     $('#bout-tag').replaceChildren(
       el('b', { text: s.vessel.name }),

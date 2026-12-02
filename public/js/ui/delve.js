@@ -6,7 +6,7 @@
 // A party of just you runs here in the page.
 // A party with other players runs on the server, which streams the rooms.
 
-import { MAX_HP, HEARTS, MAX_CARDS, CARD_TARGETS, cardTarget } from '../sim/constants.js';
+import { MAX_HP, HEARTS, MAX_CARDS, USUAL_CARD, CARD_TARGETS, cardTarget } from '../sim/constants.js';
 import { createWorld } from '../sim/sim.js';
 import { Dungeon, dungeonView, dungeonCardPick, MAX_PARTY, planRun } from '../sim/dungeon.js';
 import { initDungeonWorld, spawnMonster } from '../sim/monsters.js';
@@ -478,8 +478,8 @@ export class DelveScreen {
       u.querySelector('.dv-hp i').style.width = `${(k * 100).toFixed(1)}%`;
       u.classList.toggle('down', f.st === 'dead');
       u.classList.toggle('low', k < 0.3 && f.st !== 'dead');
-      const card = f.cmd >= 0 ? this.vessels[i].cards?.[f.cmd]?.name : null;
-      const txt = f.st === 'dead' ? 'Fallen, back next room' : card ? `Playing ${card}` : 'As usual';
+      const card = this.vessels[i].cards?.[f.cmd]?.name ?? USUAL_CARD.name;
+      const txt = f.st === 'dead' ? 'Fallen, back next room' : `Playing ${card}`;
       const c = u.querySelector('.dv-card');
       if (c.textContent !== txt) c.textContent = txt;
     }
@@ -505,7 +505,7 @@ export class DelveScreen {
     const host = $('#dv-commands');
     host.innerHTML = '';
     const cards = this.vessels[this.side].cards || [];
-    const all = [{ i: -1, name: 'Usual', sigil: null, key: '0', target: 'none' }, ...cards.slice(0, MAX_CARDS).map((c, i) => ({ i, name: c.name, sigil: c.sigil, target: cardTarget(c), key: String(i + 1) }))];
+    const all = [{ ...USUAL_CARD, i: -1, key: '0' }, ...cards.slice(0, MAX_CARDS).map((c, i) => ({ i, name: c.name, sigil: c.sigil, target: cardTarget(c), key: String(i + 1) }))];
     const mid = (all.length - 1) / 2;
     all.forEach((c, n) => {
       const b = el('button', {
@@ -603,7 +603,7 @@ export class DelveScreen {
     this.pilotT = 1.5;
     if (this.s.settings.autoPlay !== false && performance.now() > (this.manualUntil || 0)) {
       const d = dungeonCardPick(w, this.side, this.vessels[this.side]);
-      if (d) { this.command(d.card); this.paintAuto(`Called ${d.card < 0 ? 'Usual' : this.vessels[this.side].cards[d.card].name}`); }
+      if (d) { this.command(d.card); this.paintAuto(`Called ${this.vessels[this.side].cards[d.card]?.name ?? USUAL_CARD.name}`); }
     }
     if (this.mode === 'local') {
       this.vessels.forEach((v, i) => {

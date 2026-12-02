@@ -473,6 +473,12 @@ input[type='checkbox']:checked {
 .run-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; text-align: center; }
 .run-stats strong { display: block; font: 700 28px/1 var(--display); font-variant-numeric: tabular-nums; color: var(--wisp); text-shadow: 0 0 14px rgba(143, 227, 196, 0.35); }
 .run-stats span { font-size: 12px; color: var(--muted); }
+.run-cards { display: grid; gap: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.run-cards h3 { font: 700 17px/1 var(--display); }
+.run-cards .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: 12px 6px; align-items: start; }
+.run-cards .tcard { min-width: 0; }
+.run-cards .tcard canvas { max-width: 100%; }
+.run-cards .tcard span { text-align: center; overflow-wrap: anywhere; min-width: 0; }
 details { padding: 10px 2px 14px; }
 summary {
   cursor: pointer; padding: 4px 0; list-style: none; display: flex; align-items: center; gap: 10px;
@@ -511,8 +517,9 @@ details > * + * { margin-top: 10px; }
 .pcard-sigil:hover { box-shadow: 0 0 0 1.5px var(--wisp); }
 .pcard input[type='text'] { background: none; border: 0; border-bottom: 1px dashed var(--line-strong); padding: 2px 0; font: 700 19px/1.1 var(--display); letter-spacing: 0.02em; width: 100%; min-width: 0; }
 .pcard input[type='text']:focus { outline: none; border-bottom-color: var(--wisp); }
+.pcard > canvas { grid-row: span 2; }
+.pcard-name { font: 700 19px/1.1 var(--display); letter-spacing: 0.02em; }
 .pcard .pcard-meta { grid-column: 2 / 4; display: flex; gap: 12px; align-items: center; font-size: 13px; color: var(--bone-dim); flex-wrap: wrap; }
-.pcard .pcard-meta label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
 .pcard .remove { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 13px; text-decoration: underline; margin-left: auto; }
 .pcard .key {
   font: 700 13px/22px var(--body); color: var(--ink); background: var(--candle); width: 22px; height: 22px; text-align: center; border-radius: 50%;
@@ -753,7 +760,6 @@ details > * + * { margin-top: 10px; }
 .cmd.on { transform: translateY(-24px) rotate(0deg) scale(1.06); color: var(--wisp); z-index: 3; }
 .cmd.on canvas { box-shadow: 0 0 0 2px var(--wisp), 0 0 26px rgba(143, 227, 196, 0.5); }
 .match.targeting .cmd.needs-place.on, .cmd.picking canvas { box-shadow: 0 0 0 2px var(--wisp); }
-.cmd.untrained span::after { display: block; content: 'Unpracticed'; font: 400 11px var(--body); color: var(--muted); }
 .leave { position: absolute; right: 16px; bottom: 16px; }
 .match-exit { position: absolute; right: 16px; bottom: 16px; display: flex; gap: 8px; }
 .match-exit .leave { position: static; }

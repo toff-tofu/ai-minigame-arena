@@ -147,6 +147,7 @@ export function evaluateTasks(shared, tasks) {
         mirrorParams: shared.mirrorParams || shared.theta,
         profiles: shared.profiles,
         rotation: shared.rotation,
+        cardsOnly: shared.cardsOnly,
         seed: task.seeds[b],
         schedule: task.schedules ? task.schedules[b] : undefined,
         hold: task.hold,
@@ -166,12 +167,12 @@ export function evaluateTasks(shared, tasks) {
 
 // Lays out one round of work. Antithetic pairs share bouts (same seeds, same
 // partners, same card schedule) so the comparison between them is fair.
-export function planRound(rng, settings, partners, probeSeeds, rotation = [], places = []) {
+export function planRound(rng, settings, partners, probeSeeds, rotation = [], places = [], cardsOnly = false) {
   const pairs = Math.max(2, Math.round(settings.experiments / 2));
   const seeds = Array.from({ length: settings.bouts }, () => rng.seed());
   const pick = Array.from({ length: settings.bouts }, () => partners[rng.int(partners.length)]);
-  const schedules = Array.from({ length: settings.bouts }, () => makeSchedule(rng, rotation, settings.duration, undefined, places));
-  const used = new Set([0]);
+  const schedules = Array.from({ length: settings.bouts }, () => makeSchedule(rng, rotation, settings.duration, undefined, places, -1, cardsOnly));
+  const used = new Set(cardsOnly ? [] : [0]);
   for (const sc of schedules) for (const seg of sc) used.add(seg.cmd + 1);
   const tasks = [];
   for (let k = 0; k < pairs; k++) {
@@ -189,7 +190,7 @@ export function planRound(rng, settings, partners, probeSeeds, rotation = [], pl
 export function planObedience(partners, rotation, seeds, places = []) {
   const tasks = [];
   const ps = seeds.map((_, i) => partners[i % partners.length]);
-  for (const hold of [-1, ...rotation]) tasks.push({ pair: -2, sign: 0, hold, seeds, partners: ps });
+  for (const hold of [-1, ...rotation.filter((i) => i >= 0)]) tasks.push({ pair: -2, sign: 0, hold, seeds, partners: ps });
   // For cards with a marker, also measure where the usual mind wanders relative
   // to the same hidden markers, as a fair baseline.
   for (const c of rotation) if (targetOf(places, c)) tasks.push({ pair: -2, sign: 0, hold: -1, ghost: c, seeds, partners: ps });
@@ -199,7 +200,7 @@ export function planObedience(partners, rotation, seeds, places = []) {
 // Single-threaded training round, used by tests and the pretraining tool.
 export function trainRound(state, rng) {
   const { theta, opt, settings } = state;
-  const { pairs, tasks, frozen } = planRound(rng, settings, state.partners, state.probeSeeds, state.shared.rotation, state.shared.places);
+  const { pairs, tasks, frozen } = planRound(rng, settings, state.partners, state.probeSeeds, state.shared.rotation, state.shared.places, state.shared.cardsOnly);
   const eps = sampleNoise(rng, theta.length, pairs);
   const results = evaluateTasks({ ...state.shared, theta, eps, curiosity: settings.curiosity }, tasks);
   const plus = new Array(pairs), minus = new Array(pairs);

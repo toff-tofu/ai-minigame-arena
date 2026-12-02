@@ -106,7 +106,8 @@ export class Trainer {
       theta,
       spec: { name: s.vessel.name, look: s.vessel.look, loadout: s.vessel.loadout },
       profiles,
-      rotation: s.cards.map((c, i) => (c.practice ? i : -1)).filter((i) => i >= 0),
+      rotation: this.cardRotation(),
+      cardsOnly: s.training.selectedCards.length > 0,
       places: s.cards.map((c) => (c.target && c.target !== 'none' ? c.target : null)),
       rules: headRules(s.rules, s.cards),
       duration: s.training.settings.duration,
@@ -128,6 +129,12 @@ export class Trainer {
     return list.length ? list : ['straw'];
   }
 
+  cardRotation() {
+    const s = this.app.character;
+    if (s.training.selectedCards.length) return s.training.selectedCards;
+    return [...s.cards.keys()];
+  }
+
   // How many of the pool's workers a round uses. Idle workers cost nothing, so
   // the pace decides how much of the machine training takes.
   activeWorkers(pool) {
@@ -143,9 +150,10 @@ export class Trainer {
     const settings = { ...s.training.settings };
     const theta = mind.params;
     const n = theta.length;
+    const selectedCards = s.training.selectedCards;
     const base = this.sharedFor(theta.slice());
     const partners = this.partners();
-    const { pairs, tasks, frozen } = planRound(this.rng, settings, partners, PROBE_SEEDS, base.rotation, base.places);
+    const { pairs, tasks, frozen } = planRound(this.rng, settings, partners, PROBE_SEEDS, base.rotation, base.places, base.cardsOnly);
     const eps = sampleNoise(this.rng, n, pairs);
 
     // Split experiment pairs across workers; each gets only its slice of noise.
@@ -164,14 +172,14 @@ export class Trainer {
     jobs.push(this.run(probeWorker, { ...base, eps: new Float32Array(0), curiosity: settings.curiosity }, [probeTask]));
 
     // Every so often, test how well each practiced card is obeyed.
-    const obeyDue = base.rotation.length && (mind.rounds % 12 === 0 || !s.lastObey);
+    const obeyDue = base.rotation.some((i) => i >= 0) && (mind.rounds % 12 === 0 || !s.lastObey);
     if (obeyDue) {
       const ot = planObedience(partners, base.rotation, OBEY_SEEDS, base.places);
       ot.forEach((t, i) => jobs.push(this.run(workers[i % W], { ...base, eps: new Float32Array(0), curiosity: settings.curiosity }, [t])));
     }
 
     const results = (await Promise.all(jobs)).flat();
-    if (this.workers !== pool) return;
+    if (this.workers !== pool || selectedCards !== s.training.selectedCards) return;
     const plus = new Array(pairs), minus = new Array(pairs);
     let probe = null;
     const obey = [];

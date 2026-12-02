@@ -37,7 +37,7 @@ export function freshVessel(slots = []) {
     praise: { ...DEFAULT_PRAISE },
     rules: cleanRules(null),
     cards: freshCards(),
-    training: { partners: ['straw'], settings: { ...DEFAULT_SETTINGS }, pace: 'steady', arena: 'grove' },
+    training: { partners: ['straw'], selectedCards: [], settings: { ...DEFAULT_SETTINGS }, pace: 'steady', arena: 'grove' },
     history: [],
   };
 }
@@ -93,6 +93,9 @@ function readVessel(raw, legacyArena) {
   if (ARENAS.some((entry) => entry.id === arena)) slot.training.arena = arena;
   Object.assign(slot.training.settings, training?.settings);
   if (['watch', 'steady', 'full'].includes(training?.pace)) slot.training.pace = training.pace;
+  if (Array.isArray(training?.selectedCards)) {
+    slot.training.selectedCards = [...new Set(training.selectedCards.filter((i) => Number.isInteger(i) && i >= -1 && i < slot.cards.length))];
+  }
   let partners = Array.isArray(training?.partners) ? training.partners : [];
   if (training?.coach) {
     const stages = [['straw'], ['straw', 'wander'], ['wander', 'brawler'], ['wander', 'brawler', 'hexer'], ['brawler', 'hexer', 'mirror']];
@@ -267,6 +270,7 @@ export function seedCardHead(s, cardIndex) {
 // Removing a card shifts the later cards' learned heads down one slot.
 export function removeCard(s, index) {
   s.cards.splice(index, 1);
+  s.training.selectedCards = s.training.selectedCards.filter((i) => i !== index).map((i) => i > index ? i - 1 : i);
   for (const arr of [s.mind.params, s.mind.opt.m, s.mind.opt.v]) {
     for (let j = index; j < MAX_CARDS - 1; j++) copyHead(arr, j + 2, j + 1);
     copyHead(arr, 0, MAX_CARDS);

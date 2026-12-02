@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { makeRng } from '../public/js/sim/rng.js';
 import { createMind, encodeParams, decodeParams, PARAM_COUNT, copyHead, LAYOUT, makeBrain, N_IN, N_OUT, HEADS } from '../public/js/sim/brain.js';
 import { runEpisode, readSkills } from '../public/js/sim/episode.js';
-import { makeOptimizer, trainRound, DEFAULT_SETTINGS, centeredRanks } from '../public/js/sim/es.js';
+import { makeOptimizer, trainRound, DEFAULT_SETTINGS, centeredRanks, planRound } from '../public/js/sim/es.js';
 import { Match } from '../public/js/sim/match.js';
 import { DEFAULT_PRAISE, CARD_TEMPLATES, DECIDE_EVERY, DT } from '../public/js/sim/constants.js';
 
@@ -78,6 +78,26 @@ test('a new card head starts as a copy of the usual head', () => {
 
 test('ranks only care about order', () => {
   assert.deepEqual(Array.from(centeredRanks([10, -5, 3])), [0.5, -0.5, 0]);
+});
+
+test('focused training uses only selected cards and can train Usual on its own', () => {
+  const rng = makeRng(37);
+  const settings = { ...DEFAULT_SETTINGS, experiments: 4 };
+  const plan = (rotation, cardsOnly) => planRound(rng, settings, ['straw'], [101], rotation, [], cardsOnly);
+  const commands = (round) => round.tasks[0].schedules.flatMap((schedule) => schedule.map((seg) => seg.cmd));
+  const seen = new Set();
+  for (let i = 0; i < 20; i++) {
+    const focused = plan([0, 2], true);
+    for (const cmd of commands(focused)) seen.add(cmd);
+    assert.equal(focused.frozen[LAYOUT.heads[0].start], 1, 'Usual is excluded');
+    assert.equal(focused.frozen[LAYOUT.heads[2].start], 1, 'the unselected card is excluded');
+  }
+  assert.deepEqual(seen, new Set([0, 2]));
+  const usual = plan([-1], true);
+  assert.ok(commands(usual).every((cmd) => cmd === -1));
+  assert.equal(usual.frozen[LAYOUT.heads[0].start], 0);
+  const mixed = new Set(Array.from({ length: 20 }, () => commands(plan([0, 1, 2], false))).flat());
+  assert.deepEqual(mixed, new Set([-1, 0, 1, 2]));
 });
 
 test('a fresh mind learns to beat the straw dummy', () => {

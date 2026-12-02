@@ -1,6 +1,6 @@
 // Fight: matchmaking, invite codes, house rivals, and direct play against your bot.
 
-import { MAX_HP, HEARTS, SPIRIT_MAX, FIGHT, FFA_MIN, FFA_MAX, MAX_CARDS, ARENA_R, CARD_TARGETS, ARENAS, XP, cardTarget, unlockLevel } from '../sim/constants.js';
+import { MAX_HP, HEARTS, SPIRIT_MAX, FIGHT, FFA_MIN, FFA_MAX, MAX_CARDS, USUAL_CARD, ARENA_R, CARD_TARGETS, ARENAS, XP, cardTarget, unlockLevel } from '../sim/constants.js';
 import { Match, viewFromSnapshot } from '../sim/match.js';
 import { createWorld, spellCost, step } from '../sim/sim.js';
 import { decodeParams } from '../sim/brain.js';
@@ -181,7 +181,7 @@ export class FightScreen {
     b.querySelector('b').textContent = on ? 'on' : 'off';
     const held = on && performance.now() < (this.manualUntil || 0);
     b.querySelector('small').textContent = !on ? (self ? 'Bot fights as usual' : 'You call the cards') : held ? 'Paused while you play' : note || 'It calls the cards';
-    b.title = self ? 'Let your bot choose from its practiced strategy cards.' : 'When on, the vessel imagines each card a few seconds ahead and calls the best one. Picking a card yourself pauses it for 8 seconds.';
+    b.title = self ? 'Let your bot choose from its strategy cards.' : 'When on, the vessel imagines each card a few seconds ahead and calls the best one. Picking a card yourself pauses it for 8 seconds.';
   }
 
   // Lets the vessel's own mind imagine each card a few seconds ahead and call the best one.
@@ -199,9 +199,9 @@ export class FightScreen {
     }
     const self = this.matchMode === 'self';
     const side = self ? 1 : this.side;
-    const d = this.pilot.tick(dt, { src, vessels: this.planVessels, side, ring, practicedOnly: self });
+    const d = this.pilot.tick(dt, { src, vessels: this.planVessels, side, ring });
     if (!d) return;
-    const name = d.card < 0 ? 'Usual' : this.vessels[side].cards?.[d.card]?.name;
+    const name = this.vessels[side].cards?.[d.card]?.name ?? USUAL_CARD.name;
     if (self) this.match.setCommand(side, d.card, d.x, d.y);
     else this.command(d.card, d.x !== undefined ? { x: d.x, y: d.y } : null, side);
     this.paintAutoPlay(`Called ${name}`);
@@ -988,12 +988,11 @@ export class FightScreen {
     const host = $('#commands');
     host.innerHTML = '';
     const cards = this.vessels[this.cs].cards || [];
-    const all = [{ i: -1, name: 'Usual', sigil: null, key: '0', target: 'none' }, ...cards.slice(0, MAX_CARDS).map((c, i) => ({ i, name: c.name, sigil: c.sigil, target: cardTarget(c), key: String(i + 1) }))];
+    const all = [{ ...USUAL_CARD, i: -1, key: '0' }, ...cards.slice(0, MAX_CARDS).map((c, i) => ({ i, name: c.name, sigil: c.sigil, target: cardTarget(c), key: String(i + 1) }))];
     const mid = (all.length - 1) / 2;
     all.forEach((c, n) => {
-      const practiced = c.i < 0 || cards[c.i]?.practice !== false;
       const b = el('button', {
-        type: 'button', class: `cmd${practiced ? '' : ' untrained'}${c.target === 'spot' ? ' needs-place' : ''}`, 'aria-pressed': 'false',
+        type: 'button', class: `cmd${c.target === 'spot' ? ' needs-place' : ''}`, 'aria-pressed': 'false',
         title: c.i < 0 ? 'Let it fight its usual way' : c.target === 'spot' ? `Call ${c.name}, then choose a spot on the ground` : c.target !== 'none' ? `Call ${c.name}. Its marker goes to ${CARD_TARGETS.find((t) => t.id === c.target).name.toLowerCase()}.` : `Call ${c.name}`,
         style: `--tilt:${(n - mid) * 5}deg; --drop:${Math.abs(n - mid) * 7}px`,
       },
@@ -1164,7 +1163,7 @@ export class FightScreen {
         this.lastHp[i] = hp;
       }
       host.querySelector('.spirit i').style.width = `${Math.max(0, Math.min(100, 100 * f.spirit / SPIRIT_MAX))}%`;
-      const card = f.cmd >= 0 ? this.vessels[i].cards?.[f.cmd]?.name : null;
+      const card = this.vessels[i].cards?.[f.cmd]?.name ?? USUAL_CARD.name;
       const cardEl = host.querySelector('.hud-card');
       if (self) {
         const cost = spellCost(f);
@@ -1182,11 +1181,10 @@ export class FightScreen {
         if (values.textContent !== hpSpirit) values.textContent = hpSpirit;
         if (spell.textContent !== spellText) spell.textContent = spellText;
         spell.classList.toggle('ready', charged);
-        const cardText = card ? `Playing ${card}` : 'Fighting as usual';
+        const cardText = `Playing ${card}`;
         if (i !== this.side && cardEl.textContent !== cardText) cardEl.textContent = cardText;
       } else {
-        const txt = card ? `Playing <b>${card}</b>` : 'Fighting as usual';
-        if (cardEl.innerHTML !== txt) cardEl.innerHTML = txt;
+        if (cardEl.textContent !== `Playing ${card}`) cardEl.replaceChildren('Playing ', el('b', { text: card }));
       }
     });
     const phase = this.mode === 'local' ? this.match.phase : v.phase;
