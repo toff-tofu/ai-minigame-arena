@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { accountId, handleAccount, onlineAccount, railwayOrigin } from './accounts.js';
-import { handleProgress } from './progress.js';
+import { grantLevel30Once, handleProgress } from './progress.js';
 import { handleUpgrade } from './ws.js';
 import { createDelve } from './delve.js';
 import { Match } from '../public/js/sim/match.js';
@@ -97,6 +97,7 @@ function dataDirectory() {
 }
 
 const DATA_DIR = dataDirectory();
+if (railwayOrigin && process.env.RAILWAY_VOLUME_MOUNT_PATH) grantLevel30Once(DATA_DIR);
 const LADDER_FILE = join(DATA_DIR, 'ladder.json');
 const START_RATING = 1000;
 

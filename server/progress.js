@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { accountId, onlineAccount } from './accounts.js';
 import { decodeParams } from '../public/js/sim/brain.js';
+import { levelXp } from '../public/js/sim/constants.js';
 import { MAX_VESSELS } from '../public/js/store.js';
 
 const MAX_SAVE_BYTES = 8 * 1024 * 1024;
@@ -26,6 +27,33 @@ function readProgress(file) {
     if (err.code !== 'ENOENT') throw err;
     return { revision: null, save: null };
   }
+}
+
+function writeProgress(file, save) {
+  const revision = randomUUID();
+  writeFileSync(file + '.tmp', JSON.stringify({ revision, save }), { mode: 0o600 });
+  renameSync(file + '.tmp', file);
+  return revision;
+}
+
+export function grantLevel30Once(dataDir) {
+  const marker = join(dataDir, '.level-30-granted');
+  if (existsSync(marker)) return;
+
+  const progressDir = join(dataDir, 'progress');
+  const files = existsSync(progressDir) ? readdirSync(progressDir, { withFileTypes: true }) : [];
+  const xp = levelXp(30);
+  for (const file of files) {
+    if (!file.isFile() || !/^google-[\w-]{43}\.json$/.test(file.name)) continue;
+    const path = join(progressDir, file.name);
+    const { save } = readProgress(path);
+    if (!save || Number(save.progress?.xp) >= xp) continue;
+    save.progress = { ...save.progress, xp };
+    writeProgress(path, save);
+  }
+
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(marker, '', { mode: 0o600 });
 }
 
 export async function handleProgress(req, res, dataDir) {
@@ -63,9 +91,7 @@ export async function handleProgress(req, res, dataDir) {
 
   const current = readProgress(file);
   if ((req.headers['x-relay-save-revision'] || null) !== current.revision) return res.writeHead(409).end();
-  const revision = randomUUID();
   mkdirSync(dir, { recursive: true });
-  writeFileSync(file + '.tmp', JSON.stringify({ revision, save }), { mode: 0o600 });
-  renameSync(file + '.tmp', file);
+  const revision = writeProgress(file, save);
   return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ revision }));
 }
