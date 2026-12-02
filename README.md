@@ -98,8 +98,14 @@ the exact loopback URL you open as `APP_ORIGIN` and register its callback separa
 Google sign-in gives each account its own ladder profile. Vessel and training
 progress is saved locally and synced to the server while signed in. Open
 Skirry with the same account on another device to pick up your synced progress.
+An open Draft tab also checks for newer account progress when you return to it.
+The Account tab shows sync status and has a **Sync now** button.
 If the device and account saves have diverged, choose which copy to keep in the
 save dialog. Earlier minigame accounts and replays used a separate database.
+
+The level 40 grant applies once to accounts with an existing save, ladder
+profile, or Google session at rollout. It preserves any XP beyond the start of
+level 40. The rollout record, `level-40-accounts.json`, lives in the data directory.
 
 ## Keep leaderboard data across deployments
 

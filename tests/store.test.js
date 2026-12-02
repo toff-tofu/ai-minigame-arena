@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { freshVessel, loadState, removeCard, resetMind, saveState, SAVE_KEY, vesselForFight } from '../public/js/store.js';
+import { freshVessel, loadState, removeCard, resetMind, saveState, SAVE_KEY, setAccountSave, vesselForFight } from '../public/js/store.js';
 import { encodeParams } from '../public/js/sim/brain.js';
 
 function browserSave(t, initial = null) {
@@ -128,6 +128,28 @@ test('an untouched starter stays pristine across reloads until the player makes 
   restored.slots[0].vessel.name = 'Cinder';
   saveState(restored);
   assert.equal(JSON.parse(items.get(SAVE_KEY)).pristine, undefined);
+});
+
+test('loading an older account save does not queue an upload until progress changes', (t) => {
+  const uploads = [];
+  setAccountSave((save) => uploads.push(JSON.parse(save)));
+  t.after(() => setAccountSave(null));
+  const slot = freshVessel();
+  const state = loadState({
+    vessel: slot.vessel,
+    mind: { params: encodeParams(slot.mind.params), rounds: 21 },
+    progress: { xp: 700 },
+  });
+
+  state.seenIntro = true;
+  saveState(state);
+  assert.equal(uploads.length, 0);
+
+  state.progress.xp = 850;
+  saveState(state);
+  assert.equal(uploads.length, 1);
+  assert.equal(uploads[0].progress.xp, 850);
+  assert.equal(uploads[0].slots[0].mind.rounds, 21);
 });
 
 test('a foe kept from a fight round-trips and spars as its own mind', async (t) => {

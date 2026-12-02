@@ -15,7 +15,7 @@ import { isDrill } from '../public/js/sim/drills.js';
 import { runEpisode, readSkills } from '../public/js/sim/episode.js';
 import { makeOptimizer, trainRound, DEFAULT_SETTINGS, centeredRanks, planRound } from '../public/js/sim/es.js';
 import { Match } from '../public/js/sim/match.js';
-import { DEFAULT_PRAISE, CARD_TEMPLATES, DECIDE_EVERY, DT } from '../public/js/sim/constants.js';
+import { DEFAULT_PRAISE, CARD_TEMPLATES, DECIDE_EVERY, DT, levelXp } from '../public/js/sim/constants.js';
 
 // The ladder as the server stored it in its database, keyed by profile id.
 function storedLadder(dir) {
@@ -486,49 +486,85 @@ test('Railway production redirects old site links and Google sign-in to the shor
   assert.equal(failed.headers.location, `${canonical}/?signin=failed`);
 });
 
-test('the level 30 grant reaches existing Google accounts even after the original startup grant ran', { timeout: 10_000 }, async (t) => {
+test('the one-time level 40 grant preserves higher XP and excludes new accounts across restarts', { timeout: 10_000 }, async (t) => {
   const port = 7100 + Math.floor(Math.random() * 300);
-  const data = mkdtempSync(join(tmpdir(), 'skirry-level-30-'));
+  const origin = `http://127.0.0.1:${port}`;
+  const data = mkdtempSync(join(tmpdir(), 'skirry-level-40-'));
   const secret = 'skirry-test-secret';
-  const savedId = 'a'.repeat(43);
-  const profileId = 'b'.repeat(43);
-  const newId = 'c'.repeat(43);
+  const lowId = 'a'.repeat(43);
+  const highId = 'b'.repeat(43);
+  const signedInId = 'c'.repeat(43);
+  const newId = 'd'.repeat(43);
+  const params = encodeParams(createMind(makeRng(1)));
+  const saveAt = (xp) => ({ vessel: { name: 'Fern' }, mind: { params, rounds: 23 }, progress: { xp } });
+  const lowSave = saveAt(levelXp(25));
+  const highSave = saveAt(levelXp(51) + 123);
   mkdirSync(join(data, 'progress'));
   writeFileSync(join(data, '.level-30-granted'), '');
-  writeFileSync(join(data, 'progress', `google-${savedId}.json`), '{}');
-  writeFileSync(join(data, 'ladder.json'), JSON.stringify({ [`google-${profileId}`]: {} }));
+  for (const [id, save] of [[lowId, lowSave], [highId, highSave]]) {
+    writeFileSync(join(data, 'progress', `google-${id}.json`), JSON.stringify({ revision: 'original', save }));
+  }
 
-  const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], {
-    env: {
-      ...process.env, PORT: String(port), HOST: '127.0.0.1', SKIRRY_DATA: data,
-      RAILWAY_ENVIRONMENT_NAME: 'production', RAILWAY_VOLUME_MOUNT_PATH: data,
-      GOOGLE_CLIENT_ID: 'skirry-test', GOOGLE_CLIENT_SECRET: secret,
-    },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
+  let server;
+  async function startServer() {
+    server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], {
+      env: {
+        ...process.env, PORT: String(port), HOST: '127.0.0.1', SKIRRY_DATA: data,
+        RAILWAY_ENVIRONMENT_NAME: 'test', APP_ORIGIN: origin,
+        GOOGLE_CLIENT_ID: 'skirry-test', GOOGLE_CLIENT_SECRET: secret,
+      },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    await once(server.stdout, 'data', { signal: AbortSignal.timeout(3000) });
+  }
+  async function stopServer() {
+    if (!server || server.exitCode !== null || server.signalCode !== null) return;
+    const exit = once(server, 'exit');
+    server.kill();
+    await exit;
+  }
   t.after(async () => {
-    if (server.exitCode === null && server.signalCode === null) {
-      const exit = once(server, 'exit');
-      server.kill();
-      await exit;
-    }
+    await stopServer();
     rmSync(data, { recursive: true, force: true });
   });
-  await once(server.stdout, 'data', { signal: AbortSignal.timeout(3000) });
+  const signedInBefore = Date.now() - 10_000;
+  await startServer();
+  const signedInAfter = Date.now();
 
-  async function getAccount(id) {
-    const session = `${id}.${Date.now() + 60_000}`;
+  function headers(id, signedInAt) {
+    const session = `${id}.${signedInAt + 30 * 24 * 60 * 60 * 1000}`;
     const signature = createHmac('sha256', secret).update('relay-session:' + session).digest('base64url');
-    const response = await fetch(`http://127.0.0.1:${port}/api/account`, {
-      headers: { Cookie: `__Host-relay_session=${session}.${signature}` },
-    });
-    const account = await response.json();
-    assert.equal(account.signedIn, true);
-    return account;
+    return { Origin: origin, Cookie: `relay_session=${session}.${signature}`, 'X-Relay-Save-Account': `google-${id}` };
   }
-  assert.equal((await getAccount(savedId)).level30Grant, true);
-  assert.equal((await getAccount(profileId)).level30Grant, true);
-  assert.equal((await getAccount(newId)).level30Grant, undefined);
+  const url = origin + '/api/account/progress';
+  async function read(id, signedInAt = signedInAfter) {
+    const response = await fetch(url, { headers: headers(id, signedInAt) });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const put = (id, save, revision, signedInAt = signedInAfter) => fetch(url, {
+    method: 'PUT', body: JSON.stringify(save),
+    headers: { ...headers(id, signedInAt), 'Content-Type': 'application/json', 'X-Relay-Save-Revision': revision ?? '' },
+  });
+  const boosted = await read(lowId);
+  assert.deepEqual(boosted.save, { ...lowSave, progress: { xp: levelXp(40) } });
+  assert.notEqual(boosted.revision, 'original');
+  assert.deepEqual(await read(highId), { revision: 'original', save: highSave });
+  assert.equal((await put(lowId, lowSave, 'original')).status, 409);
+  assert.equal((await read(signedInId, signedInBefore)).level40GrantAvailable, true);
+  const claimed = await put(signedInId, saveAt(levelXp(40)), null, signedInBefore);
+  assert.equal(claimed.status, 200);
+  assert.equal((await read(signedInId, signedInBefore)).level40GrantAvailable, undefined);
+  assert.equal((await read(newId)).level40GrantAvailable, undefined);
+  assert.equal((await put(newId, lowSave, null)).status, 200);
+  assert.equal((await fetch(url)).status, 401);
+
+  // Selecting an older save after the grant does not trigger another award.
+  assert.equal((await put(lowId, lowSave, boosted.revision)).status, 200);
+  await stopServer();
+  await startServer();
+  assert.deepEqual((await read(lowId)).save, lowSave);
+  assert.deepEqual((await read(newId)).save, lowSave);
 });
 
 test('a bot keeps its own name, shown under its owner\'s public username', { timeout: 10_000 }, async (t) => {

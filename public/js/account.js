@@ -1,11 +1,15 @@
-import { readSave, setProgressBackup, suspendSaves, useAccountSave } from './store.js';
+import { readSave, SAVE_KEY, setAccountSave, suspendSaves } from './store.js';
+import { openAccountCache } from './account-cache.js';
 
 const signIn = document.getElementById('google-signin');
 const signOut = document.getElementById('google-signout');
 const summary = document.getElementById('account-summary');
 const status = document.getElementById('account-status');
 const dialog = document.getElementById('save-conflict');
+const syncStatus = document.getElementById('progress-sync-status');
+const syncButton = document.getElementById('progress-sync');
 const PROGRESS_URL = '/api/account/progress';
+const CHECK_INTERVAL = 30_000;
 
 function showStatus(message) {
   status.textContent = message;
@@ -38,24 +42,46 @@ async function fingerprint(save) {
 }
 
 async function restoreProgress(account) {
-  const key = useAccountSave(account);
+  const key = `${SAVE_KEY}.${account}`;
   const baselineKey = key + '.synced';
+  const cache = await openAccountCache();
+  let cached;
+  let localWrite;
   let pending;
   let revision;
   let synced;
-  let saving = false;
+  let running;
   let retry;
+  let paused = false;
+  let ended = false;
+  let flushGame;
+  let applyLevel40;
+  let level40GrantAvailable = false;
+  let canReload;
+  let checking = false;
 
-  const device = readSave(key) ?? readSave();
+  function cacheSave(save) {
+    if (cached === save) return localWrite;
+    cached = save;
+    localWrite = cache.write(key, save).then(() => true, () => {
+      if (cached === save) cached = undefined;
+      return false;
+    });
+    return localWrite;
+  }
+
+  let device;
+  try { device = JSON.parse(await cache.read(key)); } catch { /* unreadable copy */ }
+  device ??= readSave();
+  let startingSave = device;
   if (device && !device.pristine) {
     pending = JSON.stringify(device);
-    // Keep the imported guest copy available through offline play and reloads.
-    try { localStorage.setItem(key, pending); } catch { /* the guest copy is still available */ }
+    void cacheSave(pending);
   }
 
   async function readRemote() {
     const response = await fetch(PROGRESS_URL, {
-      headers: { 'X-Relay-Save-Account': account }, signal: AbortSignal.timeout(4000),
+      headers: { 'X-Relay-Save-Account': account }, signal: AbortSignal.timeout(30_000),
     });
     if (response.status === 401 || response.status === 412) {
       stopSync();
@@ -69,21 +95,22 @@ async function restoreProgress(account) {
     revision = nextRevision;
     synced = save;
     const hash = await fingerprint(save);
-    try { localStorage.setItem(baselineKey, hash); } catch { /* storage unavailable */ }
+    try { await cache.write(baselineKey, hash); } catch { /* storage unavailable */ }
   }
 
   function stopSync() {
     ended = true;
-    setProgressBackup(null);
     showStatus('Sign in again to resume syncing progress.');
+    syncStatus.textContent = 'Sign in again to sync.';
+    syncButton.disabled = true;
   }
 
   async function upload(save) {
     const headers = { 'Content-Type': 'application/json', 'X-Relay-Save-Account': account };
     if (revision) headers['X-Relay-Save-Revision'] = revision;
     const result = await fetch(PROGRESS_URL, {
-      method: 'PUT', headers, body: save, signal: AbortSignal.timeout(8000),
-      keepalive: new Blob([save]).size <= 60_000,
+      method: 'PUT', headers, body: save, signal: AbortSignal.timeout(60_000),
+      keepalive: save.length <= 60_000 && new Blob([save]).size <= 60_000,
     });
     if (result.status === 409) return false;
     if (result.status === 401 || result.status === 412) {
@@ -98,45 +125,48 @@ async function restoreProgress(account) {
   async function reconcile(inGame) {
     const remote = await readRemote();
     if (!remote) return false;
+    level40GrantAvailable = remote.level40GrantAvailable === true;
     if (!remote.save) {
       revision = remote.revision;
+      if (inGame && level40GrantAvailable) applyLevel40?.();
       return true;
     }
     const cloud = JSON.stringify(remote.save);
-    if (pending === cloud) {
-      await remember(cloud, remote.revision);
-      return true;
-    }
-    let previous;
-    try { previous = localStorage.getItem(baselineKey); } catch { /* storage unavailable */ }
-    let deviceSave;
-    let changed;
-    do {
-      deviceSave = pending;
-      changed = deviceSave && await fingerprint(deviceSave) !== previous;
-    } while (deviceSave !== pending);
-    if (changed && deviceSave !== cloud) {
-      const choice = await chooseSave(JSON.parse(deviceSave), remote.save);
-      if (choice === 'device') {
-        revision = remote.revision;
+    const previous = await cache.read(baselineKey);
+    for (;;) {
+      if (inGame) flushGame?.();
+      const deviceSave = pending;
+      if (deviceSave === cloud) {
+        await remember(cloud, remote.revision);
         return true;
       }
-      if (choice !== 'account') return false;
+      const changed = deviceSave && await fingerprint(deviceSave) !== previous;
+      if (deviceSave !== pending) continue;
+      if (changed) {
+        const choice = await chooseSave(JSON.parse(deviceSave), remote.save);
+        if (choice === 'device') {
+          revision = remote.revision;
+          return true;
+        }
+        if (choice !== 'account') return false;
+        if (deviceSave !== pending) continue;
+      }
+      const stored = await cacheSave(cloud);
+      if (deviceSave !== pending) continue;
+      if (inGame && !stored) throw new Error('Could not store the account save on this device');
+      if (inGame) suspendSaves();
+      else startingSave = remote.save;
+      pending = cloud;
+      await remember(cloud, remote.revision);
+      if (inGame) location.reload();
+      return true;
     }
-    localStorage.setItem(key, cloud);
-    if (inGame) suspendSaves();
-    pending = cloud;
-    await remember(cloud, remote.revision);
-    if (inGame) location.reload();
-    return true;
   }
 
-  let paused = false;
-  let ended = false;
-  async function sync(inGame = true) {
-    if (saving || paused || ended) return;
-    saving = true;
+  async function runSync(inGame) {
+    if (revision !== undefined && pending === synced) return;
     clearTimeout(retry);
+    syncStatus.textContent = 'Syncing progress…';
     try {
       if (revision === undefined) paused = !await reconcile(inGame);
       while (!paused && !ended && pending && pending !== synced) {
@@ -147,22 +177,110 @@ async function restoreProgress(account) {
         paused = !await reconcile(inGame);
       }
       if (ended) return;
-      if (paused) showStatus('Sync paused. Reload this page when you’re ready to choose a save.');
-      else if (pending) showStatus('');
+      if (paused) {
+        syncStatus.textContent = 'Sync paused. Select Sync now to choose a save.';
+        showStatus('Progress sync is paused. You can resume it from the Account tab.');
+      } else {
+        syncStatus.textContent = synced ? 'Progress synced to your Google account.' : 'Your progress will sync here as you play.';
+        showStatus('');
+      }
     } catch {
+      syncStatus.textContent = 'Sync failed. Skirry will try again.';
       showStatus('Progress could not sync. Skirry will try again.');
       retry = setTimeout(sync, 15_000);
-    } finally {
-      saving = false;
     }
   }
 
-  setProgressBackup((save) => {
-    pending = save;
-    void sync();
+  function sync(inGame = true) {
+    if (!running && !paused && !ended) {
+      running = Promise.resolve().then(() => runSync(inGame)).finally(() => { running = null; });
+    }
+    return running;
+  }
+
+  async function checkForUpdates() {
+    if (checking || running || ended || paused || revision === undefined || pending !== synced || !canReload?.()) return;
+    const currentRevision = revision;
+    checking = true;
+    try {
+      const response = await fetch(PROGRESS_URL, {
+        method: 'HEAD', headers: { 'X-Relay-Save-Account': account }, signal: AbortSignal.timeout(4000),
+      });
+      if (response.status === 401 || response.status === 412) {
+        stopSync();
+        return;
+      }
+      const latest = response.headers.get('X-Relay-Save-Revision');
+      if (!response.ok || !latest || latest === currentRevision) return;
+      if (running || ended || paused || revision !== currentRevision || !canReload()) return;
+      // Capture changes that haven't reached the debounced save yet. If there
+      // are any, let the normal revision check handle the two versions.
+      flushGame();
+      if (pending !== synced) return;
+      suspendSaves();
+      location.reload();
+    } catch {
+      // The next focus or periodic check can try again.
+    } finally {
+      checking = false;
+    }
+  }
+
+  setAccountSave((save, pristine) => {
+    void cacheSave(save);
+    if (!pristine && save !== pending) {
+      pending = save;
+      void sync();
+    }
   });
-  window.addEventListener('online', () => void sync());
+  window.addEventListener('online', async () => {
+    await sync();
+    void checkForUpdates();
+  });
   await sync(false);
+  return {
+    save: startingSave,
+    level40GrantAvailable,
+    refresh: checkForUpdates,
+    connect(flush, canRefresh, grantLevel40) {
+      flushGame = flush;
+      applyLevel40 = grantLevel40;
+      canReload = () => !document.hidden && canRefresh() && !signOut.disabled;
+      window.addEventListener('focus', checkForUpdates);
+      document.addEventListener('visibilitychange', checkForUpdates);
+      setInterval(checkForUpdates, CHECK_INTERVAL);
+      syncButton.hidden = false;
+      syncButton.addEventListener('click', async () => {
+        syncButton.disabled = true;
+        await running;
+        if (ended) return;
+        revision = undefined;
+        paused = false;
+        flush();
+        await sync();
+        syncButton.disabled = ended;
+      });
+
+      signOut.addEventListener('click', async () => {
+        signOut.disabled = true;
+        try {
+          flush();
+          await sync();
+          if (!await localWrite && pending && pending !== synced) {
+            showStatus('Your latest progress could not be saved. Try syncing again before logging out.');
+            return;
+          }
+          const response = await fetch('/api/account/logout', { method: 'POST', signal: AbortSignal.timeout(4000) });
+          if (!response.ok) throw new Error('Sign-out failed');
+          location.reload();
+        } catch {
+          showStatus('Could not sign out. Please try again.');
+        } finally {
+          signOut.disabled = false;
+        }
+      });
+    },
+  };
 }
 
 export async function initAccount() {
@@ -180,7 +298,7 @@ export async function initAccount() {
     session = await response.json();
   } catch {
     summary.textContent = 'Could not check sign-in. Reload to try again.';
-    return null;
+    return { session: null };
   }
 
   const { enabled, signedIn, account } = session;
@@ -188,14 +306,14 @@ export async function initAccount() {
   signOut.hidden = !signedIn;
   if (signedIn) {
     summary.textContent = 'You’re signed in with Google.';
-    if (account) await restoreProgress(account);
+    return { session, progress: await restoreProgress(account) };
   } else if (enabled) {
     signIn.href = '/auth/google';
     signIn.removeAttribute('aria-disabled');
   } else {
     summary.textContent = 'Google sign-in is unavailable.';
   }
-  return signedIn ? session : null;
+  return { session: null };
 }
 
 export function initUsernameForm(account, onSaved) {
@@ -261,15 +379,3 @@ export function initUsernameForm(account, onSaved) {
     }
   });
 }
-
-signOut.addEventListener('click', async () => {
-  signOut.disabled = true;
-  try {
-    const response = await fetch('/api/account/logout', { method: 'POST' });
-    if (!response.ok) throw new Error('Sign-out failed');
-    location.reload();
-  } catch {
-    showStatus('Could not sign out. Please try again.');
-    signOut.disabled = false;
-  }
-});

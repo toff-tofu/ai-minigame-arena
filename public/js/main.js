@@ -15,12 +15,16 @@ import { FightScreen } from './ui/fight.js';
 import { DelveScreen } from './ui/delve.js';
 import { $, $$, toast, fmt, initFolios } from './ui/widgets.js';
 
-const account = await initAccount();
-const state = loadState();
-if (account?.level30Grant && !(state.progress.xp >= levelXp(30))) {
-  state.progress.xp = levelXp(30);
+const { session: account, progress } = await initAccount();
+const state = loadState(progress?.save);
+function applyLevel40() {
+  const minimum = levelXp(40);
+  if (state.progress.xp >= minimum) return false;
+  state.progress.xp = minimum;
   saveState(state);
+  return true;
 }
+if (progress?.level40GrantAvailable) applyLevel40();
 // Levels stop at MAX_LEVEL for now; a save above it goes back to level 65.
 {
   const xp = cappedXp(state.progress.xp);
@@ -125,6 +129,11 @@ const phaseLinks = $$('.path a');
 if (account) {
   screens.fight = new FightScreen(app);
   screens.delve = new DelveScreen(app);
+  progress.connect(() => app.save(), () => app.active === 'draft' && !screens.delve.run, () => {
+    if (!applyLevel40()) return;
+    app.refreshChip();
+    screens.draft.build();
+  });
   initUsernameForm(account, () => {
     app.refreshChip();
     if (app.active === 'fight') {
@@ -161,6 +170,7 @@ function route() {
   }
   screens[next].enter?.();
   window.scrollTo(0, 0);
+  void progress?.refresh();
 }
 window.addEventListener('hashchange', route);
 window.addEventListener('resize', () => screens[app.active]?.resize?.());

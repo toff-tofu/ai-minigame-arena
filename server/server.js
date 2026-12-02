@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { accountId, handleAccount, onlineAccount, railwayOrigin } from './accounts.js';
-import { handleProgress, level30GrantAccounts } from './progress.js';
+import { handleProgress, openLevel40Grant } from './progress.js';
 import { handleUpgrade } from './ws.js';
 import { createDelve } from './delve.js';
 import { openStore } from './db.js';
@@ -46,9 +46,9 @@ const server = createServer(async (req, res) => {
       destination.search = url.search;
       return res.writeHead(308, { Location: destination.href }).end();
     }
-    if (await handleAccount(req, res, url, accountUsername, level30Accounts, (id) => typeof ladder[id]?.username === 'string')) return;
+    if (await handleAccount(req, res, url, accountUsername, (id) => typeof ladder[id]?.username === 'string')) return;
     if (url.pathname === '/api/account/username') return await updateUsername(req, res);
-    if (url.pathname === '/api/account/progress') return await handleProgress(req, res, DATA_DIR);
+    if (url.pathname === '/api/account/progress') return await handleProgress(req, res, DATA_DIR, level40Grant);
     if (url.pathname === '/health') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ ok: true, online: clients.size, matches: matches.size, waiting: waitingCounts() }));
@@ -104,7 +104,7 @@ const START_RATING = 1000;
 // The in-memory `ladder` mirrors the profiles table.
 const store = openStore(DATA_DIR);
 const ladder = store.loadProfiles();
-const level30Accounts = railwayOrigin ? level30GrantAccounts(DATA_DIR, Object.keys(ladder)) : new Set();
+const level40Grant = openLevel40Grant(DATA_DIR, Object.keys(ladder));
 let ladderTimer = 0;
 function flushLadder() {
   clearTimeout(ladderTimer);
@@ -1060,5 +1060,4 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
 
 server.listen(PORT, HOST, () => {
   console.log(`Skirry is running. Open http://localhost:${PORT}`);
-  if (railwayOrigin) console.log(`Level 30 grant available to ${level30Accounts.size} existing Google accounts.`);
 });

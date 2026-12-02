@@ -10,8 +10,8 @@ import { headRules } from './sim/rules.js';
 import { applyCombatLessons } from './sim/combat-experience.js';
 
 export const SAVE_KEY = 'skirry.save.v1';
-let activeSaveKey = SAVE_KEY;
 const pristineSaves = new WeakMap();
+const loadedAccountSaves = new WeakMap();
 const OLD_KEY = 'relay.save.v1'; // saves from before the game was renamed
 export const MAX_VESSELS = 12;
 export const MAX_SPARRING = 8;
@@ -168,19 +168,13 @@ export function removeSparring(state, id) {
   }
 }
 
-export function useAccountSave(account) {
-  activeSaveKey = SAVE_KEY + '.' + account;
-  return activeSaveKey;
-}
-
-export function readSave(key = SAVE_KEY) {
+export function readSave() {
   try {
-    return JSON.parse(localStorage.getItem(key) || (key === SAVE_KEY && localStorage.getItem(OLD_KEY)) || 'null');
+    return JSON.parse(localStorage.getItem(SAVE_KEY) || localStorage.getItem(OLD_KEY) || 'null');
   } catch { return null; }
 }
 
-export function loadState() {
-  const raw = readSave(activeSaveKey);
+export function loadState(raw = readSave()) {
   const { arena, ...settings } = raw?.settings || {};
   let activeSlot = 0;
   const slots = [];
@@ -214,6 +208,7 @@ export function loadState() {
     sparring: (Array.isArray(raw?.sparring) ? raw.sparring : []).map(readSparring).filter(Boolean).slice(-MAX_SPARRING),
   };
   if (!slots.length || raw?.pristine) pristineSaves.set(state, JSON.stringify(encodeState(state)));
+  else if (accountSave) loadedAccountSaves.set(state, JSON.stringify(encodeState(state)));
   return state;
 }
 
@@ -249,10 +244,10 @@ export function suspendSaves() {
   clearTimeout(saveTimer);
 }
 
-let backupSave;
+let accountSave;
 
-export function setProgressBackup(save) {
-  backupSave = save;
+export function setAccountSave(save) {
+  accountSave = save;
 }
 export function saveState(s, soon = false) {
   if (savesSuspended) return;
@@ -262,9 +257,16 @@ export function saveState(s, soon = false) {
     const initial = pristineSaves.get(s);
     const pristine = initial !== undefined && initial === JSON.stringify(out);
     if (!pristine) pristineSaves.delete(s);
+    // Reading an older save can fill in defaults or migrate its shape. A
+    // passive tab should only upload after something in the game changes.
+    const loaded = loadedAccountSaves.get(s);
+    if (loaded !== undefined && loaded === JSON.stringify(out)) return;
+    loadedAccountSaves.delete(s);
     const serialized = JSON.stringify({ ...out, seenIntro: s.seenIntro, ...(pristine && { pristine }) });
-    try { localStorage.setItem(activeSaveKey, serialized); } catch (err) { console.warn('Saving failed', err); }
-    if (!pristine) backupSave?.(serialized);
+    if (accountSave) accountSave(serialized, pristine);
+    else {
+      try { localStorage.setItem(SAVE_KEY, serialized); } catch (err) { console.warn('Saving failed', err); }
+    }
   };
   if (soon) {
     if (!saveTimer) saveTimer = setTimeout(write, 4000);

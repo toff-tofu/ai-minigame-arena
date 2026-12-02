@@ -36,19 +36,24 @@ function redirect(res, location, cookies) {
   res.writeHead(303, { Location: location, 'Set-Cookie': cookies, 'Cache-Control': 'no-store' }).end();
 }
 
-export function accountId(req) {
+export function accountSession(req) {
   if (!origin) return null;
   const session = /^([\w-]{43})\.(\d{10,13})\.([\w-]{43})$/.exec(cookie(req, sessionCookie));
   if (!session) return null;
   const [, id, expires, mac] = session;
-  return Number(expires) > Date.now() && equal(mac, signature(id + '.' + expires)) ? 'google-' + id : null;
+  if (Number(expires) <= Date.now() || !equal(mac, signature(id + '.' + expires))) return null;
+  return { id: 'google-' + id, signedInAt: Number(expires) - lifetime * 1000 };
+}
+
+export function accountId(req) {
+  return accountSession(req)?.id ?? null;
 }
 
 export function onlineAccount(req) {
   return origin && req.headers.origin === origin.origin ? accountId(req) : null;
 }
 
-export async function handleAccount(req, res, url, accountUsername, level30Accounts, hasUsername = () => false) {
+export async function handleAccount(req, res, url, accountUsername, hasUsername = () => false) {
   const path = url.pathname;
   if (path === '/api/account' && req.method === 'GET') {
     const account = accountId(req);
@@ -57,7 +62,6 @@ export async function handleAccount(req, res, url, accountUsername, level30Accou
         enabled: Boolean(origin), signedIn: Boolean(account), account,
         username: account ? accountUsername(account) : null,
         usernameSet: Boolean(account && hasUsername(account)),
-        ...(level30Accounts.has(account) && { level30Grant: true }),
       }));
     return true;
   }
