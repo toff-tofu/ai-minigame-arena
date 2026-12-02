@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { accountId, handleAccount, onlineAccount, railwayOrigin } from './accounts.js';
-import { grantLevel30Once, handleProgress } from './progress.js';
+import { handleProgress, level30GrantAccounts } from './progress.js';
 import { handleUpgrade } from './ws.js';
 import { createDelve } from './delve.js';
 import { Match } from '../public/js/sim/match.js';
@@ -45,7 +45,7 @@ const server = createServer(async (req, res) => {
       destination.search = url.search;
       return res.writeHead(308, { Location: destination.href }).end();
     }
-    if (await handleAccount(req, res, url, accountUsername)) return;
+    if (await handleAccount(req, res, url, accountUsername, level30Accounts)) return;
     if (url.pathname === '/api/account/username') return await updateUsername(req, res);
     if (url.pathname === '/api/account/progress') return await handleProgress(req, res, DATA_DIR);
     if (url.pathname === '/health') {
@@ -97,7 +97,6 @@ function dataDirectory() {
 }
 
 const DATA_DIR = dataDirectory();
-if (railwayOrigin && process.env.RAILWAY_VOLUME_MOUNT_PATH) grantLevel30Once(DATA_DIR);
 const LADDER_FILE = join(DATA_DIR, 'ladder.json');
 const START_RATING = 1000;
 
@@ -113,6 +112,7 @@ function readLadder() {
 }
 
 const ladder = readLadder();
+const level30Accounts = railwayOrigin ? level30GrantAccounts(DATA_DIR, Object.keys(ladder)) : new Set();
 let ladderTimer = 0;
 function writeLadder(data) {
   mkdirSync(DATA_DIR, { recursive: true });
@@ -874,4 +874,5 @@ server.on('upgrade', (req, socket) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`Skirry is running. Open http://localhost:${PORT}`);
+  if (railwayOrigin) console.log(`Level 30 grant available to ${level30Accounts.size} existing Google accounts.`);
 });
