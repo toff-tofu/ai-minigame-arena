@@ -30,6 +30,12 @@ export const PARTNERS = {
     loadout: { weapon: 'dagger', spell: 'blast', cloak: 'none' },
     look: { horns: 'moth', ears: 'perky', eyes: 'glow', mark: 'eye', wool: '#433746', cloak: '#6a3d7c' },
   },
+  volley: {
+    name: 'Volley archer',
+    blurb: 'Keeps its distance and looses arrows and seekers, sometimes leading its shots and sometimes not. Teaches reading where shots will pass.',
+    loadout: { weapon: 'bow', spell: 'seeker', cloak: 'none' },
+    look: { horns: 'antler', ears: 'tuft', eyes: 'glow', mark: 'none', wool: '#6f7d5a', cloak: '#2f4a3a' },
+  },
   mirror: {
     name: 'Mirror',
     blurb: 'Fights a copy of its own current mind. Both sides get better together.',
@@ -37,7 +43,7 @@ export const PARTNERS = {
   },
 };
 
-export const PARTNER_ORDER = ['straw', 'wander', 'brawler', 'hexer', 'mirror'];
+export const PARTNER_ORDER = ['straw', 'wander', 'brawler', 'hexer', 'volley', 'mirror'];
 
 function steerHome(world, f, mx, my, margin = 110) {
   const d = Math.hypot(f.x, f.y);
@@ -114,6 +120,32 @@ export function scriptedController(kind, rng) {
       act.cast = aimed && d < 650 && rng.chance(0.5);
       act.attack = d < f.weapon.reach + BODY_R && Math.abs(angleDiff(ang, f.aim)) < 0.5;
       act.roll = d < 110 && rng.chance(0.12);
+      return act;
+    },
+    // Leads its shots by a factor it changes every so often, so the only way
+    // to stay safe is to watch where each shot is actually going.
+    volley(world, side) {
+      const f = world.fighters[side], o = foeOf(world, f);
+      const dx = o.x - f.x, dy = o.y - f.y, d = Math.hypot(dx, dy) || 1;
+      if (mem.react <= 0) { mem.react = rng.range(0.8, 2.2) * 20; mem.lead = rng.pick([0, 0.6, 1, 1, 1.2]); mem.jit = rng.gauss() * 0.03; }
+      mem.react -= 1;
+      const speed = f.weapon.arrow?.speed || 900;
+      const t = mem.lead * d / speed;
+      const lead = Math.atan2(dy + (o.vy + o.ky) * t, dx + (o.vx + o.kx) * t) + mem.jit;
+      act.aimAt = lead;
+      let mx = 0, my = 0;
+      const want = Math.min(400, world.borderR * 0.85);
+      if (d < want - 70) { mx = -dx / d * 0.8; my = -dy / d * 0.8; }
+      else if (d > want + 90) { mx = dx / d * 0.7; my = dy / d * 0.7; }
+      if (rng.chance(0.025)) mem.strafe *= -1;
+      mx += -dy / d * 0.5 * mem.strafe;
+      my += dx / d * 0.5 * mem.strafe;
+      [mx, my] = steerHome(world, f, mx, my, 140);
+      act.mx = mx; act.my = my;
+      const aimed = Math.abs(angleDiff(lead, f.aim)) < 0.1;
+      act.attack = aimed && d < 620 && rng.chance(0.22);
+      act.cast = aimed && d < 560 && d > 180 && rng.chance(0.05);
+      act.roll = false;
       return act;
     },
   };

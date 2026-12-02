@@ -67,14 +67,16 @@ export function applyRules(world, side, act, r) {
   else if (r.cast === 'aimed' && act.cast) act.cast = castWouldLand(world, f, o);
   act.roll = false; // there is no dodging
 
-  if (r.aim === 'foe') act.turn = clamp(angleDiff(toFoe, f.aim) / (TURN_RATE * DT * DECIDE_EVERY), -1, 1);
+  if (r.aim === 'foe') { act.turn = clamp(angleDiff(toFoe, f.aim) / (TURN_RATE * DT * DECIDE_EVERY), -1, 1); act.aimAt = undefined; }
 
   const step = r.step !== 'free' && (r.step !== 'mark' || f.mark);
   const ring = r.ring === 'inside';
   if (!step && !ring) return act;
   // Work in world space so the limits stay put while the mind turns.
+  // Minds steer in world space once their higher-level moves are worked out.
   const c = Math.cos(f.aim), s = Math.sin(f.aim);
-  let mx = c * act.mf - s * act.mr, my = s * act.mf + c * act.mr;
+  let mx = act.mx !== undefined ? act.mx : c * act.mf - s * act.mr;
+  let my = act.my !== undefined ? act.my : s * act.mf + c * act.mr;
   const remove = (ux, uy, keep) => {
     const along = mx * ux + my * uy;
     if (keep > 0 ? along < 0 : along > 0) { mx -= along * ux; my -= along * uy; }

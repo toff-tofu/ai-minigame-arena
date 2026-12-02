@@ -1209,7 +1209,7 @@ function buildDangers(world) {
     else out.push({ x: s.x, y: s.y, r: s.r, k, team: s.team });
   }
   for (const t of world.tells) out.push({ x: t.x, y: t.y, x2: t.x2, y2: t.y2, r: t.w / 2, k: t.k ?? 0.7, team: t.team });
-  for (const b of world.bolts) out.push({ x: b.x, y: b.y, x2: b.x + Math.cos(b.ang) * b.speed * 0.4, y2: b.y + Math.sin(b.ang) * b.speed * 0.4, r: b.r, k: 1, team: b.team });
+  for (const b of world.bolts) out.push({ x: b.x, y: b.y, x2: b.x + Math.cos(b.ang) * b.speed * 0.4, y2: b.y + Math.sin(b.ang) * b.speed * 0.4, r: b.r, k: 1, team: b.team, bolt: 1 });
   for (const b of world.beams) for (const [x1, y1, x2, y2] of b.segs || []) out.push({ x: x1, y: y1, x2, y2, r: b.width / 2, k: 1, team: b.team });
   for (const z of world.zones) if (z.dps > 0 || z.slow < 0.8) out.push({ x: z.x, y: z.y, r: z.r, k: z.dps > 0 ? 0.7 : 0.4, team: z.team });
   for (const w of world.waves) {

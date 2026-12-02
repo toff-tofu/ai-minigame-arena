@@ -23,6 +23,8 @@ export const TIERS = [
   { min: 1200, name: 'Lantern' },
   { min: 1350, name: 'Pyre' },
   { min: 1500, name: 'Eclipse' },
+  { min: 1700, name: 'Starfall' },
+  { min: 1900, name: 'Abyss' },
 ];
 export const tierOf = (r) => [...TIERS].reverse().find((t) => r >= t.min);
 const ID_KEY = 'skirry.id.v1';
@@ -30,8 +32,13 @@ const OLD_ID_KEY = 'relay.id.v1'; // identity from before the game was renamed
 const loadId = () => { try { return JSON.parse(localStorage.getItem(ID_KEY) || localStorage.getItem(OLD_ID_KEY) || 'null') || {}; } catch { return {}; } };
 const saveId = (v) => { try { localStorage.setItem(ID_KEY, JSON.stringify(v)); } catch { /* private mode */ } };
 const clock = (ms) => { const t = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
-const MODE_NAME = { duel: 'duel', team: 'pair fight', ffa: 'free-for-all', squad: 'squad fight' };
-const SQUAD_SIZE = 3;
+const MODE_NAME = { duel: 'duel', team: 'pair fight', ffa: 'free-for-all', squad: 'squad fight', squad4: '4v4 squad fight', squad5: '5v5 squad fight' };
+// Modes you can only see in your history, never queue for.
+const HISTORY_NAME = { ...MODE_NAME, challenge: 'hall challenge', defense: 'hall defense' };
+const SQUAD_SIZES = { squad: 3, squad4: 4, squad5: 5 };
+const MAX_SQUAD = 5;
+const isSquad = (mode) => !!SQUAD_SIZES[mode];
+const who = (v) => (v.owner && v.owner !== v.name ? `${v.name} (${v.owner})` : v.name);
 
 const lerpAngle = (a, b, k) => {
   let d = (b - a) % (Math.PI * 2);
@@ -51,7 +58,7 @@ export class FightScreen {
       () => this.match?.phase === 'fight' || this.match?.phase === 'sudden',
       () => this.endMatchView());
     this.rivals = [];
-    this.net = { state: 'idle', since: 0, waiting: { duel: 0, team: 0, ffa: 0, squad: 0 }, online: 0, fights: 0, party: null, profile: null, ladder: [] };
+    this.net = { state: 'idle', since: 0, waiting: { duel: 0, team: 0, ffa: 0, squad: 0, squad4: 0, squad5: 0 }, online: 0, fights: 0, party: null, profile: null, ladder: [], hall: null };
     this.loadRivals();
     $('#seal-core').addEventListener('click', () => {
       if (this.gateMode === 'self') this.startSelf();
@@ -67,7 +74,7 @@ export class FightScreen {
         const mode = b.dataset.mode;
         if (mode === this.gateMode) return;
         if (this.inPair && mode === 'duel') { toast('A party of two always fights as a pair. Leave the party to duel alone.'); return; }
-        if (this.inPair && mode === 'squad') { toast('Squad fights are one player a side. Leave the party to draft a squad.'); return; }
+        if (this.inPair && isSquad(mode)) { toast('Squad fights are one player a side. Leave the party to draft a squad.'); return; }
         this.gateOverride = MODE_NAME[mode] ? null : mode;
         if (!this.gateOverride) {
           this.s.settings.queueMode = mode;
@@ -214,6 +221,7 @@ export class FightScreen {
     this.renderLobby();
     this.connect();
     this.send({ t: 'ladder' });
+    this.send({ t: 'hall' });
     this.arena.resize();
     $('#fight-banner').hidden = true;
     if (this.mode === 'online' && this.match && !this.match.result) { $('#lobby').hidden = true; $('#match').hidden = false; this.arena.resize(); return; }
@@ -242,7 +250,7 @@ export class FightScreen {
       : { name: '?', look: { ...vessel.look, wool: '#433746', cloak: '#2f2934' }, loadout: vessel.loadout };
     this.previewWorld = createWorld({
       fighters: [
-        { name: this.app.username, look: vessel.look, loadout: vessel.loadout, x: -90, y: 30, aim: -0.2 },
+        { name: vessel.name, look: vessel.look, loadout: vessel.loadout, x: -90, y: 30, aim: -0.2 },
         { ...foe, x: 90, y: -20, aim: Math.PI + 0.2 },
       ],
       seed: 1, hitstop: false,
@@ -267,6 +275,7 @@ export class FightScreen {
     this.renderParty();
     this.renderStanding();
     this.renderLadder();
+    this.renderHall();
     this.renderRivals();
     this.renderInvite();
   }
@@ -275,8 +284,10 @@ export class FightScreen {
 
   get gateMode() {
     const mode = this.s.settings.queueMode || 'duel';
-    return this.gateOverride || (this.inPair && mode !== 'ffa' && mode !== 'squad' ? 'team' : mode);
+    return this.gateOverride || (this.inPair && mode !== 'ffa' && !isSquad(mode) ? 'team' : mode);
   }
+
+  get squadSize() { return SQUAD_SIZES[this.gateMode] || 3; }
 
   // ---------------------------------------------------------------- squad draft
 
@@ -284,7 +295,7 @@ export class FightScreen {
   squadPool() {
     const own = this.s.slots.map((slot, i) => ({
       key: `slot:${i}`, slot, name: slot.vessel.name, look: slot.vessel.look, loadout: slot.vessel.loadout,
-      note: slot.mind.rounds ? `${fmt(slot.mind.rounds)} rounds` : 'Fresh mind',
+      note: this.botNote(slot),
     }));
     const house = this.rivals.map((r) => ({ key: `rival:${r.id}`, rival: r, name: r.name, look: r.look, loadout: r.loadout, note: 'House rival' }));
     return [...own, ...house];
@@ -293,13 +304,16 @@ export class FightScreen {
   squadPicks() {
     const pool = this.squadPool();
     const keys = Array.isArray(this.s.settings.squad) ? this.s.settings.squad : [];
-    return [...new Set(keys)].map((k) => pool.find((p) => p.key === k)).filter(Boolean).slice(0, SQUAD_SIZE);
+    return [...new Set(keys)].map((k) => pool.find((p) => p.key === k)).filter(Boolean).slice(0, this.squadSize);
   }
 
   setSquad(picks) {
-    this.s.settings.squad = picks.map((p) => p.key);
+    // Picks beyond the current size are kept, so a 5v5 draft survives a look at 3v3.
+    const keys = Array.isArray(this.s.settings.squad) ? this.s.settings.squad : [];
+    const rest = keys.filter((k) => !picks.some((p) => p.key === k)).slice(0, Math.max(0, MAX_SQUAD - picks.length));
+    this.s.settings.squad = picks.length < this.squadSize ? picks.map((p) => p.key) : [...picks.map((p) => p.key), ...rest];
     this.app.save(true);
-    if (this.net.state === 'searching' && this.net.queueMode === 'squad') this.cancel();
+    if (this.net.state === 'searching' && isSquad(this.net.queueMode)) this.cancel();
     this.renderSquad();
     this.paintGate();
   }
@@ -308,7 +322,7 @@ export class FightScreen {
     const picks = this.squadPicks();
     const at = picks.findIndex((p) => p.key === entry.key);
     if (at >= 0) picks.splice(at, 1);
-    else if (picks.length >= SQUAD_SIZE) { toast(`A squad holds ${SQUAD_SIZE}. Remove one first.`); return; }
+    else if (picks.length >= this.squadSize) { toast(`A ${this.squadSize}v${this.squadSize} squad holds ${this.squadSize}. Remove one first.`); return; }
     else picks.push(entry);
     play('pick');
     this.setSquad(picks);
@@ -317,13 +331,15 @@ export class FightScreen {
   renderSquad() {
     const host = $('#squad-draft');
     const live = this.mode === 'online' && this.match && !this.match.result;
-    host.hidden = this.gateMode !== 'squad' || live;
+    host.hidden = !isSquad(this.gateMode) || live;
     if (host.hidden) return;
+    const size = this.squadSize;
     const picks = this.squadPicks();
     const picked = $('#squad-picked'), pool = $('#squad-pool');
     picked.innerHTML = '';
     pool.innerHTML = '';
-    for (let i = 0; i < SQUAD_SIZE; i++) {
+    picked.style.gridTemplateColumns = `repeat(${size}, minmax(0, 1fr))`;
+    for (let i = 0; i < size; i++) {
       const p = picks[i];
       if (!p) {
         picked.append(el('div', { class: 'party-slot empty' }, el('span', { class: 'plus', 'aria-hidden': 'true' }), el('small', { text: i === 0 ? 'Lead' : 'Open pick' })));
@@ -336,9 +352,9 @@ export class FightScreen {
       b.addEventListener('click', () => this.toggleSquad(p));
       picked.append(b);
     }
-    $('#squad-hint').textContent = picks.length < SQUAD_SIZE
-      ? `Draft ${SQUAD_SIZE - picks.length} more. Your own vessels bring their training; house rivals fill gaps.`
-      : 'Your first pick leads: you start out calling its cards. Tab switches between your three in the ring.';
+    $('#squad-hint').textContent = picks.length < size
+      ? `Draft ${size - picks.length} more. Your own vessels bring their training and earn their own rating; house rivals fill gaps.`
+      : `Your first pick leads: you start out calling its cards. Tab switches between your ${size} in the ring.`;
     const section = (label, list) => {
       if (!list.length) return;
       pool.append(el('span', { class: 'pool-label', text: label }));
@@ -439,13 +455,14 @@ export class FightScreen {
         const others = Math.max(0, (n.waiting[mode] || 0) - (n.party?.members.length || 1));
         line.textContent = `Looking for a ${MODE_NAME[mode]}. ${others ? `${others} other${others === 1 ? '' : 's'} looking too.` : 'Nobody else is looking yet.'}${Date.now() - n.since > 6000 ? ' If nobody turns up within 20 seconds, a house rival steps in for an unrated fight.' : ''}`;
       }
-    } else if (mode === 'squad') {
-      const short = SQUAD_SIZE - this.squadPicks().length;
+    } else if (isSquad(mode)) {
+      const size = this.squadSize;
+      const short = size - this.squadPicks().length;
       big.textContent = short > 0 ? 'Draft a squad' : 'Find a fight';
-      small.textContent = short > 0 ? `${short} pick${short === 1 ? '' : 's'} to go` : 'Three against three';
+      small.textContent = short > 0 ? `${short} pick${short === 1 ? '' : 's'} to go` : `${size} against ${size}`;
       line.textContent = short > 0
-        ? `Rated. Draft ${SQUAD_SIZE} vessels below, then face another player's squad.`
-        : `Rated. ${n.waiting.squad || 0} looking for a squad fight.`;
+        ? `Rated. Draft ${size} vessels below, then face another player's squad.`
+        : `Rated. ${n.waiting[mode] || 0} looking for a ${size}v${size} squad fight.`;
     } else if (mode === 'ffa') {
       big.textContent = 'Find a fight';
       small.textContent = 'Everyone for themselves';
@@ -475,13 +492,13 @@ export class FightScreen {
     const slots = $('#party-slots'), actions = $('#party-actions');
     slots.innerHTML = '';
     actions.innerHTML = '';
-    const members = n.party?.members?.length ? n.party.members : [{ name: this.app.username, look: vessel.look, loadout: vessel.loadout, rating: n.profile?.rating ?? 1000, you: true }];
+    const members = n.party?.members?.length ? n.party.members : [{ name: vessel.name, owner: this.app.username, look: vessel.look, loadout: vessel.loadout, rating: n.profile?.rating ?? 1000, you: true }];
     for (let i = 0; i < 2; i++) {
       const m = members[i];
       if (m) {
         slots.append(el('div', { class: `party-slot${m.you ? ' you' : ''}` },
           portrait(m.look, m.loadout, 64, 64, { scale: 0.95, feet: -6 }),
-          el('b', { text: m.name }), el('small', { text: `${m.you ? 'You' : 'Partner'}, ${m.rating}` })));
+          el('b', { text: m.name }, m.owner ? el('span', { class: 'owner', text: m.owner }) : null), el('small', { text: `${m.you ? 'You' : 'Partner'}, ${m.rating}` })));
       } else {
         slots.append(el('div', { class: 'party-slot empty' }, el('span', { class: 'plus', 'aria-hidden': 'true' }), el('b', { text: 'Open seat' }),
           el('small', { text: n.party ? `Share code ${n.party.code}` : 'Invite a friend to fight as a pair' })));
@@ -525,12 +542,13 @@ export class FightScreen {
         el('dt', { text: 'Knockouts' }), el('dd', { text: String(p?.kos || 0) }),
         el('dt', { text: 'Damage a fight' }), el('dd', { text: fights ? `${fmt(p.dealt / fights)} dealt, ${fmt(p.taken / fights)} taken` : '–' }),
         el('dt', { text: 'Best rating' }), el('dd', { text: String(p?.best ?? 1000) }),
+        el('dt', { text: vessel.name }), el('dd', { text: this.botRecord(this.app.character)?.fights ? `${this.botRecord(this.app.character).rating}, ${tierOf(this.botRecord(this.app.character).rating).name} (this bot's own rating)` : 'No rated fights for this bot yet' }),
         el('dt', { text: 'Streak' }), el('dd', { text: !p?.streak ? 'None' : p.streak > 0 ? `${p.streak} won in a row` : `${-p.streak} lost in a row` }),
       ),
     );
     const hist = p?.history || [];
     if (hist.length) {
-      host.append(el('ol', { class: 'recent', 'aria-label': 'Recent fights' }, ...hist.slice(0, 8).map((h) => el('li', { class: h.score === 1 ? 'w' : h.score === 0 ? 'l' : 'd', title: `${h.score === 1 ? 'Won' : h.score === 0 ? 'Lost' : 'Drew'} against ${h.vs.join(' and ')} (${MODE_NAME[h.mode] || 'duel'}, ${h.reason === 'ko' ? 'knockout' : 'time'})` },
+      host.append(el('ol', { class: 'recent', 'aria-label': 'Recent fights' }, ...hist.slice(0, 8).map((h) => el('li', { class: h.score === 1 ? 'w' : h.score === 0 ? 'l' : 'd', title: h.mode === 'defense' ? `Your bot ${h.bot} ${h.score === 1 ? 'held off' : h.score === 0 ? 'fell to' : 'drew with'} ${h.vs.join(' and ')} in the hall` : `${h.score === 1 ? 'Won' : h.score === 0 ? 'Lost' : 'Drew'} against ${h.vs.join(' and ')} (${HISTORY_NAME[h.mode] || 'duel'}, ${h.reason === 'ko' ? 'knockout' : 'time'})` },
         el('b', { text: h.score === 1 ? 'W' : h.score === 0 ? 'L' : 'D' }),
         el('span', { text: h.vs.join(' & ') }),
         el('small', { text: `${h.delta >= 0 ? '+' : '−'}${Math.abs(h.delta)}` })))));
@@ -555,6 +573,57 @@ export class FightScreen {
     }
   }
 
+
+  // A vessel slot's own rating, once it has fought rated.
+  botRecord(slot) { return this.net.profile?.bots?.[slot.vessel.id] || null; }
+  botNote(slot) {
+    const b = this.botRecord(slot);
+    if (b?.fights) return `${b.rating} · ${tierOf(b.rating).name}`;
+    return slot.mind.rounds ? `${fmt(slot.mind.rounds)} rounds` : 'Fresh mind';
+  }
+
+  // Your bots with their own ratings, and other players' saved bots to challenge.
+  renderHall() {
+    const h = this.net.hall;
+    const mine = $('#hall-mine'), list = $('#hall-list');
+    if (!mine) return;
+    mine.innerHTML = '';
+    list.innerHTML = '';
+    const after = h?.after ?? 5;
+    $('#hall-line').textContent = `Each bot keeps its own rating. After ${after} rated fights it is saved here, where others may duel it once a day: its rating, and some of yours, ride on it.`;
+    const rows = h?.mine || [];
+    const owner = this.app.username;
+    if (!rows.length) mine.append(el('li', { class: 'empty', text: 'Your bots have no rated fights yet.' }));
+    for (const b of rows) {
+      mine.append(el('li', { class: 'me' },
+        b.look ? portrait(b.look, b.loadout || { weapon: 'sword', spell: 'blast', cloak: 'moth' }, 30, 30, { scale: 0.42, feet: -4, weapon: false }) : el('span'),
+        el('span', { class: 'nm', text: b.name }, el('small', { text: owner ? `${owner} · ${b.wins}–${b.losses}` : `${b.wins}–${b.losses}` })),
+        el('span', { class: 'tr', text: tierOf(b.rating).name }),
+        el('b', { text: String(b.rating) }),
+        el('span', { class: `tag${b.saved ? ' saved' : ''}`, text: b.saved ? 'In the hall' : `${b.toGo} to go` })));
+    }
+    const others = h?.others || [];
+    $('#hall-note').textContent = others.length ? `${others.length} saved` : '';
+    if (!others.length) list.append(el('li', { class: 'empty', text: 'No one else has a saved bot yet.' }));
+    const busy = (this.match && !this.match.result) || this.net.state === 'searching';
+    for (const b of others) {
+      const go = el('button', { type: 'button', class: 'btn', text: b.ready ? 'Duel' : 'Tomorrow', title: b.ready ? `Duel ${b.name}, ${b.owner}'s bot. Rated.` : 'You dueled this bot today. Challenges reset at midnight UTC.' });
+      go.disabled = !b.ready || busy;
+      go.addEventListener('click', () => this.challenge(b));
+      list.append(el('li', {},
+        portrait(b.look, b.loadout || { weapon: 'sword', spell: 'blast', cloak: 'moth' }, 30, 30, { scale: 0.42, feet: -4, weapon: false }),
+        el('span', { class: 'nm', text: b.name }, el('small', { text: `${b.owner} · ${b.wins}–${b.losses}` })),
+        el('span', { class: 'tr', text: tierOf(b.rating).name }),
+        el('b', { text: String(b.rating) }),
+        go));
+    }
+  }
+
+  challenge(b) {
+    if (this.mode === 'local' && this.match && !this.match.result) return;
+    if (this.net.state === 'searching' || this.roomCode || this.net.ffa) this.cancel();
+    this.withServer(() => { this.hello(); this.send({ t: 'challenge', key: b.key }); play('pick'); });
+  }
 
   async loadRivals() {
     try {
@@ -607,7 +676,7 @@ export class FightScreen {
     if (this.ws && this.ws.readyState <= 1) return;
     const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
     try { this.ws = new WebSocket(url); } catch { this.net.state = 'offline'; this.paintGate(); return; }
-    this.ws.onopen = () => { if (this.net.state === 'offline') this.net.state = 'idle'; this.hello(); this.send({ t: 'ladder' }); };
+    this.ws.onopen = () => { if (this.net.state === 'offline') this.net.state = 'idle'; this.hello(); this.send({ t: 'ladder' }); this.send({ t: 'hall' }); };
     this.ws.onmessage = (e) => this.onNet(JSON.parse(e.data));
     this.ws.onclose = () => {
       if (this.mode === 'online' && this.match) { toast('Lost the connection to the server.'); this.endMatchView(); }
@@ -660,8 +729,8 @@ export class FightScreen {
     this.withServer(() => {
       if (this.gateMode !== mode || (this.mode === 'local' && this.match && !this.match.result)) return;
       this.hello();
-      if (mode === 'squad') {
-        if (this.squadPicks().length < SQUAD_SIZE) { toast(`Draft ${SQUAD_SIZE} vessels first.`); return; }
+      if (isSquad(mode)) {
+        if (this.squadPicks().length < this.squadSize) { toast(`Draft ${this.squadSize} vessels first.`); return; }
         this.send({ t: 'queue', mode, squad: this.squadPayload() });
       } else this.send({ t: 'queue', mode });
       this.net.auto = auto;
@@ -742,6 +811,7 @@ export class FightScreen {
         break;
       case 'note': toast(m.text); break;
       case 'ladder': n.ladder = m.top; if (m.me) n.profile = m.me; lobby(); break;
+      case 'hall': n.hall = m; if (this.app.active === 'fight') { this.renderHall(); this.renderSquad(); } break;
       case 'error': this.status(m.text, true); toast(m.text); break;
       case 'start': this.roomCode = null; n.ffa = null; n.state = 'fighting'; this.startOnline(m); break;
       case 'snap': this.onSnap(m); break;
@@ -807,6 +877,7 @@ export class FightScreen {
     this.renderLobby();
     this.preview(this.previewRival || this.rivals[0]);
     this.send({ t: 'ladder' });
+    this.send({ t: 'hall' });
     if (self) $('#seal-core').focus({ preventScroll: true });
   }
 
@@ -816,7 +887,7 @@ export class FightScreen {
     this.roomCode = null;
     this.status('');
     const s = this.app.character;
-    const bot = structuredClone({ ...vesselForFight(s, this.app.username), params: s.mind.params });
+    const bot = structuredClone({ ...vesselForFight(s), owner: this.app.username, params: s.mind.params });
     const player = { ...bot, cards: [] };
     this.matchMode = 'self';
     this.startPractice([player, bot], s, (fighter, time) => this.selfControls.action(fighter, time));
@@ -826,7 +897,7 @@ export class FightScreen {
   startLocal(rival) {
     const s = this.app.character;
     if (this.net.state === 'searching' || this.roomCode || this.net.ffa) this.cancel();
-    const me = { ...vesselForFight(s, this.app.username), params: s.mind.params.slice() };
+    const me = { ...vesselForFight(s), owner: this.app.username, params: s.mind.params.slice() };
     const foe = { name: rival.name, look: rival.look, loadout: rival.loadout, cards: rival.cards, rules: rival.rules, params: decodeParams(rival.params), rounds: rival.rounds };
     if (!foe.params) { toast(`${rival.name} could not be loaded.`); return; }
     this.matchMode = 'duel';
@@ -886,8 +957,12 @@ export class FightScreen {
     this.showMatch();
     play('pick');
     if (this.vsBots) toast('Nobody else was looking, so a house rival stepped in. This fight is unrated.', 5000);
+    if (m.mode === 'challenge') {
+      const foe = m.vessels.find((v) => v.team !== m.team);
+      toast(`A rated duel against ${foe ? who(foe) : 'a saved bot'}${foe?.botRating ? `, rated ${foe.botRating}` : ''}.`, 5000);
+    }
     if (this.app.active !== 'fight') {
-      const foes = m.vessels.filter((v) => v.team !== m.team).map((v) => v.name).join(' and ');
+      const foes = m.vessels.filter((v) => v.team !== m.team).map(who).join(' and ');
       $('#fight-banner-text').innerHTML = `Your vessel is fighting <b>${foes}</b>${this.vsBots ? ' (a house rival, unrated)' : ''}.`;
       $('#fight-banner').hidden = false;
     }
@@ -937,13 +1012,13 @@ export class FightScreen {
       // It fought while you were elsewhere: tell you, and keep the result for later.
       const won = m.result.winner === m.team, draw = m.result.winner < 0;
       toast(`${draw ? 'A draw' : won ? 'Victory' : 'Defeat'} in the ring${m.delta ? ` (${m.delta > 0 ? '+' : '−'}${Math.abs(m.delta)} rating)` : ''}.`, 5000);
-      this.pendingResult = { result: m.result, delta: m.delta, repeat: m.repeat, team: m.team, learned: this.combatLearned };
+      this.pendingResult = { result: m.result, delta: m.delta, repeat: m.repeat, team: m.team, bots: m.bots, learned: this.combatLearned };
       this.recordResult(m.result, m.team, true);
       this.match = null; this.view = null; this.mode = null;
       $('#fight-banner').hidden = true;
       return;
     }
-    this.showResult(m.result, { delta: m.delta, repeat: m.repeat, team: m.team });
+    this.showResult(m.result, { delta: m.delta, repeat: m.repeat, team: m.team, bots: m.bots });
   }
 
 
@@ -969,7 +1044,8 @@ export class FightScreen {
       for (const i of ids) {
         const unit = el('div', { class: `hud-unit${i === this.side ? ' self' : ''}` },
           el('div', { class: 'hud-portrait' }, portrait(v[i].look, v[i].loadout, 64, 64, { scale: 0.95, feet: -8, weapon: false })),
-          el('div', { class: 'hud-name', text: self && !mine ? `Bot · ${v[i].name}` : v[i].name }),
+          el('div', { class: 'hud-name', text: self && !mine ? `Bot · ${v[i].name}` : v[i].name },
+            !self && v[i].owner && v[i].owner !== v[i].name ? el('span', { class: 'owner hud-owner', text: v[i].ghost ? `${v[i].owner}'s saved bot` : v[i].owner }) : null),
           el('div', { class: 'hearts', html: heartsHTML(MAX_HP, MAX_HP, mine ? '#e0a22e' : '#c4263d') }),
           el('div', { class: 'spirit' }, el('i')),
           self ? el('div', { class: 'hud-values' }) : null,
@@ -1251,7 +1327,11 @@ export class FightScreen {
     if (draw) s.record.draws++; else if (won) s.record.wins++; else s.record.losses++;
     this.app.save();
     const ranked = online && this.rated !== false;
-    const xp = ranked ? XP.online + (won ? XP.onlineWin : 0) : XP.practice + (won ? XP.practiceWin : 0);
+    // Ranked pays well, and a win streak pays more for each win in a row.
+    const streak = won ? Math.min(XP.rankedStreakMax, Math.max(0, (this.net.profile?.streak ?? 1) - 1)) : 0;
+    this.lastStreakXp = ranked ? streak * XP.rankedStreak : 0;
+    const xp = ranked ? XP.ranked + (won ? XP.rankedWin : 0) + this.lastStreakXp
+      : XP.practice + (won ? XP.practiceWin : 0);
     this.lastXp = this.app.gainXp(xp, ranked ? 'fight' : 'practice');
   }
 
@@ -1299,11 +1379,13 @@ export class FightScreen {
         : extra.delta !== undefined && this.mode === 'online' && this.rated
         ? el('p', { class: `delta ${extra.delta >= 0 ? 'up' : 'down'}`, html: `Rating <b>${extra.delta >= 0 ? '+' : '−'}${Math.abs(extra.delta)}</b> to ${this.net.profile?.rating ?? ''}, ${tierOf(this.net.profile?.rating ?? 1000).name}${extra.repeat ? `<br><small>Worth ${Math.round(Math.max(0.1, 0.6 ** extra.repeat) * 100)}%: fight ${extra.repeat + 1} against them in a day. Repeat fights count for less.</small>` : ''}` })
         : null,
+      // Each of your bots in the fight moves its own rating.
+      ...(this.mode === 'online' && this.rated ? (extra.bots || []).map((b) => el('p', { class: `delta ${b.delta >= 0 ? 'up' : 'down'}`, html: `${b.name}: <b>${b.delta >= 0 ? '+' : '−'}${Math.abs(b.delta)}</b> to ${b.rating}${b.savedNow ? '<br><small>Saved to the hall. Other players can now duel it once a day.</small>' : b.toGo ? `<br><small>${b.toGo} more rated ${b.toGo === 1 ? 'fight' : 'fights'} until it is saved to the hall.</small>` : ''}` })) : []),
       self ? null
-        : el('p', { class: 'xp-gain', html: `<b>+${this.lastXp || 0} XP</b> toward level ${this.app.level + 1}` }),
+        : el('p', { class: 'xp-gain', html: `<b>+${this.lastXp || 0} XP</b> toward level ${this.app.level + 1}${this.lastStreakXp ? `, ${this.lastStreakXp} of it for your win streak` : ''}` }),
       (extra.learned ?? this.combatLearned) ? el('p', { class: 'xp-gain', text: 'Your vessel learned from this fight.' }) : null,
       el('div', { class: 'result-table', style: `grid-template-columns: 1fr repeat(${cols}, auto)` },
-        el('span', { class: 'h' }), ...order.map((i) => el('b', { class: `h${team(i) === myTeam ? ' ally' : ' foe'}`, text: v[i].name })),
+        el('span', { class: 'h' }), ...order.map((i) => el('b', { class: `h${team(i) === myTeam ? ' ally' : ' foe'}`, text: v[i].name, title: v[i].owner ? `${v[i].name}, ${v[i].owner}'s bot` : v[i].name })),
         ...row('Damage dealt', (x) => Math.round(x.dealt)),
         ...row('Knockouts', (x) => x.kos || 0),
         ...row('Melee hits', (x) => x.hits),
@@ -1318,12 +1400,12 @@ export class FightScreen {
       again.addEventListener('click', () => self ? this.startSelf() : this.startLocal(this.rival));
       buttons.append(again);
     } else {
-      if (this.matchMode !== 'friendly') {
+      if (this.matchMode !== 'friendly' && this.matchMode !== 'challenge') {
         const find = el('button', { type: 'button', class: 'btn btn-primary', text: 'Find another fight' });
         find.addEventListener('click', () => { this.endMatchView(); this.queue(); });
         buttons.append(find);
       }
-      if ((v.length === 2 || ffa) && !this.rematchGone) {
+      if ((v.length === 2 || ffa) && !this.rematchGone && this.matchMode !== 'challenge') {
         const again = el('button', { type: 'button', id: 'rematch-btn', class: 'btn', text: ffa ? 'Fight again with this group' : 'Ask for a rematch' });
         again.addEventListener('click', () => { this.send({ t: 'rematch' }); again.disabled = true; });
         buttons.append(again);

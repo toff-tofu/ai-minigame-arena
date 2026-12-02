@@ -34,7 +34,8 @@ export class Match {
         const a = Math.PI + (teamIds.indexOf(t) / teamIds.length) * Math.PI * 2 + (k - (n - 1) / 2) * 0.35;
         return { x: Math.cos(a) * 230, y: Math.sin(a) * 230, aim: a + Math.PI, team: t };
       }
-      const y = (k - (n - 1) / 2) * 130 + (t ? -30 : 30);
+      // Bigger squads stand closer together so the line still fits the ring.
+      const y = (k - (n - 1) / 2) * (n > 3 ? 95 : 130) + (t ? -30 : 30);
       return { x: t ? 220 : -220, y, aim: t ? Math.PI : 0, team: t };
     });
     this.teams = teams;

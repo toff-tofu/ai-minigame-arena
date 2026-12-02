@@ -296,7 +296,9 @@ export const ARENAS = [
 
 // Progression. Everything not in STARTER is earned by reaching a level.
 // XP comes from training rounds, fights, and winning fights.
-export const XP = { round: 1, practice: 25, practiceWin: 25, online: 50, onlineWin: 50 };
+// Rated (ranked) fights pay far more than practice, more again for a win, and a
+// win streak adds a bonus for each win in a row (up to five).
+export const XP = { round: 1, practice: 25, practiceWin: 25, online: 50, onlineWin: 50, ranked: 90, rankedWin: 160, rankedStreak: 30, rankedStreakMax: 5 };
 export const levelXp = (l) => 50 * (l - 1) * l; // total XP needed to reach level l
 export const levelFor = (xp) => { let l = 1; while (xp >= levelXp(l + 1)) l++; return l; };
 export const STARTER = {
@@ -359,6 +361,7 @@ export const PRAISE = [
   { key: 'care', group: 'fight', label: 'Careful swings', hint: 'Scold for swinging at empty air.' },
   { key: 'hurt', group: 'safe', label: 'Avoid hits', hint: 'Scold for every bit of damage it takes.' },
   { key: 'inside', group: 'safe', label: 'Stay inside the ring', hint: 'Scold for standing in the closing dark.' },
+  { key: 'clear', group: 'safe', label: 'Keep out of red marks', hint: 'Scold for standing where a shot or a marked strike is about to land. Teaches reading shots and telegraphs.' },
   { key: 'face', group: 'where', label: 'Face the foe', hint: 'Praise for pointing its aim at the foe.' },
   { key: 'close', group: 'where', label: 'Close in', hint: 'Praise for staying near striking distance.' },
   { key: 'far', group: 'where', label: 'Keep spell range', hint: 'Praise for hanging a few steps beyond striking distance.' },
@@ -371,10 +374,10 @@ export const PRAISE = [
 export const PRAISE_MAX = 3;
 const ZERO = Object.fromEntries(PRAISE.map((p) => [p.key, 0]));
 
-export const DEFAULT_PRAISE = { ...ZERO, hit: 2, spell: 2, win: 2, care: 0.5, hurt: 1.5, inside: 1.5, face: 1, close: 1 };
+export const DEFAULT_PRAISE = { ...ZERO, hit: 2, spell: 2, win: 2, care: 0.5, hurt: 1.5, inside: 1.5, clear: 1, face: 1, close: 1 };
 
 // One-click goals. Each sets every praise slider (marker sliders are kept).
-const G = (o) => ({ ...ZERO, inside: 1.5, ...o });
+const G = (o) => ({ ...ZERO, inside: 1.5, clear: 1, ...o });
 export const GOALS = [
   { id: 'brawl', name: 'Brawl', sigil: 'fang', line: 'Trade blows up close and go for the knockout.', praise: G({ hit: 3, spell: 1.5, win: 2.5, hurt: 1, close: 2, face: 1 }) },
   { id: 'close', name: 'Close in', sigil: 'pin', line: 'Get to striking distance and stay there. Hits do not matter.', praise: G({ close: 3, face: 2, hurt: 0.5 }) },
@@ -420,7 +423,7 @@ export const cardTarget = (c) => (c && TARGET_IDS.includes(c.target) ? c.target 
 
 export const USUAL_CARD = { name: 'Usual', sigil: 'usual', target: 'none' };
 export const CARD_SIGILS = ['fang', 'eye', 'star', 'moon', 'pin', 'flame', 'knot'];
-const P = (o) => ({ ...ZERO, hit: 1, spell: 1, hurt: 1, face: 1, inside: 1.5, win: 1, care: 0.5, ...o });
+const P = (o) => ({ ...ZERO, hit: 1, spell: 1, hurt: 1, face: 1, inside: 1.5, clear: 1, win: 1, care: 0.5, ...o });
 export const CARD_TEMPLATES = [
   { name: 'Press', sigil: 'fang', target: 'none', praise: P({ hit: 3, spell: 1, hurt: 0.5, close: 3, inside: 1, win: 2, care: 0 }) },
   { name: 'Guard', sigil: 'eye', target: 'none', praise: P({ hit: 0.5, spell: 0.5, hurt: 3, far: 3, win: 0.5 }) },

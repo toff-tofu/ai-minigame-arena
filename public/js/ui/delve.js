@@ -2,7 +2,8 @@
 // dungeon, and descend through its rooms to the boss. As everywhere in Relay,
 // the vessels' minds do the fighting; you call strategy cards for your own.
 //
-// Only players' vessels descend: house rivals never fill the circle's seats.
+// House rivals never fill the circle's seats, but each player may bring up to
+// two of their own trained bots (other vessel slots), which call their own cards.
 // A party of just you runs here in the page.
 // A party with other players runs on the server, which streams the rooms.
 
@@ -22,6 +23,7 @@ const ID_KEY = 'relay.id.v1';
 const loadId = () => { try { return JSON.parse(localStorage.getItem(ID_KEY) || 'null') || {}; } catch { return {}; } };
 const needsSpot = (c) => cardTarget(c) === 'spot';
 const mmss = (s) => { const t = Math.max(0, Math.ceil(s)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+export const MAX_DELVE_BOTS = 2;
 const lerpAngle = (a, b, k) => { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return a + d * k; };
 
 export class DelveScreen {
@@ -53,6 +55,50 @@ export class DelveScreen {
   }
   unlocked(D) { return this.app.level >= D.level; }
 
+  // Your other vessel slots that you picked to come along.
+  botSlots() {
+    const ids = Array.isArray(this.prefs.bots) ? this.prefs.bots : [];
+    return ids.map((id) => this.s.slots.find((slot) => slot.vessel.id === id && slot !== this.c)).filter(Boolean).slice(0, MAX_DELVE_BOTS);
+  }
+
+  toggleBot(slot) {
+    const picks = this.botSlots();
+    const at = picks.indexOf(slot);
+    if (at >= 0) picks.splice(at, 1);
+    else if (picks.length >= MAX_DELVE_BOTS) { toast(`Bring at most ${MAX_DELVE_BOTS} bots. Remove one first.`); return; }
+    else if (this.seats().length >= MAX_PARTY) { toast(`The circle holds ${MAX_PARTY} vessels.`); return; }
+    else picks.push(slot);
+    this.prefs.bots = picks.map((p) => p.vessel.id);
+    this.app.save(true);
+    play('pick');
+    this.sendBots();
+    this.renderCoven(); this.renderBots(); this.preview();
+  }
+
+  sendBots() {
+    if (this.party?.code) this.send({ t: 'dpBots', bots: this.botSlots().map((slot) => ({ ...this.combatRoster.prepare(slot), study: null })) });
+  }
+
+  renderBots() {
+    const pool = $('#dv-bots-pool');
+    pool.innerHTML = '';
+    const others = this.s.slots.filter((slot) => slot !== this.c);
+    const picks = this.botSlots();
+    $('#dv-bots').hidden = !others.length;
+    $('#dv-bots-hint').textContent = picks.length
+      ? `${picks.length} of ${MAX_DELVE_BOTS} bots coming along. They call their own cards.`
+      : `Bring up to ${MAX_DELVE_BOTS} of your trained bots from your other vessel slots.`;
+    for (const slot of others) {
+      const on = picks.includes(slot);
+      const v = slot.vessel;
+      const b = el('button', { type: 'button', class: on ? 'on' : '', 'aria-pressed': String(on), title: on ? `Leave ${v.name} behind` : `Bring ${v.name}` },
+        portrait(v.look, v.loadout, 40, 40, { scale: 0.6, feet: -4 }), el('b', { text: v.name }),
+        el('small', { text: slot.mind.rounds ? `${fmt(slot.mind.rounds)} rounds` : 'Fresh mind' }));
+      b.addEventListener('click', () => this.toggleBot(slot));
+      pool.append(b);
+    }
+  }
+
   // ---------------------------------------------------------------- lobby
 
   enter() {
@@ -66,16 +112,18 @@ export class DelveScreen {
     $('#dv-lobby').hidden = false;
     $('#dv-run').hidden = true;
     this.renderCoven();
+    this.renderBots();
     this.renderDoors();
     this.renderBestiary();
     this.preview();
   }
 
-  // Who would walk in: the players on the circle, and nobody else.
+  // Who would walk in: the players on the circle and the bots they bring.
   seats() {
     const s = this.c;
-    const me = { name: this.app.username, look: s.vessel.look, loadout: s.vessel.loadout, you: true };
-    return this.party?.members?.length ? this.party.members : [me];
+    const me = { name: s.vessel.name, owner: this.app.username, look: s.vessel.look, loadout: s.vessel.loadout, you: true };
+    if (this.party?.members?.length) return this.party.members;
+    return [me, ...this.botSlots().map((slot) => ({ name: slot.vessel.name, owner: this.app.username, look: slot.vessel.look, loadout: slot.vessel.loadout, bot: true, mine: true }))];
   }
 
   renderCoven() {
@@ -88,9 +136,9 @@ export class DelveScreen {
       const m = seats[i];
       const pos = `left:${50 + Math.cos(a) * 40}%;top:${50 + Math.sin(a) * 40}%`;
       if (m) {
-        host.append(el('div', { class: `seat${m.you ? ' you' : ''}`, style: pos, title: m.you ? 'You' : m.name },
+        host.append(el('div', { class: `seat${m.you ? ' you' : ''}`, style: pos, title: m.bot ? `${m.name}, a bot of ${m.owner || 'a party member'}` : m.you ? 'You' : m.name },
           el('span', { class: 'seat-medal' }, portrait(m.look, m.loadout, 56, 56, { scale: 0.85, feet: -5, weapon: false })),
-          el('b', { text: m.name }), el('small', { text: m.you ? 'You' : 'Party' })));
+          el('b', { text: m.name }), el('small', { text: m.bot ? `${m.mine ? 'Your' : `${m.owner}'s`} bot` : m.you ? 'You' : m.owner || 'Party' })));
       } else {
         host.append(el('div', { class: 'seat empty', style: pos, title: 'An open seat for a friend' },
           el('span', { class: 'seat-medal' }, el('i', { class: 'plus', 'aria-hidden': 'true' })), el('b', { text: 'Open' }), el('small', { text: 'For a friend' })));
@@ -106,7 +154,7 @@ export class DelveScreen {
     const line = $('#dv-line');
     if (!this.c.mind.rounds && !this.c.mind.combat) line.textContent = 'Its mind is fresh. It can learn here or in Train.';
     else if (this.party?.members?.length > 1) line.textContent = `${this.party.members.length} players on the circle. ${leader ? 'You lead: choose the dungeon and descend.' : 'The leader chooses the dungeon.'}`;
-    else line.textContent = 'Share the code to bring up to five friends, or descend alone. House rivals do not delve.';
+    else line.textContent = 'Share the code to bring friends, or descend alone with up to two of your bots. House rivals do not delve.';
     // Party buttons.
     const act = $('#dv-party-actions');
     act.innerHTML = '';
@@ -241,11 +289,15 @@ export class DelveScreen {
     if (this.ws?.readyState !== 1) return;
     this.send({ t: 'hello', vessel: this.combatRoster.prepare(this.c), ...loadId(), delve: true });
   }
-  characterChanged() { if (this.mode !== 'online' || this.result) this.hello(); }
+  characterChanged() {
+    if (this.mode !== 'online' || this.result) { this.hello(); this.sendBots(); }
+    if (this.app.active === 'delve' && !this.run) { this.renderCoven(); this.renderBots(); }
+  }
 
   onNet(m) {
     switch (m.t) {
       case 'dparty':
+        if (m.code && !this.party?.code) setTimeout(() => this.sendBots());
         this.party = m.code ? m : null;
         if (this.party) { this.prefs.dungeon = m.dungeon; }
         if (this.app.active === 'delve' && !this.run) { this.renderCoven(); this.renderDoors(); this.renderBestiary(); this.preview(); }
@@ -269,8 +321,9 @@ export class DelveScreen {
 
   startLocal(dungeonId) {
     const s = this.c;
-    const me = { ...vesselForFight(s, this.app.username), params: s.mind.params.slice() };
-    const vessels = [me];
+    const me = { ...vesselForFight(s), owner: this.app.username, params: s.mind.params.slice() };
+    const bots = this.botSlots().map((slot) => ({ ...vesselForFight(slot), owner: this.app.username, params: slot.mind.params.slice(), bot: true }));
+    const vessels = [me, ...bots];
     this.vessels = vessels;
     this.side = 0;
     this.mode = 'local';
@@ -459,7 +512,7 @@ export class DelveScreen {
     this.partyUnits = this.vessels.map((v, i) => {
       const unit = el('div', { class: `dv-unit${i === this.side ? ' self' : ''}` },
         el('span', { class: 'dv-portrait' }, portrait(v.look, v.loadout, 44, 44, { scale: 0.66, feet: -5, weapon: false })),
-        el('b', { text: v.name }),
+        el('b', { text: v.name }, v.bot ? el('span', { class: 'owner', text: `${v.owner ? `${v.owner}'s` : 'A'} bot` }) : null),
         el('div', { class: 'dv-hp' }, el('i')),
         el('small', { class: 'dv-card' }));
       host.append(unit);

@@ -9,7 +9,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeRng } from '../public/js/sim/rng.js';
-import { createMind, encodeParams, decodeParams, PARAM_COUNT, copyHead, LAYOUT, makeBrain, N_IN, N_OUT, HEADS } from '../public/js/sim/brain.js';
+import { createMind, encodeParams, decodeParams, PARAM_COUNT, copyHead, DEFAULT_ARCH, ARCHS, archOf, makeBrain, N_IN, N_OUT, HEADS, TOKENS, TOKEN_DIM } from '../public/js/sim/brain.js';
+import { isDrill } from '../public/js/sim/drills.js';
 import { runEpisode, readSkills } from '../public/js/sim/episode.js';
 import { makeOptimizer, trainRound, DEFAULT_SETTINGS, centeredRanks, planRound } from '../public/js/sim/es.js';
 import { Match } from '../public/js/sim/match.js';
@@ -34,47 +35,119 @@ test('weights survive encoding for the network', () => {
   assert.equal(decodeParams('AAAA'), null);
 });
 
-test('a mind saved in the first format grows into the new one and acts the same', () => {
-  // The first format: senses -> 32 -> 24 -> five heads of 6, plus reflexes.
-  const sizes = [N_IN, 32, 24], rng = makeRng(9);
-  const n = N_IN * 32 + 32 + 32 * 24 + 24 + HEADS * (24 * N_OUT + N_OUT) + N_IN * N_OUT;
+// Minds saved before shapes existed read 52 senses and drove 6 actions.
+const OLD_IN = 52, OLD_OUT = 6;
+function oldMind(hidden, seed) {
+  const sizes = [OLD_IN, ...hidden], rng = makeRng(seed);
+  let n = 0;
+  for (let l = 0; l < hidden.length; l++) n += sizes[l] * sizes[l + 1] + sizes[l + 1];
+  const last = sizes[sizes.length - 1];
+  n += HEADS * (last * OLD_OUT + OLD_OUT) + OLD_IN * OLD_OUT;
   const old = Float32Array.from({ length: n }, () => rng.gauss() * 0.4);
-  const oldForward = (x, head) => {
+  const forward = (x, head) => {
     let off = 0, a = x;
-    for (let l = 0; l < 2; l++) {
+    for (let l = 0; l < hidden.length; l++) {
       const nIn = sizes[l], nOut = sizes[l + 1], y = new Float32Array(nOut);
+      const skip = l >= 2 && nOut <= nIn;
       for (let j = 0; j < nOut; j++) {
         let s = old[off + nIn * nOut + j];
         for (let i = 0; i < nIn; i++) s += old[off + j * nIn + i] * a[i];
-        y[j] = Math.tanh(s);
+        y[j] = skip ? a[j] + Math.tanh(s) : Math.tanh(s);
       }
       off += nIn * nOut + nOut; a = y;
     }
-    const h = off + head * (24 * N_OUT + N_OUT), reflex = off + HEADS * (24 * N_OUT + N_OUT);
-    return Array.from({ length: N_OUT }, (_, j) => {
-      let s = old[h + 24 * N_OUT + j];
-      for (let i = 0; i < 24; i++) s += old[h + j * 24 + i] * a[i];
-      for (let i = 0; i < N_IN; i++) s += old[reflex + i * N_OUT + j] * x[i];
+    const h = off + head * (last * OLD_OUT + OLD_OUT), reflex = off + HEADS * (last * OLD_OUT + OLD_OUT);
+    return Array.from({ length: OLD_OUT }, (_, j) => {
+      let s = old[h + last * OLD_OUT + j];
+      for (let i = 0; i < last; i++) s += old[h + j * last + i] * a[i];
+      for (let i = 0; i < OLD_IN; i++) s += old[reflex + i * OLD_OUT + j] * x[i];
       return Math.tanh(s);
     });
   };
-  const grown = decodeParams(encodeParams(old));
-  assert.equal(grown.length, PARAM_COUNT);
-  assert.deepEqual(Array.from(decodeParams(encodeParams(old))), Array.from(grown), 'grows the same way every time');
-  assert.equal(decodeParams(encodeParams(old), false).length, n, 'optimizer state is left for growMoments');
-  const brain = makeBrain(grown), x = new Float32Array(N_IN);
-  for (let t = 0; t < 200; t++) {
-    for (let i = 0; i < N_IN; i++) x[i] = rng.gauss();
-    const head = t % HEADS, want = oldForward(x, head), got = brain.forward(x, head);
-    for (let j = 0; j < N_OUT; j++) assert.ok(Math.abs(want[j] - got[j]) < 1e-5, `output ${j} matches`);
+  return { old, forward, n };
+}
+
+for (const [name, hidden] of [['first two-tier', [32, 24]], ['three-tier funnel', [48, 32, 24]]]) {
+  test(`a mind saved in the ${name} format grows into the Large funnel and acts the same`, () => {
+    const { old, forward, n } = oldMind(hidden, 9);
+    const grown = decodeParams(encodeParams(old));
+    assert.equal(grown.length, PARAM_COUNT);
+    assert.equal(archOf(grown).id, 'funnel:large');
+    assert.deepEqual(Array.from(decodeParams(encodeParams(old))), Array.from(grown), 'grows the same way every time');
+    assert.equal(decodeParams(encodeParams(old), false).length, n, 'optimizer state is left for growMoments');
+    const brain = makeBrain(grown), x = new Float32Array(N_IN), rng = makeRng(10);
+    for (let t = 0; t < 200; t++) {
+      // New senses carry signal too; the old mind must not hear them yet.
+      for (let i = 0; i < N_IN; i++) x[i] = rng.gauss();
+      const head = t % HEADS, want = forward(x, head), got = brain.forward(x, head);
+      for (let j = 0; j < OLD_OUT; j++) assert.ok(Math.abs(want[j] - got[j]) < 1e-5, `output ${j} matches`);
+      for (let j = OLD_OUT; j < N_OUT; j++) assert.equal(got[j], 0, `new action ${j} starts silent`);
+    }
+  });
+}
+
+test('every shape and size has its own length and survives the network', () => {
+  const lengths = new Set(ARCHS.map((A) => A.total));
+  assert.equal(lengths.size, ARCHS.length);
+  for (const A of ARCHS) {
+    const p = createMind(makeRng(2), A.shape, A.size);
+    assert.equal(archOf(p), A);
+    const back = decodeParams(encodeParams(p));
+    assert.deepEqual(Array.from(back), Array.from(p));
+    const out = makeBrain(back).forward(new Float32Array(N_IN).fill(0.3), 1);
+    assert.equal(out.length, N_OUT);
+    assert.ok(Array.from(out).every(Number.isFinite), `${A.id} outputs are finite`);
   }
+});
+
+test('the Echo shape remembers and the Watcher shape reads its threat list', () => {
+  const echo = makeBrain(createMind(makeRng(4), 'echo', 'small'));
+  const x = new Float32Array(N_IN).fill(0.5), quiet = new Float32Array(N_IN);
+  const first = Array.from(echo.forward(quiet, 0));
+  echo.forward(x, 0); echo.forward(x, 0);
+  const after = Array.from(echo.forward(quiet, 0));
+  assert.notDeepEqual(after, first, 'the same senses read differently after a different past');
+  echo.reset();
+  assert.deepEqual(Array.from(echo.forward(quiet, 0)), first, 'reset forgets');
+
+  const watcher = makeBrain(createMind(makeRng(5), 'watcher', 'small'));
+  const none = Array.from(watcher.forward(x, 0, Object.assign(new Float32Array(TOKENS * TOKEN_DIM), { count: 0 })));
+  const tokens = Object.assign(new Float32Array(TOKENS * TOKEN_DIM), { count: 2 });
+  tokens.set([1, 1, 0.5, -0.2, -0.8, 0.1, 0.9, 1, 1, -1, -0.3, 0.4, 0, 0, 0.6, 1]);
+  const seen = Array.from(watcher.forward(x, 0, tokens));
+  assert.notDeepEqual(seen, none);
+});
+
+test('every shape fights in the ring and in each dungeon drill', () => {
+  for (const A of ARCHS.filter((a) => a.size === 'small')) {
+    const params = createMind(makeRng(6), A.shape, A.size);
+    for (const partner of ['volley', 'den', 'gauntlet', 'boss']) {
+      const r = runEpisode({ params, spec, partner, profiles, seed: 8, duration: 10, ring: true, dungeon: 'frost' });
+      assert.ok(Number.isFinite(r.fitness), `${A.id} vs ${partner}`);
+      if (isDrill(partner)) assert.ok(r.stats.ticks > 0);
+    }
+  }
+});
+
+test('higher-level moves steer: a mind that only sidesteps takes fewer arrows', () => {
+  const A = DEFAULT_ARCH;
+  const still = new Float32Array(PARAM_COUNT);
+  const evader = new Float32Array(PARAM_COUNT);
+  for (let h = 0; h < HEADS; h++) evader[A.heads[h].b + 8] = 3; // "Sidestep shots" always on
+  const taken = (params) => {
+    let sum = 0;
+    for (let seed = 1; seed <= 10; seed++) sum += runEpisode({ params, spec, partner: 'volley', profiles, seed, duration: 10, ring: false }).stats.taken;
+    return sum;
+  };
+  const a = taken(still), b = taken(evader);
+  assert.ok(b < a * 0.8, `sidestepping should take fewer hits: ${a} standing still vs ${b} sidestepping`);
 });
 
 test('a new card head starts as a copy of the usual head', () => {
   const p = createMind(makeRng(4));
-  p[LAYOUT.heads[2].start] = 99;
+  p[DEFAULT_ARCH.heads[2].start] = 99;
   copyHead(p, 0, 2);
-  assert.equal(p[LAYOUT.heads[2].start], p[LAYOUT.heads[0].start]);
+  assert.equal(p[DEFAULT_ARCH.heads[2].start], p[DEFAULT_ARCH.heads[0].start]);
 });
 
 test('ranks only care about order', () => {
@@ -90,13 +163,13 @@ test('focused training uses only selected cards and can train Usual on its own',
   for (let i = 0; i < 20; i++) {
     const focused = plan([0, 2], true);
     for (const cmd of commands(focused)) seen.add(cmd);
-    assert.equal(focused.frozen[LAYOUT.heads[0].start], 1, 'Usual is excluded');
-    assert.equal(focused.frozen[LAYOUT.heads[2].start], 1, 'the unselected card is excluded');
+    assert.equal(focused.frozen[DEFAULT_ARCH.heads[0].start], 1, 'Usual is excluded');
+    assert.equal(focused.frozen[DEFAULT_ARCH.heads[2].start], 1, 'the unselected card is excluded');
   }
   assert.deepEqual(seen, new Set([0, 2]));
   const usual = plan([-1], true);
   assert.ok(commands(usual).every((cmd) => cmd === -1));
-  assert.equal(usual.frozen[LAYOUT.heads[0].start], 0);
+  assert.equal(usual.frozen[DEFAULT_ARCH.heads[0].start], 0);
   const mixed = new Set(Array.from({ length: 20 }, () => commands(plan([0, 1, 2], false))).flat());
   assert.deepEqual(mixed, new Set([-1, 0, 1, 2]));
 });
@@ -401,7 +474,7 @@ test('Railway production redirects old site links and Google sign-in to the shor
   assert.equal(failed.headers.location, `${canonical}/?signin=failed`);
 });
 
-test('an account username stays public when changing private vessel slots', { timeout: 10_000 }, async (t) => {
+test('a bot keeps its own name, shown under its owner\'s public username', { timeout: 10_000 }, async (t) => {
   const port = 6300 + Math.floor(Math.random() * 400);
   const origin = `http://127.0.0.1:${port}`;
   const data = mkdtempSync(join(tmpdir(), 'skirry-username-'));
@@ -470,14 +543,18 @@ test('an account username stays public when changing private vessel slots', { ti
   send(rival, { t: 'hello', vessel: { name: 'Rival', params } });
   send(rival, { t: 'queue', mode: 'duel' });
   send(player, { t: 'queue', mode: 'duel' });
-  assert.deepEqual((await start).vessels.map((v) => v.name).sort(), ['Moon Fern', 'Rival']);
+  const started = await start;
+  assert.deepEqual(started.vessels.map((v) => v.name).sort(), ['Private Hare', 'Rival']);
+  assert.equal(started.vessels.find((v) => v.name === 'Private Hare').owner, 'Moon Fern');
 
   const circle = waitFor(player, 'dparty');
   send(player, { t: 'dpCreate', dungeon: 'grove' });
-  assert.equal((await circle).members[0].name, 'Moon Fern');
+  const seat = (await circle).members[0];
+  assert.deepEqual([seat.name, seat.owner], ['Private Hare', 'Moon Fern']);
   const descent = waitFor(player, 'dstart');
   send(player, { t: 'dpStart' });
-  assert.equal((await descent).vessels[0].name, 'Moon Fern');
+  const first = (await descent).vessels[0];
+  assert.deepEqual([first.name, first.owner], ['Private Hare', 'Moon Fern']);
 });
 
 // ---------------------------------------------------------------- rules, targets, teams, cloaks
@@ -745,7 +822,8 @@ test('the Gate hosts rated free-for-all circles and queues three distinct player
     if (profiles[0].draws) {
       assert.deepEqual(profiles.map((p) => p.rating), [1000, 1000, 1000]);
     } else {
-      assert.deepEqual(profiles.map((p) => p.rating).sort((a, b) => a - b), [980, 980, 1080]);
+      // A loss costs 80% of the same swing: -40 becomes -32.
+      assert.deepEqual(profiles.map((p) => p.rating).sort((a, b) => a - b), [968, 968, 1080]);
       assert.equal(profiles.filter((p) => p.wins === 1).length, 1);
       assert.equal(profiles.filter((p) => p.losses === 1).length, 2);
     }

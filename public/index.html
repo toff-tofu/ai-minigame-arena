@@ -259,6 +259,15 @@
             <button class="btn btn-quiet" id="card-add" type="button">Add a card</button>
           </details>
 
+          <details open>
+            <summary>Mind shape</summary>
+            <p class="fine">How the mind's network is wired. Each shape learns in its own way, and the size sets how many weights it has.</p>
+            <div class="cards cards-small" id="shapes" role="radiogroup" aria-label="Mind shape"></div>
+            <div class="seg seg-wide shape-sizes" id="shape-sizes" role="group" aria-label="Mind size"></div>
+            <div class="shape-info" id="shape-info" aria-live="polite"></div>
+            <button class="btn btn-quiet" id="shape-apply" type="button">In use</button>
+          </details>
+
           <details>
             <summary>How it learns</summary>
             <label class="toggle"><input type="checkbox" id="opt-ring"><span>Practice with the closing ring</span></label>
@@ -285,6 +294,8 @@
                 <button type="button" role="radio" data-mode="team">Pair fight</button>
                 <button type="button" role="radio" data-mode="ffa">Free-for-All</button>
                 <button type="button" role="radio" data-mode="squad">Squad 3v3</button>
+                <button type="button" role="radio" data-mode="squad4">Squad 4v4</button>
+                <button type="button" role="radio" data-mode="squad5">Squad 5v5</button>
                 <button type="button" role="radio" data-mode="friendly">Friendly Fight</button>
                 <button type="button" role="radio" data-mode="self">Vs. your bot</button>
               </div>
@@ -338,6 +349,12 @@
           <section class="ladder frame" aria-labelledby="ladder-title">
             <div class="panel-head"><h3 id="ladder-title">Ladder</h3><span id="ladder-note"></span></div>
             <ol class="ladder-list" id="ladder-list"></ol>
+          </section>
+          <section class="ladder hall frame" aria-labelledby="hall-title">
+            <div class="panel-head"><h3 id="hall-title">Hall of bots</h3><span id="hall-note"></span></div>
+            <p class="fine hall-line" id="hall-line"></p>
+            <ol class="ladder-list hall-list" id="hall-mine" aria-label="Your bots"></ol>
+            <ol class="ladder-list hall-list" id="hall-list" aria-label="Saved bots to challenge"></ol>
           </section>
         </div>
 
@@ -398,6 +415,10 @@
           </div>
           <p class="gate-line" id="dv-line" role="status"></p>
           <div class="row party-actions" id="dv-party-actions"></div>
+          <div class="dv-bots" id="dv-bots">
+            <p class="fine squad-hint" id="dv-bots-hint">Bring up to two of your trained bots.</p>
+            <div class="squad-pool" id="dv-bots-pool" role="group" aria-label="Your bots to bring"></div>
+          </div>
         </section>
         <section class="doors frame" aria-labelledby="dv-doors-title">
           <div class="panel-head"><h3 id="dv-doors-title">Choose a dungeon</h3><span>New ones open as you level up</span></div>

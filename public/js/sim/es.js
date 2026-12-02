@@ -5,7 +5,7 @@
 
 import { makeRng } from './rng.js';
 import { runEpisode, emptyStats, addStats, makeSchedule, targetOf } from './episode.js';
-import { unusedMask } from './brain.js';
+import { unusedMask, DEFAULT_ARCH, archOf } from './brain.js';
 
 export const DEFAULT_SETTINGS = {
   experiments: 48, // population size (pairs = experiments / 2)
@@ -90,6 +90,7 @@ export const TRAITS = [
   { key: 'aim', more: 'kept its aim on the foe', less: 'aimed less carefully' },
   { key: 'moved', more: 'moved around more', less: 'stood still more' },
   { key: 'outside', more: 'strayed into the dark more', less: 'stayed inside the ring' },
+  { key: 'marked', more: 'stood in the path of shots and marks more', less: 'kept out of the path of shots and marks' },
 ];
 
 export function traitVector(s) {
@@ -101,6 +102,7 @@ export function traitVector(s) {
     aim: s.aimOn / t * 10,
     moved: s.moved / t * 10,
     outside: s.outside / t * 10,
+    marked: (s.marked || 0) / t * 10,
   };
 }
 
@@ -154,6 +156,7 @@ export function evaluateTasks(shared, tasks) {
         ghost: task.ghost,
         places: shared.places,
         rules: shared.rules,
+        dungeon: shared.dungeon,
         duration: shared.duration,
         ring: shared.ring,
       });
@@ -167,7 +170,7 @@ export function evaluateTasks(shared, tasks) {
 
 // Lays out one round of work. Antithetic pairs share bouts (same seeds, same
 // partners, same card schedule) so the comparison between them is fair.
-export function planRound(rng, settings, partners, probeSeeds, rotation = [], places = [], cardsOnly = false) {
+export function planRound(rng, settings, partners, probeSeeds, rotation = [], places = [], cardsOnly = false, arch = DEFAULT_ARCH) {
   const pairs = Math.max(2, Math.round(settings.experiments / 2));
   const seeds = Array.from({ length: settings.bouts }, () => rng.seed());
   const pick = Array.from({ length: settings.bouts }, () => partners[rng.int(partners.length)]);
@@ -182,7 +185,7 @@ export function planRound(rng, settings, partners, probeSeeds, rotation = [], pl
   // Probe the unchanged mind against every chosen partner to chart progress.
   const probePartners = probeSeeds.map((_, i) => partners[i % partners.length]);
   tasks.push({ pair: -1, sign: 0, seeds: probeSeeds, partners: probePartners, hold: -1 });
-  return { pairs, tasks, frozen: unusedMask(used) };
+  return { pairs, tasks, frozen: unusedMask(arch, used) };
 }
 
 // Obedience test: the unchanged mind holds each card for whole bouts, against
@@ -200,7 +203,7 @@ export function planObedience(partners, rotation, seeds, places = []) {
 // Single-threaded training round, used by tests and the pretraining tool.
 export function trainRound(state, rng) {
   const { theta, opt, settings } = state;
-  const { pairs, tasks, frozen } = planRound(rng, settings, state.partners, state.probeSeeds, state.shared.rotation, state.shared.places, state.shared.cardsOnly);
+  const { pairs, tasks, frozen } = planRound(rng, settings, state.partners, state.probeSeeds, state.shared.rotation, state.shared.places, state.shared.cardsOnly, archOf(theta));
   const eps = sampleNoise(rng, theta.length, pairs);
   const results = evaluateTasks({ ...state.shared, theta, eps, curiosity: settings.curiosity }, tasks);
   const plus = new Array(pairs), minus = new Array(pairs);

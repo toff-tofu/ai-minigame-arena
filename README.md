@@ -38,15 +38,18 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 
 **Fight.** One life each, a ring of darkness that starts closing at 30 seconds, and a 120-second limit with sudden death on a tie.
 
-- **The gate** queues you for a **duel**, a **pair fight** (two against two), a **Squad 3v3**, or a rated **Free-for-All**. Free-for-All starts with at least three players, and invite circles hold up to six. Your Elo changes with the result, and your vessel can learn combat lessons. Select **Friendly Fight** at the gate to share a code for an unrated duel.
-- **Squad 3v3.** Draft three vessels at the gate from your own vessel slots, with house rivals to fill gaps, then face another player's squad. Squad fights are rated, and your Elo changes once per fight. Your first pick leads: you call its cards, and **Tab** switches to your other two. A vessel you are not commanding calls its own cards. Each of your drafted vessels learns from its part of the fight.
+- **The gate** queues you for a **duel**, a **pair fight** (two against two), a **Squad 3v3**, **4v4** or **5v5**, or a rated **Free-for-All**. Free-for-All starts with at least three players, and invite circles hold up to six. Your Elo changes with the result, and your vessel can learn combat lessons. Select **Friendly Fight** at the gate to share a code for an unrated duel.
+- **Squads (3v3, 4v4, 5v5).** Draft three, four or five vessels at the gate from your own vessel slots, with house rivals to fill gaps, then face another player's squad of the same size. Squad fights are rated, and your Elo changes once per fight. Your first pick leads: you call its cards, and **Tab** switches to the others. A vessel you are not commanding calls its own cards. Each of your drafted vessels learns from its part of the fight.
 - **Vs. your bot.** Select this at the gate to fight your active vessel with the same weapon, spell, and cloak. Review or rebind the controls before starting. Use **WASD** or **arrow keys** to move, aim with the pointer, click to attack, and hold **Shift** while attacking to cast your spell. With **Auto cards** enabled, your bot chooses among its Playbook cards. Your vessel can learn from these bouts. They award no XP or record changes.
 - **Parties.** Start a party and share its code so a friend can fight beside you.
-- **Ladder.** Rated fights move an Elo rating with tiers from Ash to Eclipse. Your record, win rate, knockouts, damage per fight and recent fights sit beside the top 25.
+- **Ladder.** Rated fights move an Elo rating with tiers from Ash to Abyss (Ash, Wick, Candle, Lantern, Pyre, Eclipse, Starfall, Abyss). Your record, win rate, knockouts, damage per fight and recent fights sit beside the top 25.
+- **Ranked.** Matchmaking starts close (within 100 rating) and widens slowly. A loss costs 80% of what the same win would earn. Rated fights pay 90 XP, 250 for a win, plus 30 for each win in a current streak (up to five).
+- **Bots.** Each vessel slot is a bot with its own name, shown with your username under it, and its own Elo that moves in every rated fight it takes part in (including squad picks).
+- **Hall of bots.** After five rated fights a bot is saved to the hall, and its copy is refreshed after each later rated fight. Other players can duel a saved bot once a day each (reset at midnight UTC). Those duels are rated: the challenger's Elo and the bot's Elo move, and the owner's own Elo moves at half weight. You cannot duel your own bots.
 - **Practice.** Fight one of six house rivals. Pick an unlocked arena for practice and training from Moss grove, Bone crypt, Frost hollow, Ember shrine and Witch bog.
 - Press **1** to **4** to call a card and **0** to fight as usual. Cards with a picked spot wait for a click on the ground.
 
-**Delve.** Gather a party of up to six on the summoning circle and descend into a dungeon. Share the circle's code with friends or descend alone. House rivals cannot be drafted into a delve. As in fights, the minds do the fighting and you call cards for your own vessel.
+**Delve.** Gather a party of up to six on the summoning circle and descend into a dungeon. Share the circle's code with friends or descend alone. Each player can bring up to two of their own trained bots (other vessel slots), which call their own cards; bots count toward the six seats. House rivals cannot be drafted into a delve. As in fights, the minds do the fighting and you call cards for your own vessel.
 
 - Five dungeons open as you level up: the Hollow Grove (level 1), the Ossuary (3), Rime Hollow (5), the Cinder Shrine (7) and the Drowned Mire (9). Each has six monsters and two bosses, 30 monsters and 10 bosses in all, every one with its own art and attacks.
 - A run is 8 to 10 rooms, then a larger boss room. Monsters summon in on red circles, some rooms send a second wave, and the far door opens once every monster is dead. Rooms have spike plates, flame vents, spinning blades, rune circles, falling icicles, pools and brambles. Traps hurt monsters too. Urns break and sometimes drop a heart.
@@ -57,13 +60,15 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 
 ## How it works
 
-- `public/js/sim/` is the game itself, plain JavaScript with no DOM. It covers the fixed 60 Hz fight simulation, the mind (a small neural network with per-card output heads and a reflex grid), scripted partners, the reward shaping and the deathmatch rules. The same files run in the page, in Web Workers and on the server.
+- `public/js/sim/` is the game itself, plain JavaScript with no DOM. It covers the fixed 60 Hz fight simulation, the mind (a neural network of a chosen shape with per-card output heads and a reflex grid), scripted partners, the reward shaping and the deathmatch rules. The same files run in the page, in Web Workers and on the server.
 - Training uses evolution strategies. Experiments come in mirrored pairs and share bouts, so each comparison is fair. They are ranked per bout, and the mind is updated with Adam. The work is split across a pool of Web Workers, so it runs many times faster than real time.
 - `public/js/sim/bestiary.js` lists every dungeon, monster and boss as data built from shared attack primitives. `monsters.js` runs them (movement, attacks, projectiles, marked strikes, shockwaves, beams, pools, traps) through a hook in the fight simulation. `dungeon.js` plans and runs a whole descent. `server/delve.js` hosts parties of up to six.
 - `public/js/sim/arcana.js` runs what the higher-level weapons and spells leave in the world (arrows, ring blades, witchfire, echoes, voids, totems, wells, cages, tethers) and the conditions they cause (slowed, rooted, silenced, bleeding, chained). `public/js/render/arcana-art.js` draws them.
 - `public/js/render/` draws everything procedurally on a 2D canvas: the 3/4 camera, depth-sorted vessels and props, ink splatters that stay on the floor, hitstop, trauma-based screen shake and particles.
 - `server/` serves the game, runs matchmaking (duels, pair fights, parties) and referees online fights with a small built-in WebSocket implementation. It runs every mind and streams state to the players, who only send card calls and marker spots.
-- The mind sees 52 senses, including the foe's aim, reach, spirit and stagger, its own last steps, the ring's progress, and allies and a second foe in pair fights. It thinks in three tiers that narrow like a funnel: 48, then 32, then 24, where the last tier refines the one before it through a skip path. Minds saved with the older two-tier shape (32 and 24) are grown into the new one on load and act exactly as they did.
+- The mind sees 84 senses, including the foe's aim, reach, spirit and stagger, its own last steps, the ring's progress, allies and a second foe in team fights, and (new) projectile prediction: for each incoming shot, when it will pass and how close, which way is out of its path, whether it stands in a red mark and how soon it lands, where to aim to lead the foe, the foe's windup progress, packs, room walls and hearts. It drives 18 actions: the original turn, step, strafe, swing and cast, plus higher-level moves it can blend in (lock on, lead aim, sidestep shots, leave marks, circle, spacing, safe ground, to marker, regroup, grab heart, pick weakest, stand firm). None of them is a dodge: there are no invulnerable moves.
+- `public/js/sim/brain.js` builds six network shapes in three sizes (about 11,000 to 91,000 weights). Every shape ends in the same per-card heads and reflex grid, and each shape and size has its own weight count, so a saved mind's shape is known from its length. Minds saved before shapes existed (52 senses, 6 actions) grow into a Large funnel on load and act exactly as they did; the new senses and actions start silent.
+- `public/js/sim/drills.js` builds training rooms from real dungeon rooms: a monster den, a trap gauntlet with shooting monsters, and a weakened boss.
 - `npm test` checks determinism, learning, strict rules, card markers, cloaks, one-on-one and two-on-two matches, and real online duels and party fights.
 - `npm run pretrain` retrains the house rivals in `public/rivals/`.
 
@@ -89,7 +94,8 @@ save dialog. Earlier minigame accounts and replays used a separate database.
 
 ## Keep leaderboard data across deployments
 
-The server stores Elo, profiles, and match history in `ladder.json`, alongside
+The server stores Elo (players' and each bot's), profiles, and match history in
+`ladder.json`, the saved bots in `hall.json`, alongside
 the `progress/` directory for account saves. Local development defaults to
 `server/data`. Set `SKIRRY_DATA` to use a different directory on persistent
 storage. The older variable `RELAY_DATA` also works.

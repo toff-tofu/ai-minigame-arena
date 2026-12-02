@@ -6,13 +6,16 @@ import {
   MAX_CARDS, DEFAULT_PRAISE, TRAIN_HP, hasRules,
 } from '../sim/constants.js';
 import { createWorld, step } from '../sim/sim.js';
-import { mindController, SENSES, ACTIONS, LAYOUT, LAYERS, N_IN, N_OUT, reflexIndex, HEADS } from '../sim/brain.js';
+import { mindController, SENSES, ACTIONS, N_IN, N_OUT, reflexIndex, archOf, archFor, SHAPES, SIZES, SHAPE_BY_ID, DEFAULT_ARCH } from '../sim/brain.js';
+import { DRILLS, DRILL_ORDER, isDrill, makeDrillWorld, drillDungeon, drillFace, drillDuration } from '../sim/drills.js';
 import { spawnPair, partnerSpec, makePartner, makeSchedule, readSkills, scheduleFollower, isRival } from '../sim/episode.js';
 import { headRules } from '../sim/rules.js';
 import { DEFAULT_SETTINGS } from '../sim/es.js';
 import { PARTNERS, PARTNER_ORDER } from '../sim/partners.js';
 import { makeRng } from '../sim/rng.js';
 import { Arena } from '../render/arena.js';
+import { DungeonArena } from '../render/dungeon.js';
+import { drawCreature } from '../render/creatures.js';
 import { drawVessel, idlePose, drawSigil, iconCanvas, INK, BONE, BLOOD, CANDLE, WISP, alpha, mix } from '../render/art.js';
 import { $, $$, el, slider, tarotButton, toast, fmt } from './widgets.js';
 import { resetMind, seedCardHead, removeCard, cardFrom, removeSparring, MAX_SPARRING } from '../store.js';
@@ -25,7 +28,8 @@ const SKILLS = [
   { key: 'spell', label: 'Spells', hint: 'Casts that hit', pct: true },
   { key: 'ratio', label: 'Trades', hint: 'Its share of all damage dealt in the bout', pct: true },
   { key: 'ring', label: 'Ring sense', hint: 'Time spent inside the closing ring', pct: true },
-  { key: 'koRate', label: 'Knockouts', hint: 'Bouts it wins by knockout', pct: true },
+  { key: 'clear', label: 'Danger sense', hint: 'Time spent out of the path of shots and red marks', pct: true },
+  { key: 'koRate', label: 'Knockouts', hint: 'Bouts it wins by knockout (or clears the room, in drills)', pct: true },
 ];
 
 // Which behavior proves each kind of praise is being followed.
@@ -39,6 +43,7 @@ const OBEY_METRIC = {
   inside: { key: 'outside', dir: -1, text: 'Time outside the ring', pct: true },
   care: { key: 'whiffRate', dir: -1, text: 'Swings that miss', pct: true },
   face: { key: 'aim', dir: 1, text: 'Time aimed at the foe', pct: true },
+  clear: { key: 'marked', dir: -1, text: 'Time in the path of shots and marks', pct: true },
   mark: { key: 'markDist', dir: -1, text: 'Distance to the marker' },
   herd: { key: 'herdDist', dir: -1, text: "Foe's distance to the marker" },
 };
@@ -46,8 +51,66 @@ const PLACE_KEYS = new Set(['mark', 'herd']);
 const GROUP_COLOR = { fight: CANDLE, safe: WISP, where: '#b99be0', marker: '#e98a5a' };
 const trim = (v) => v.toFixed(2).replace(/\.?0+$/, '') || '0';
 const hasTarget = (c) => !!c && c.target && c.target !== 'none';
-const SENSE_GROUPS = [['all', 'All'], ['foe', 'The foe'], ['self', 'Itself'], ['world', 'The world'], ['ally', 'Allies'], ['mark', 'The marker'], ['card', 'Cards']];
+const SENSE_GROUPS = [['all', 'All'], ['foe', 'The foe'], ['threat', 'Shots and marks'], ['self', 'Itself'], ['world', 'The world'], ['ally', 'Allies'], ['mark', 'The marker'], ['card', 'Cards']];
 const ruleText = (r) => RULES.flatMap((x) => (r?.[x.key] && r[x.key] !== 'free' ? [x.options.find(([v]) => v === r[x.key])?.[1]] : [])).filter(Boolean);
+
+// A drill card shows a monster from the dungeon that matches the training arena.
+function drillArt(kind, state) {
+  return (ctx, size) => {
+    const type = drillFace(kind, state.training.arena);
+    const k = size / 78;
+    ctx.translate(0, size * 0.42);
+    ctx.scale(k * (kind === 'boss' ? 0.95 : 1.5), k * (kind === 'boss' ? 0.95 : 1.5));
+    drawCreature(ctx, type, { t: 0.4, facing: 1, k: 0, act: 0, ak: 0, rec: 0, kind: null, walk: 0, moving: false, hop: 0, flash: false, hurt: false, dead: false, deadT: 0, spawn: 1, hidden: false, lurk: 0, air: false, z: 0, phase: 0, roar: 0 }, 1.6);
+  };
+}
+
+// The small diagram on each mind-shape card.
+function shapeArt(id) {
+  return (ctx, size) => {
+    // The window's center is the origin.
+    const w = size * 0.8, H = size * 0.8, x0 = -w / 2, y0 = -H / 2;
+    ctx.lineWidth = 1;
+    const dot = (x, y, r = 2.3, c = BONE) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); };
+    const line = (a, b, c = alpha(WISP, 0.35)) => { ctx.strokeStyle = c; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); };
+    const col = (x, n, top = y0, span = H) => Array.from({ length: n }, (_, i) => [x, top + (i + 0.5) / n * span]);
+    const wire = (A, B, c) => { for (const a of A) for (const b of B) line(a, b, c); };
+    const draw = (cols) => cols.forEach((c, i) => c.forEach(([x, y]) => dot(x, y, 2.3, i === 0 ? '#9d8fa6' : i === cols.length - 1 ? CANDLE : BONE)));
+    let cols;
+    switch (id) {
+      case 'funnel': cols = [col(x0, 7), col(x0 + w * 0.33, 6, y0 + H * 0.04, H * 0.92), col(x0 + w * 0.66, 4, y0 + H * 0.12, H * 0.76), col(x0 + w, 3, y0 + H * 0.2, H * 0.6)]; for (let i = 0; i < 3; i++) wire(cols[i], cols[i + 1]); break;
+      case 'sprawl': cols = [col(x0, 6), col(x0 + w * 0.5, 11, y0 - H * 0.06, H * 1.12), col(x0 + w, 3, y0 + H * 0.2, H * 0.6)]; wire(cols[0], cols[1]); wire(cols[1], cols[2]); break;
+      case 'echo': {
+        cols = [col(x0, 6), col(x0 + w * 0.42, 5), col(x0 + w, 3, y0 + H * 0.2, H * 0.6)];
+        wire(cols[0], cols[1]); wire(cols[1], cols[2]);
+        ctx.strokeStyle = alpha(CANDLE, 0.85); ctx.lineWidth = 1.4;
+        for (const [x, y] of cols[1]) { ctx.beginPath(); ctx.arc(x + 6, y, 4.5, -2.4, 2.4); ctx.stroke(); }
+        break;
+      }
+      case 'coven': {
+        const ex = [0, 1, 2].map((k) => col(x0 + w * 0.48, 2, y0 + k * H * 0.36, H * 0.26));
+        cols = [col(x0, 6), ...ex, col(x0 + w, 3, y0 + H * 0.2, H * 0.6)];
+        for (const e of ex) { wire(cols[0], e); wire(e, cols[4], alpha(CANDLE, 0.45)); }
+        break;
+      }
+      case 'twin': {
+        const a = col(x0 + w * 0.48, 3, y0, H * 0.44), b = col(x0 + w * 0.48, 3, y0 + H * 0.56, H * 0.44);
+        cols = [col(x0, 6), a, b, col(x0 + w, 3, y0 + H * 0.2, H * 0.6)];
+        wire(cols[0].slice(0, 3), a, alpha(WISP, 0.5)); wire(cols[0].slice(3), b, alpha(BLOOD, 0.6));
+        wire(a, cols[3]); wire(b, cols[3]);
+        break;
+      }
+      case 'watcher': {
+        cols = [col(x0, 5, y0, H * 0.7), col(x0 + w * 0.5, 4, y0, H * 0.7), col(x0 + w, 3, y0 + H * 0.1, H * 0.5)];
+        wire(cols[0], cols[1]); wire(cols[1], cols[2]);
+        const ey = y0 + H * 0.95;
+        for (let k = 0; k < 5; k++) { const tx = x0 + w * (0.05 + k * 0.22); line([tx, ey], cols[1][3], alpha(CANDLE, 0.6)); dot(tx, ey, 2, BLOOD); }
+        break;
+      }
+    }
+    draw(cols);
+  };
+}
 
 function partnerArt(kind, state, rival = null) {
   return (ctx, size) => {
@@ -71,7 +134,8 @@ export class TrainScreen {
   constructor(app) {
     this.app = app;
     this.trainer = app.trainer;
-    this.arena = new Arena($('#sandbox'), { labels: true, aimLines: true, mine: 0, maxZoom: 2 });
+    this.ringArena = this.arena = new Arena($('#sandbox'), { labels: true, aimLines: true, mine: 0, maxZoom: 2 });
+    this.roomArena = null; // made the first time a drill runs
     this.rng = makeRng((Math.random() * 1e9) | 0);
     this.speed = 1;
     this.boutIndex = 0;
@@ -130,6 +194,7 @@ export class TrainScreen {
     this.buildPraise();
     this.buildPlaybook();
     this.buildLearn();
+    this.buildShape();
     this.buildSkills();
     $('#card-add').addEventListener('click', () => this.addCard());
     $('#mind-reset').addEventListener('click', () => {
@@ -138,6 +203,7 @@ export class TrainScreen {
       resetMind(this.s);
       this.app.save();
       this.app.refreshChip();
+      this.buildShape();
       this.refreshTrainingViews();
       this.startBout();
       toast('A fresh mind. It can barely stand.');
@@ -166,7 +232,7 @@ export class TrainScreen {
     const s = this.s;
     const host = $('#partners');
     host.innerHTML = '';
-    $('#partners-note').textContent = 'Bouts are drawn from every partner you pick. Start with the straw dummy until it can walk, aim and swing, then add tougher ones.';
+    $('#partners-note').textContent = 'Bouts are drawn from every partner you pick. Start with the straw dummy until it can walk, aim and swing, then add tougher ones. Drills put it in a dungeon room of the dungeon that matches your training arena.';
     const toggle = (id, b) => {
       const list = s.training.partners;
       const i = list.indexOf(id);
@@ -180,6 +246,16 @@ export class TrainScreen {
       const b = tarotButton({
         w: 62, h: 88, label: partner.name, title: partner.blurb, role: 'checkbox', accent: BLOOD,
         selected: s.training.partners.includes(id), art: partnerArt(id, s),
+        onClick: () => toggle(id, b),
+      });
+      host.append(b);
+    }
+    // Dungeon drills: one room of real monsters and traps.
+    for (const id of DRILL_ORDER) {
+      const drill = DRILLS[id];
+      const b = tarotButton({
+        w: 62, h: 88, label: drill.name, title: drill.blurb, role: 'checkbox', accent: CANDLE, tag: 'Drill',
+        selected: s.training.partners.includes(id), art: drillArt(id, s),
         onClick: () => toggle(id, b),
       });
       host.append(b);
@@ -438,6 +514,59 @@ export class TrainScreen {
   }
 
 
+  // ---------------------------------------------------------------- mind shape
+
+  buildShape() {
+    const s = this.s;
+    const A = archOf(s.mind.params) || DEFAULT_ARCH;
+    if (!this.shapePick || this.shapeFor !== s) { this.shapePick = { shape: A.shape, size: A.size }; this.shapeFor = s; }
+    const pick = this.shapePick;
+    const host = $('#shapes');
+    host.innerHTML = '';
+    for (const S of SHAPES) {
+      const b = tarotButton({
+        w: 62, h: 88, label: S.name, title: S.line, role: 'radio', accent: WISP,
+        selected: pick.shape === S.id, tag: A.shape === S.id ? 'Now' : null, art: shapeArt(S.id),
+        onClick: () => { pick.shape = S.id; this.buildShape(); },
+      });
+      host.append(b);
+    }
+    const sizes = $('#shape-sizes');
+    sizes.innerHTML = '';
+    for (const Z of SIZES) {
+      const n = archFor(pick.shape, Z.id).total;
+      const b = el('button', { type: 'button', class: pick.size === Z.id ? 'on' : '', title: Z.line, text: `${Z.name} · ${fmt(n)}` });
+      b.addEventListener('click', () => { pick.size = Z.id; this.buildShape(); });
+      sizes.append(b);
+    }
+    const S = SHAPE_BY_ID[pick.shape], Z = SIZES.find((z) => z.id === pick.size);
+    const target = archFor(pick.shape, pick.size);
+    const same = target === A;
+    $('#shape-info').replaceChildren(
+      el('p', {}, el('b', { text: `${S.name}. ` }), S.line),
+      el('p', { class: 'fine' }, el('b', { text: 'Edge: ' }), S.edge),
+      el('p', { class: 'fine' }, el('b', { text: 'Best for: ' }), S.best, `. ${Z.name}: ${Z.line}`),
+      el('p', { class: 'fine', text: same
+        ? `This is ${s.vessel.name}'s mind now: ${fmt(A.total)} weights.`
+        : `Its mind is now a ${SHAPE_BY_ID[A.shape].name} (${SIZES.find((z) => z.id === A.size).name}, ${fmt(A.total)} weights). Changing shape starts a fresh mind with ${fmt(target.total)} weights.` }),
+    );
+    const go = $('#shape-apply');
+    go.disabled = same;
+    go.textContent = same ? 'In use' : `Grow a new ${S.name} mind`;
+    go.onclick = () => {
+      if (same) return;
+      if (s.mind.rounds > 0 && !confirm(`Give ${s.vessel.name} a new ${S.name} mind? Its ${fmt(s.mind.rounds)} rounds of training will be erased.`)) return;
+      this.trainer.stop();
+      resetMind(s, pick.shape, pick.size);
+      this.app.save();
+      this.app.refreshChip();
+      this.buildShape();
+      this.refreshTrainingViews();
+      this.startBout();
+      toast(`A fresh ${S.name} mind. It can barely stand.`);
+    };
+  }
+
   buildSkills() {
     const host = $('#skills');
     host.innerHTML = '';
@@ -493,6 +622,12 @@ export class TrainScreen {
     if (k.outside > 0.06) notes.push({ id: 'ring', text: 'It spends time in the closing dark and burns.', fix: 'Raise Stay inside the ring', apply: bump('inside') });
     if (k.koRate > 0.85 && partners.every((p) => p === 'straw' || p === 'wander')) notes.push({ id: 'easy', text: 'It beats its partners almost every time. It needs tougher ones.', fix: 'Add the brawler and hexer', apply: () => { for (const p of ['brawler', 'hexer']) if (!t.partners.includes(p)) t.partners.push(p); } });
     if (k.ratio < 0.4 && partners.some((p) => p !== 'straw' && p !== 'wander')) notes.push({ id: 'trades', text: `It takes more damage than it deals (${Math.round(k.ratio * 100)}% of the damage is its own).`, fix: 'Raise Avoid hits', apply: bump('hurt') });
+    if (k.marked > 0.12) {
+      const drilled = partners.some((p) => p === 'gauntlet' || p === 'volley');
+      notes.push(drilled
+        ? { id: 'marks', text: `It spends ${Math.round(k.marked * 100)}% of the time where a shot or a mark is about to land.`, fix: 'Raise Keep out of red marks', apply: bump('clear') }
+        : { id: 'marks', text: `It spends ${Math.round(k.marked * 100)}% of the time where a shot or a mark is about to land.`, fix: 'Add the volley archer and trap gauntlet', apply: () => { for (const p of ['volley', 'gauntlet']) if (!t.partners.includes(p)) t.partners.push(p); } });
+    }
     if (P.spell > 0 && k.spellPerMin < 1 && s.mind.rounds > 120) notes.push({ id: 'spell', text: 'It almost never lands its spell.', fix: 'Raise Spell hits', apply: bump('spell') });
     const h = s.history;
     if (h.length > 120) {
@@ -692,39 +827,62 @@ export class TrainScreen {
     const { ctx, W, H } = this.sizeCanvas(c);
     ctx.clearRect(0, 0, W, H);
     const brain = this.me?.brain;
-    if (!brain) return;
+    if (!brain || !brain.arch) return;
     const p = brain.params;
-    const acts = brain.acts;
-    const head = LAYOUT.heads[brain.head || 0];
-    const cols = LAYERS.map((n, li) => ({ n, x: 80 + (li / (LAYERS.length - 1)) * (W - 190) }));
-    const pos = cols.map((col) => Array.from({ length: col.n }, (_, i) => [col.x, 10 + ((i + 0.5) / col.n) * (H - 20)]));
-    // Show senses grouped (foe, self, world, cards) without changing the wiring.
-    const groupOrder = ['foe', 'self', 'world', 'ally', 'mark', 'card'];
+    const A = brain.arch;
+    if (A.total !== p.length) return;
+    const acts = brain.cols;
+    const head = brain.head || 0;
+    // Big tiers would be a solid wall of lines: show at most 40 nodes a column.
+    const MAXN = 40;
+    const cols = A.cols.map((col, li) => {
+      const shown = li === 0 || li === A.cols.length - 1 ? col.n : Math.min(col.n, MAXN);
+      return { n: col.n, shown, label: col.label, x: 90 + (li / (A.cols.length - 1)) * (W - 220) };
+    });
+    const nodeOf = (l, i) => (cols[l].shown === cols[l].n ? i : Math.floor(i * cols[l].shown / cols[l].n));
+    const pos = cols.map((col) => Array.from({ length: col.shown }, (_, i) => [col.x, 14 + ((i + 0.5) / col.shown) * (H - 28)]));
+    // Show senses grouped without changing the wiring.
+    const groupOrder = ['foe', 'threat', 'self', 'world', 'ally', 'mark', 'card'];
     const order = SENSES.map((sn, i) => i).sort((a, b) => groupOrder.indexOf(SENSES[a].group) - groupOrder.indexOf(SENSES[b].group) || a - b);
-    const slot = (i) => order.indexOf(i);
-    pos[0] = SENSES.map((_, i) => [cols[0].x, 10 + ((slot(i) + 0.5) / cols[0].n) * (H - 20)]);
-    // Connections: brighter and thicker for stronger weights.
+    const slotOf = new Int32Array(N_IN);
+    order.forEach((i, k) => { slotOf[i] = k; });
+    pos[0] = SENSES.map((_, i) => [cols[0].x, 14 + ((slotOf[i] + 0.5) / N_IN) * (H - 28)]);
+    // Connections: brighter for stronger weights; for big tiers, only the strongest.
     ctx.lineWidth = 1;
-    const edge = (a, b, w) => {
-      const m = Math.abs(w);
-      if (m < 0.25) return;
-      ctx.strokeStyle = alpha(w > 0 ? WISP : BLOOD, Math.min(0.55, m * 0.18));
-      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
-    };
-    for (let l = 0; l < LAYERS.length - 1; l++) {
-      const L = l < LAYOUT.layers.length ? LAYOUT.layers[l] : head;
-      for (let j = 0; j < L.nOut; j++) for (let i = 0; i < L.nIn; i++) edge(pos[l][i], pos[l + 1][j], p[L.w + j * L.nIn + i]);
+    const links = [...A.links, ...A.headLinks(head)];
+    const cut = (L) => (L.blk.nIn * L.blk.nOut > 4000 ? 0.55 : 0.25);
+    for (const L of links) {
+      const B = L.blk, min = cut(L);
+      for (let j = 0; j < B.nOut; j++) {
+        const b = pos[L.to][nodeOf(L.to, L.toOff + j)];
+        for (let k = 0; k < L.inCount; k++) {
+          const i = L.inStart + k;
+          const w = p[B.w + j * B.nIn + i];
+          const m = Math.abs(w);
+          if (m < min) continue;
+          const src = L.inMap ? L.inMap[i] : L.fromOff + k;
+          const a = pos[L.from][nodeOf(L.from, src)];
+          ctx.strokeStyle = alpha(w > 0 ? WISP : BLOOD, Math.min(0.5, m * 0.14));
+          ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+        }
+      }
     }
     // Node dots light up with live activity.
     let hover = null;
+    const last = cols.length - 1;
     pos.forEach((col, l) => col.forEach(([x, y], i) => {
-      const v = acts[l][i];
-      const r = l === 0 || l === LAYERS.length - 1 ? 4 : 3.4;
+      const v = l === 0 ? acts[0][i] : acts[l][cols[l].shown === cols[l].n ? i : Math.floor(i * cols[l].n / cols[l].shown)];
+      const r = l === 0 || l === last ? 3.4 : 3;
       ctx.fillStyle = v >= 0 ? mix('#3a2a44', WISP, Math.min(1, Math.abs(v))) : mix('#3a2a44', BLOOD, Math.min(1, Math.abs(v)));
       ctx.strokeStyle = INK;
       ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      if (this.mindHover && Math.hypot(this.mindHover.x - x, this.mindHover.y - y) < 7) hover = { l, i, v };
+      if (this.mindHover && Math.hypot(this.mindHover.x - x, this.mindHover.y - y) < 6) hover = { l, i, v };
     }));
+    // Column titles.
+    ctx.font = '11px "Alegreya Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#9d8fa6';
+    cols.forEach((col, l) => { if (l > 0 && l < last) ctx.fillText(col.shown < col.n ? `${col.label} (${col.n})` : col.label, col.x, 10); });
     // Labels: sense groups on the left, actions on the right.
     ctx.font = '11.5px "Alegreya Sans", sans-serif';
     ctx.textAlign = 'right';
@@ -734,29 +892,33 @@ export class TrainScreen {
       const g = groups[groups.length - 1];
       if (g && g.group === sn.group) g.end = i; else groups.push({ group: sn.group, start: i, end: i });
     });
-    const gName = { self: 'itself', foe: 'the foe', world: 'the world', ally: 'allies', mark: 'the marker', card: 'cards' };
+    const gName = { self: 'itself', foe: 'the foe', threat: 'shots, marks', world: 'the world', ally: 'allies', mark: 'the marker', card: 'cards' };
     for (const g of groups) {
       const y0 = pos[0][g.start][1], y1 = pos[0][g.end][1];
       ctx.strokeStyle = alpha(BONE, 0.25);
-      ctx.beginPath(); ctx.moveTo(62, y0); ctx.lineTo(62, y1); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(72, y0); ctx.lineTo(72, y1); ctx.stroke();
       ctx.fillStyle = '#9d8fa6';
-      ctx.fillText(gName[g.group], 56, (y0 + y1) / 2 + 4);
+      ctx.fillText(gName[g.group], 66, (y0 + y1) / 2 + 4);
     }
     ctx.textAlign = 'left';
-    const out = LAYERS.length - 1;
+    ctx.font = '11px "Alegreya Sans", sans-serif';
     ACTIONS.forEach((a, i) => {
-      const [x, y] = pos[out][i];
-      const v = acts[out][i];
+      if (a.key === 'roll') return;
+      const [x, y] = pos[last][i];
+      const v = acts[last][i];
       ctx.fillStyle = BONE;
-      ctx.fillText(`${a.label} ${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(2)}`, x + 10, y + 4);
+      ctx.fillText(`${a.label} ${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(2)}`, x + 9, y + 4);
     });
     const hostText = $('#mind-hover');
+    const S = SHAPE_BY_ID[A.shape];
     if (hover) {
-      const what = hover.l === 0 ? `Sense: <b>${SENSES[hover.i].label}</b>` : hover.l === out ? `Action: <b>${ACTIONS[hover.i].label}</b>` : `Hidden thought ${hover.i + 1} in layer ${hover.l}`;
+      const what = hover.l === 0 ? `Sense: <b>${SENSES[hover.i].label}</b>`
+        : hover.l === last ? `Action: <b>${ACTIONS[hover.i].label}</b>${ACTIONS[hover.i].hint ? `. ${ACTIONS[hover.i].hint}` : ''}`
+        : `A unit in <b>${cols[hover.l].label}</b>`;
       hostText.innerHTML = `${what}. Right now it reads ${hover.v >= 0 ? '+' : '−'}${Math.abs(hover.v).toFixed(2)}.`;
     } else if (!this.mindHover) {
       const card = this.me && this.world ? this.world.fighters[0].cmd : -1;
-      hostText.innerHTML = `Point at a node to see what it senses or does. Showing the <b>${card >= 0 ? this.s.cards[card]?.name : 'usual'}</b> head, which the active card picks.`;
+      hostText.innerHTML = `A <b>${S.name}</b> mind with ${fmt(A.total)} weights. Point at a node to see what it senses or does. Showing the <b>${card >= 0 ? this.s.cards[card]?.name : 'usual'}</b> head, which the active card picks.`;
     }
   }
 
@@ -773,18 +935,21 @@ export class TrainScreen {
     }
     const host = $('#reflex-grid');
     host.innerHTML = '';
-    host.style.gridTemplateColumns = `minmax(150px, max-content) repeat(${N_OUT}, minmax(60px, 1fr))`;
+    const shown = ACTIONS.map((a, j) => j).filter((j) => ACTIONS[j].key !== 'roll');
+    host.style.gridTemplateColumns = `minmax(150px, max-content) repeat(${shown.length}, minmax(56px, 1fr))`;
     host.append(el('span', { class: 'corner' }));
-    const heads = ACTIONS.map((a) => el('span', { class: 'ch', text: a.label }));
-    host.append(...heads);
+    const heads = [];
+    for (const j of shown) heads[j] = el('span', { class: 'ch', text: ACTIONS[j].label, title: ACTIONS[j].hint || '' });
+    host.append(...shown.map((j) => heads[j]));
     this.reflexCells = [];
     const p = this.s.mind.params;
+    const A = archOf(p) || DEFAULT_ARCH;
     SENSES.forEach((sn, i) => {
       if (this.reflexFilter !== 'all' && sn.group !== this.reflexFilter) return;
       const rh = el('span', { class: 'rh', text: sn.label });
       host.append(rh);
-      for (let j = 0; j < N_OUT; j++) {
-        const idx = reflexIndex(i, j);
+      for (const j of shown) {
+        const idx = reflexIndex(A, i, j);
         const cell = el('div', { class: 'cell', title: `${sn.label} → ${ACTIONS[j].label}`, tabindex: '0', role: 'slider', 'aria-label': `${sn.label} to ${ACTIONS[j].label}` });
         const set = (v) => { v = Math.max(-4, Math.min(4, v)); this.s.mind.params[idx] = v; this.paintCell(cell, v); };
         let startY = 0, startV = 0, dragging = false;
@@ -821,43 +986,66 @@ export class TrainScreen {
 
   // ---------------------------------------------------------------- live bout
 
+  // Ring bouts and dungeon drills share the sandbox canvas, each with its own renderer.
+  useView(room) {
+    if (room && !this.roomArena) this.roomArena = new DungeonArena($('#sandbox'), { labels: true, aimLines: true, mine: 0, maxZoom: 1.9 });
+    const next = room ? this.roomArena : this.ringArena;
+    if (next !== this.arena) { this.arena = next; this.arena.resize(); }
+  }
+
   startBout() {
     const s = this.s;
     const partners = this.trainer.partners();
     const pk = partners[this.boutIndex++ % partners.length];
     const rival = isRival(pk) ? this.trainer.rivals()[pk] : null;
     const rng = makeRng(this.rng.seed());
-    const spawn = spawnPair(rng);
     const dur = s.training.settings.duration;
-    const ring = s.training.settings.ring ? { from: ARENA_R, to: 190, start: dur * 0.25, end: dur * 0.9 } : null;
-    this.world = createWorld({
-      fighters: [
-        { name: s.vessel.name, look: s.vessel.look, loadout: s.vessel.loadout, ...spawn[0], hp: TRAIN_HP },
-        { ...partnerSpec(pk, s.vessel, rival), ...spawn[1], hp: TRAIN_HP },
-      ],
-      seed: rng.seed(), ring, hitstop: true,
-    });
-    if (pk === 'straw' || pk === 'wander') this.world.fighters[1].hp = this.world.fighters[1].maxHp = 100;
     const rules = headRules(s.rules, s.cards);
+    const drill = isDrill(pk);
+    if (drill) {
+      const dungeon = drillDungeon(s.training.arena);
+      this.world = makeDrillWorld(pk, dungeon, rng.seed(), { name: s.vessel.name, look: s.vessel.look, loadout: s.vessel.loadout }, TRAIN_HP);
+      this.world.useHitstop = true;
+      this.partner = null;
+      this.duration = drillDuration(dur);
+      this.partnerName = DRILLS[pk].name;
+    } else {
+      const spawn = spawnPair(rng);
+      const ring = s.training.settings.ring ? { from: ARENA_R, to: 190, start: dur * 0.25, end: dur * 0.9 } : null;
+      this.world = createWorld({
+        fighters: [
+          { name: s.vessel.name, look: s.vessel.look, loadout: s.vessel.loadout, ...spawn[0], hp: TRAIN_HP },
+          { ...partnerSpec(pk, s.vessel, rival), ...spawn[1], hp: TRAIN_HP },
+        ],
+        seed: rng.seed(), ring, hitstop: true,
+      });
+      if (pk === 'straw' || pk === 'wander') this.world.fighters[1].hp = this.world.fighters[1].maxHp = 100;
+      this.partner = makePartner(pk, makeRng(rng.seed()), s.mind.params, rules, rival);
+      this.duration = dur;
+      this.partnerName = rival ? rival.name : PARTNERS[pk].name;
+    }
     this.me = mindController(s.mind.params, rules);
-    this.partner = makePartner(pk, makeRng(rng.seed()), s.mind.params, rules, rival);
     const rotation = this.trainer.cardRotation();
     const cardsOnly = s.training.selectedCards.length > 0;
     const places = s.cards.map((c) => (hasTarget(c) ? c.target : null));
-    this.follow = scheduleFollower(makeSchedule(rng, rotation, dur, undefined, places, -1, cardsOnly));
+    this.follow = scheduleFollower(makeSchedule(rng, rotation, this.duration, undefined, places, -1, cardsOnly));
     this.followP = pk === 'mirror' ? scheduleFollower(makeSchedule(rng, rotation, dur, undefined, places, -1, cardsOnly)) : null;
     this.follow(this.world, 0);
     if (this.followP) this.followP(this.world, 1);
-    this.duration = dur;
     this.acc = 0;
     this.freeze = 0;
     this.endT = 0;
     this.acts = [{}, {}];
-    this.partnerName = rival ? rival.name : PARTNERS[pk].name;
+    this.useView(drill);
     this.arena.opts.cardNames = [s.cards.map((c) => c.name), pk === 'mirror' ? s.cards.map((c) => c.name) : []];
     this.arena.opts.cardSigils = [s.cards.map((c) => c.sigil), pk === 'mirror' ? s.cards.map((c) => c.sigil) : []];
-    this.arena.setArena(this.app.unlocked('arena', s.training.arena) ? s.training.arena : 'grove');
     this.arena.setWorld(this.world);
+    if (drill) {
+      this.arena.opts.doorOpen = false;
+      this.arena.setRoom(this.world.drill.dungeon, this.world.drill.layout, rng.seed() % 997);
+    } else {
+      this.arena.setArena(this.app.unlocked('arena', s.training.arena) ? s.training.arena : 'grove');
+    }
     this.arena.reset(true);
     if (!this.trainer.running) this.arena.draw();
     this.updateTag();
@@ -897,12 +1085,14 @@ export class TrainScreen {
         if (this.followP) this.followP(w, 1);
         if (f.cmd !== was) cmdChanged = true;
         this.acts[0] = this.me.think(w, 0);
-        this.acts[1] = this.partner.think(w, 1);
+        if (this.partner) this.acts[1] = this.partner.think(w, 1);
       }
       const events = step(w, this.acts);
       this.arena.onEvents(events, { sound: this.app.active === 'train' && this.speed <= 1 });
       if (w.stop > 0 && this.speed <= 1) { this.freeze = w.stop; this.acc = 0; break; }
-      if (w.over || w.time >= this.duration) { this.endT = w.over ? 1.6 : 0.6; break; }
+      // A drill ends when the vessel falls or the room is cleared.
+      const roomDone = w.drill && w.time > 1 && (f.st === 'dead' || !w.fighters.some((x) => x.mon && x.st !== 'dead'));
+      if (w.over || roomDone || w.time >= this.duration) { this.endT = w.over || roomDone ? 1.6 : 0.6; break; }
     }
     if (cmdChanged) this.updateTag();
   }
@@ -918,6 +1108,7 @@ export class TrainScreen {
       this.curveHover = null;
       this.mindHover = null;
       this.adviceSkip.clear();
+      this.buildShape();
     }
     this.arena.resize();
     this.startBout();

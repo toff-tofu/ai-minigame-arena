@@ -1,9 +1,10 @@
 // Saves the vessel slots and the progress shared by all of them.
 
 import { DEFAULT_LOOK, DEFAULT_LOADOUT, DEFAULT_PRAISE, CARD_TEMPLATES, MAX_CARDS, LOOK, WEAPONS, SPELLS, CLOAKS, ARENAS, cardTarget, cleanRules } from './sim/constants.js';
-import { createMind, encodeParams, decodeParams, PARAM_COUNT, growMoments, copyHead } from './sim/brain.js';
+import { createMind, encodeParams, decodeParams, growMoments, copyHead, encodeHalf, decodeHalf, archOf, isLegacyLength, DEFAULT_SHAPE, DEFAULT_SIZE } from './sim/brain.js';
 import { DEFAULT_SETTINGS, makeOptimizer } from './sim/es.js';
 import { PARTNER_ORDER } from './sim/partners.js';
+import { DRILL_ORDER } from './sim/drills.js';
 import { makeRng } from './sim/rng.js';
 import { headRules } from './sim/rules.js';
 import { applyCombatLessons } from './sim/combat-experience.js';
@@ -24,15 +25,20 @@ function freshCards() {
   return CARD_TEMPLATES.slice(0, 3).map(cardFrom);
 }
 
-function freshMind(params = createMind(makeRng((Math.random() * 2 ** 31) | 0))) {
-  return { params, opt: makeOptimizer(PARAM_COUNT), rounds: 0, combat: 0, boutsTried: 0, born: Date.now(), trainedWith: {} };
+function freshMind(params = null, shape = DEFAULT_SHAPE, size = DEFAULT_SIZE) {
+  params ||= createMind(makeRng((Math.random() * 2 ** 31) | 0), shape, size);
+  return { params, opt: makeOptimizer(params.length), rounds: 0, combat: 0, boutsTried: 0, born: Date.now(), trainedWith: {} };
 }
+
+// Every vessel slot has a stable id, so the server can keep a rating per bot.
+export const newBotId = () => Array.from({ length: 16 }, () => '0123456789abcdef'[Math.floor(Math.random() * 16)]).join('');
+const BOT_ID = /^[a-f0-9]{16}$/;
 
 export function freshVessel(slots = []) {
   const taken = new Set(slots.map((slot) => slot.vessel.name));
   const names = NAMES.filter((name) => !taken.has(name));
   return {
-    vessel: { name: names[Math.floor(Math.random() * names.length)] || 'Vessel', look: { ...DEFAULT_LOOK }, loadout: { ...DEFAULT_LOADOUT } },
+    vessel: { id: newBotId(), name: names[Math.floor(Math.random() * names.length)] || 'Vessel', look: { ...DEFAULT_LOOK }, loadout: { ...DEFAULT_LOADOUT } },
     mind: freshMind(),
     praise: { ...DEFAULT_PRAISE },
     rules: cleanRules(null),
@@ -42,17 +48,25 @@ export function freshVessel(slots = []) {
   };
 }
 
+// The optimizer's running averages are saved at half precision: big minds
+// would otherwise triple the size of every save.
 function encodeOpt(o) {
-  return { m: encodeParams(o.m), v: encodeParams(o.v), t: o.t };
+  return { m: encodeHalf(o.m), v: encodeHalf(o.v), t: o.t, half: 1 };
 }
-function decodeOpt(o) {
-  let m = readParams(o?.m, false), v = readParams(o?.v, false);
-  if (!m || !v || m.length !== v.length) return makeOptimizer(PARAM_COUNT);
+function readHalf(value) {
+  if (typeof value !== 'string') return null;
+  try { return decodeHalf(value); } catch { return null; }
+}
+function decodeOpt(o, n) {
+  let m = o?.half ? readHalf(o.m) : readParams(o?.m, false);
+  let v = o?.half ? readHalf(o.v) : readParams(o?.v, false);
+  if (!m || !v || m.length !== v.length) return makeOptimizer(n);
   // Optimizer state from an older mind format grows with the mind it belongs to.
-  if (m.length !== PARAM_COUNT) {
+  if (m.length !== n && isLegacyLength(m.length)) {
     const typical = Float32Array.from(v).sort()[v.length >> 1];
     m = growMoments(m, 0); v = growMoments(v, typical);
   }
+  if (!m || m.length !== n) return makeOptimizer(n);
   return { m, v, t: o.t || 0 };
 }
 
@@ -65,6 +79,7 @@ function readVessel(raw, legacyArena) {
   const slot = freshVessel();
   const name = raw.vessel?.name;
   if (typeof name === 'string' && name.trim()) slot.vessel.name = name.trim().slice(0, 18);
+  if (BOT_ID.test(raw.vessel?.id)) slot.vessel.id = raw.vessel.id;
   for (const key of Object.keys(LOOK)) {
     const value = raw.vessel?.look?.[key];
     if (LOOK[key].includes(value)) slot.vessel.look[key] = value;
@@ -78,7 +93,7 @@ function readVessel(raw, legacyArena) {
   if (params) {
     const { opt, rounds, combat, boutsTried, born, trainedWith } = raw.mind;
     slot.mind = {
-      ...freshMind(params), opt: decodeOpt(opt), rounds: rounds || 0,
+      ...freshMind(params), opt: decodeOpt(opt, params.length), rounds: rounds || 0,
       combat: Number.isSafeInteger(combat) && combat > 0 ? combat : 0,
       boutsTried: boutsTried || 0, born: born || Date.now(), trainedWith: trainedWith || {},
     };
@@ -101,7 +116,7 @@ function readVessel(raw, legacyArena) {
     const stages = [['straw'], ['straw', 'wander'], ['wander', 'brawler'], ['wander', 'brawler', 'hexer'], ['brawler', 'hexer', 'mirror']];
     partners = stages[Math.min(stages.length - 1, training.coachStage || 0)] || partners;
   }
-  partners = partners.filter((partner) => PARTNER_ORDER.includes(partner) || /^rival:[a-z0-9]+$/.test(partner));
+  partners = partners.filter((partner) => PARTNER_ORDER.includes(partner) || DRILL_ORDER.includes(partner) || /^rival:[a-z0-9]+$/.test(partner));
   if (partners.length) slot.training.partners = partners;
   return slot;
 }
@@ -182,6 +197,12 @@ export function loadState() {
       if (echo && echo.source !== 'rival' && readParams(echo.params)) slots.push(readLegacyEcho(echo, arena));
     }
   }
+  // A copied slot must not share its rating with the original.
+  const seen = new Set();
+  for (const slot of slots) {
+    if (seen.has(slot.vessel.id)) slot.vessel.id = newBotId();
+    seen.add(slot.vessel.id);
+  }
   const state = {
     slots: slots.length ? slots : [freshVessel()],
     activeSlot,
@@ -252,8 +273,10 @@ export function saveState(s, soon = false) {
   }
 }
 
-export function resetMind(s) {
-  s.mind = freshMind();
+// A fresh mind, in the same shape as the current one unless another is given.
+export function resetMind(s, shape, size) {
+  const A = archOf(s.mind?.params);
+  s.mind = freshMind(null, shape || A?.shape || DEFAULT_SHAPE, size || A?.size || DEFAULT_SIZE);
   s.history = [];
   s.lastRound = null;
   s.lastObey = null;
@@ -277,8 +300,9 @@ export function removeCard(s, index) {
   }
 }
 
-export function vesselForFight(s, name) {
+export function vesselForFight(s, name = s.vessel.name) {
   return {
+    id: s.vessel.id,
     name,
     look: s.vessel.look,
     loadout: s.vessel.loadout,

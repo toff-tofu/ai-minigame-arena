@@ -5,7 +5,8 @@ import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const MAX_MESSAGE = 512 * 1024;
+// A squad hello carries three minds, each up to about half a megabyte encoded.
+const MAX_MESSAGE = 4 * 1024 * 1024;
 
 export function handleUpgrade(req, socket, onConnection) {
   const key = req.headers['sec-websocket-key'];

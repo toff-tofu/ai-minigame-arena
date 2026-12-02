@@ -5,7 +5,8 @@ import { accountId, onlineAccount } from './accounts.js';
 import { decodeParams } from '../public/js/sim/brain.js';
 import { MAX_VESSELS } from '../public/js/store.js';
 
-const MAX_SAVE_BYTES = 8 * 1024 * 1024;
+// Big minds (up to about 90k weights each, twelve vessels and eight rivals) fit with room to spare.
+const MAX_SAVE_BYTES = 24 * 1024 * 1024;
 
 function validVessel(slot) {
   const params = slot?.mind?.params;

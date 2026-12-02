@@ -1,13 +1,18 @@
 // Compare short stretches of real combat with versions where one vessel tries
 // a different action. The live match supplies the opponents' actual decisions.
-import { decode, LAYOUT, N_OUT } from './brain.js';
+import { decode, archOf, N_OUT } from './brain.js';
 import { BODY_R, DECIDE_EVERY, DEFAULT_PRAISE, DT, PRAISE_MAX } from './constants.js';
 import { PRAISE_KEYS, positionPraise, UNIT } from './episode.js';
-import { applyRules, markPoint } from './rules.js';
+import { markPoint } from './rules.js';
 import { isWeaponKind } from './arcana.js';
 import { foeOf, step } from './sim.js';
 
-const ACTIONS = [[0, 'turn'], [1, 'mf'], [2, 'mr'], [3, 'attack'], [5, 'cast']];
+// [output index, choice key, continuous?]. Continuous choices are nudged both
+// ways; switches (swing, cast, the higher-level moves) are flipped.
+const ACTIONS = [
+  [0, 'turn', true], [1, 'mf', true], [2, 'mr', true], [3, 'attack', false], [5, 'cast', false],
+  [6, 'lock', false], [8, 'evade', false], [9, 'unmark', false], [10, 'orbit', true], [11, 'range', true],
+];
 const SAMPLE_EVERY = 150;
 const TRY_TICKS = 15;
 const SAMPLE_TICKS = 48;
@@ -78,11 +83,11 @@ export class CombatExperience {
         const controller = controllers[side];
         if (!controller || f.st === 'dead' || o.team === f.team || o.st === 'dead' || o.hidden) continue;
         const brain = controller.brain;
-        const [index, key] = ACTIONS[(this.sample + side) % ACTIONS.length];
-        const output = brain.acts.at(-1)[index];
-        const shifts = index < 3 ? [-0.65, 0.65] : [output > 0 ? -1 : 1];
+        const [index, key, smooth] = ACTIONS[(this.sample + side) % ACTIONS.length];
+        const output = brain.out[index];
+        const shifts = smooth ? [-0.65, 0.65] : [output > 0 ? -1 : 1];
         this.clips.push({
-          pupil, head: brain.head, index, key, features: Array.from(brain.acts.at(-2)),
+          pupil, head: brain.head, index, key, smooth, features: Array.from(brain.feat),
           praise: profiles[brain.head] || profiles[0], ticks: 0, score: 0,
           trials: shifts.map((shift) => ({ shift, world: forkWorld(world), score: 0, action: null })),
         });
@@ -106,12 +111,11 @@ export class CombatExperience {
         const alternate = actions.slice();
         if (clip.ticks < TRY_TICKS) {
           if (deciding || !trial.action) {
-            const outputs = controller.brain.acts.at(-1);
+            const outputs = controller.brain.out;
             const act = decode(outputs, {});
             const raw = outputs[clip.index];
-            act[clip.key] = clip.index < 3 ? clamp(raw + trial.shift, -1, 1) : trial.shift > 0;
-            const rule = controller.rules?.[clip.head];
-            trial.action = rule ? applyRules(w, side, act, rule) : act;
+            act[clip.key] = clip.smooth ? clamp(raw + trial.shift, -1, 1) : clip.index <= 5 ? trial.shift > 0 : trial.shift;
+            trial.action = controller.finish(w, side, act, clip.head);
           }
           alternate[side] = trial.action;
         }
@@ -158,7 +162,7 @@ export function applyCombatLessons(params, lessons, useHead) {
   for (const lesson of lessons.slice(0, MAX_LESSONS)) {
     if (!Array.isArray(lesson)) continue;
     const [head, index, adjustment, features] = lesson;
-    const layer = LAYOUT.heads[head];
+    const layer = archOf(params)?.heads[head];
     if (!Number.isInteger(head) || !layer || !useHead(head) || !Number.isInteger(index) || index < 0 || index >= N_OUT || index === 4 ||
         !Number.isFinite(adjustment) || !Array.isArray(features) || features.length !== layer.nIn || !features.every(Number.isFinite)) continue;
     const row = layer.w + index * layer.nIn;

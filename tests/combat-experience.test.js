@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { LAYOUT, PARAM_COUNT } from '../public/js/sim/brain.js';
+import { DEFAULT_ARCH, PARAM_COUNT } from '../public/js/sim/brain.js';
 import { Dungeon } from '../public/js/sim/dungeon.js';
 import { Match } from '../public/js/sim/match.js';
 import { CombatRoster, freshVessel, learnFromCombat, resetMind, vesselForFight } from '../public/js/store.js';
@@ -42,7 +42,7 @@ for (const mode of ['Fight', 'Free-for-All', 'Vs. You', 'Delve']) {
     assert.equal(slot.mind.combat, 1);
     assert.equal(other.mind.combat, 0);
     assert.equal(slot.mind.rounds, 0);
-    const { start, end } = LAYOUT.heads[1];
+    const { start, end } = DEFAULT_ARCH.heads[1];
     assert.ok(slot.mind.params.subarray(start, end).some((weight) => weight !== 0));
     assert.ok(slot.mind.params.subarray(0, start).every((weight) => weight === 0));
     assert.ok(slot.mind.params.subarray(end).every((weight) => weight === 0));

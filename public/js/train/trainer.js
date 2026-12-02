@@ -8,6 +8,8 @@ import { readSkills } from '../sim/episode.js';
 import { makeRng } from '../sim/rng.js';
 import { MAX_CARDS, XP } from '../sim/constants.js';
 import { headRules } from '../sim/rules.js';
+import { archOf } from '../sim/brain.js';
+import { drillDungeon } from '../sim/drills.js';
 
 const PROBE_SEEDS = [101, 202, 303, 404, 505, 606];
 const OBEY_SEEDS = [9001, 9002, 9003, 9004, 9005, 9006];
@@ -113,6 +115,7 @@ export class Trainer {
       duration: s.training.settings.duration,
       ring: s.training.settings.ring,
       rivals: this.rivals(),
+      dungeon: drillDungeon(s.training.arena),
     };
   }
 
@@ -153,7 +156,7 @@ export class Trainer {
     const selectedCards = s.training.selectedCards;
     const base = this.sharedFor(theta.slice());
     const partners = this.partners();
-    const { pairs, tasks, frozen } = planRound(this.rng, settings, partners, PROBE_SEEDS, base.rotation, base.places, base.cardsOnly);
+    const { pairs, tasks, frozen } = planRound(this.rng, settings, partners, PROBE_SEEDS, base.rotation, base.places, base.cardsOnly, archOf(theta));
     const eps = sampleNoise(this.rng, n, pairs);
 
     // Split experiment pairs across workers; each gets only its slice of noise.
@@ -179,7 +182,8 @@ export class Trainer {
     }
 
     const results = (await Promise.all(jobs)).flat();
-    if (this.workers !== pool || selectedCards !== s.training.selectedCards) return;
+    // A new mind (another shape) replaced this one while the round ran.
+    if (this.workers !== pool || selectedCards !== s.training.selectedCards || s.mind !== mind) return;
     const plus = new Array(pairs), minus = new Array(pairs);
     let probe = null;
     const obey = [];

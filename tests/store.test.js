@@ -51,7 +51,10 @@ test('each vessel slot round-trips its own build, mind and training', (t) => {
   assert.deepEqual(restored.slots, state.slots);
   assert.equal(restored.slots[0].vessel.name, 'Cinder');
   assert.equal(vesselForFight(restored.slots[0], 'PublicName').name, 'PublicName');
-  assert.equal(JSON.parse(JSON.stringify(vesselForFight(restored.slots[0]))).name, undefined);
+  // A bot fights under its own name and carries a stable id for its own rating.
+  assert.equal(vesselForFight(restored.slots[0]).name, 'Cinder');
+  assert.match(vesselForFight(restored.slots[0]).id, /^[a-f0-9]{16}$/);
+  assert.notEqual(restored.slots[0].vessel.id, restored.slots[1].vessel.id);
   assert.equal(vesselForFight(restored.slots[0]).cards[0].practice, false);
   assert.equal(restored.slots[1].vessel.look.kind, 'lamb');
   assert.equal(restored.slots[1].cards[0].name, 'Press');

@@ -20,7 +20,9 @@ import { STATES } from './match.js';
 import { packArcana, unpackArcana, packStatus, unpackStatus } from './arcana.js';
 
 export const MAX_PARTY = 6;
-const STATE_CODE = Object.fromEntries(STATES.map((s, i) => [s, i]));
+// Built on first use: training drills import this file from inside match.js's import chain.
+let stateCode = null;
+const STATE_CODE_OF = (st) => (stateCode ||= Object.fromEntries(STATES.map((s, i) => [s, i])))[st];
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
 const TAU = Math.PI * 2;
@@ -60,10 +62,10 @@ export function planRun(dungeonId, seed, partySize, opts = {}) {
 
 const LAYOUTS = ['scatter', 'cross', 'ring', 'lanes', 'corners', 'checker', 'gauntlet', 'center'];
 
-function planRoom(D, i, count, rng, sc) {
+function planRoom(D, i, count, rng, sc, forceLayout = null) {
   const depth = i / Math.max(1, count - 1);
   const hw = Math.round(430 + rng.int(4) * 30 + depth * 40), hh = Math.round(300 + rng.int(3) * 25 + depth * 20);
-  const layout = i === 0 ? 'scatter' : rng.pick(LAYOUTS);
+  const layout = forceLayout || (i === 0 ? 'scatter' : rng.pick(LAYOUTS));
   const traps = planTraps(D, layout, hw, hh, rng, depth);
   const props = planProps(D, hw, hh, rng, traps);
   // Waves: a budget spent on monsters the depth allows.
@@ -87,6 +89,17 @@ function planRoom(D, i, count, rng, sc) {
   }
   const total = waves.reduce((a, w) => a + w.length, 0);
   return { kind: 'room', i, hw, hh, layout, traps, props, waves, limit: Math.min(120, Math.round(45 + total * 6.5)) };
+}
+
+// One room on its own, for training drills: a monster den somewhere in the
+// descent, a trap-heavy gauntlet, or a boss room.
+export function planDrillRoom(dungeonId, seed, kind) {
+  const D = DUNGEON_BY_ID[dungeonId] || DUNGEON_BY_ID.grove;
+  const rng = makeRng(seed);
+  if (kind === 'boss') return planBossRoom(D, rng.pick(D.bosses), rng);
+  const count = 8, i = 1 + rng.int(count - 1);
+  const layout = kind === 'gauntlet' ? rng.pick(['checker', 'gauntlet', 'lanes', 'cross', 'ring']) : null;
+  return planRoom(D, kind === 'gauntlet' ? count - 1 : i, count, rng, partyScale(1), layout);
 }
 
 function planBossRoom(D, boss, rng) {
@@ -458,7 +471,7 @@ export class Dungeon {
     const snap = {
       k: w.tick, ph: this.phase, ri: this.roomIndex, tl: r1(this.timeLeft), br: r1(w.borderR), wt: r2(w.time),
       f: w.fighters.map((f) => {
-        const a = [r1(f.x), r1(f.y), r2(f.aim), r1(f.hp), STATE_CODE[f.st] ?? 0, r2(f.stT), f.atk.i, f.atk.phase, r2(f.atk.t),
+        const a = [r1(f.x), r1(f.y), r2(f.aim), r1(f.hp), STATE_CODE_OF(f.st) ?? 0, r2(f.stT), f.atk.i, f.atk.phase, r2(f.atk.t),
           f.cast.phase, r1(f.spirit), f.cmd, r2(Math.max(0, f.flash)), (f.hidden ? 1 : 0) | (f.air ? 2 : 0),
           r1(f.vx + f.kx), r1(f.vy + f.ky), r2(f.rollDir.x), r2(f.rollDir.y), r2(f.moveX), r2(f.moveY), r2(f.cast.t),
           f.mark ? [r1(f.mark.x), r1(f.mark.y)] : 0];

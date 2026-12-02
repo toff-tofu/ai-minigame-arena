@@ -428,7 +428,7 @@ input[type='checkbox']:checked {
 .skill span:first-child { color: var(--bone-dim); }
 
 .mind-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 16px; }
-.mind-wrap canvas { width: 100%; height: 420px; }
+.mind-wrap canvas { width: 100%; height: 600px; }
 .mind-side { display: grid; align-content: start; gap: 10px; font-size: 14px; }
 .mind-side #mind-hover { min-height: 4.2em; color: var(--bone-dim); }
 .mind-side #mind-hover b { color: var(--wisp); }
@@ -501,6 +501,11 @@ details > * + * { margin-top: 10px; }
 .praise-tabs button canvas { flex: none; border-radius: 50%; }
 .praise-tabs button[aria-selected='true'] { color: var(--bone); background: rgba(143, 227, 196, 0.1); box-shadow: inset 0 0 0 1.5px var(--wisp); }
 .sliders { display: grid; gap: 6px; }
+.shape-sizes { margin: 10px 0 8px; }
+.shape-sizes button { font-variant-numeric: tabular-nums; }
+.shape-info { display: grid; gap: 6px; margin-bottom: 10px; font-size: 14.5px; }
+.shape-info p { margin: 0; }
+.shape-info b { color: var(--bone); }
 .slider { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 118px) 34px; align-items: center; gap: 10px; font-size: 14px; }
 .slider input { min-width: 0; margin: 0; }
 .slider label { color: var(--bone-dim); }
@@ -1143,3 +1148,19 @@ details > * + * { margin-top: 10px; }
 .squad-switch kbd { font-size: 10px; color: var(--muted); }
 .hud-unit.commanded .hud-portrait { box-shadow: inset 0 0 0 3px #1b1321, 0 0 0 3px var(--candle), 0 0 14px rgba(240, 178, 58, 0.6); }
 @media (max-width: 720px) { .squad-switch { bottom: 204px; } .squad-switch button span { display: none; } }
+
+/* Delve: your own bots that come along. */
+.dv-bots { margin-top: 10px; display: grid; gap: 6px; }
+.dv-bots .squad-hint { text-align: center; margin: 0; }
+.squad-pool button .owner, .party-slot .owner, .seat .owner, .hud-owner, .dv-unit .owner { display: block; font-size: 11px; opacity: 0.65; font-weight: 400; }
+
+/* Hall of bots: each bot's own rating, and saved bots to challenge once a day. */
+.hall { grid-template-rows: auto auto auto minmax(0, 1fr); gap: 6px; }
+.hall-line { margin: 0; }
+.hall-list { max-height: 30vh; }
+.hall-list li { grid-template-columns: 30px 1fr auto 44px auto; }
+.hall-list .nm small { display: block; font-weight: 400; font-size: 11.5px; color: var(--muted); }
+.hall-list .btn { padding: 4px 10px; font-size: 13px; min-height: 0; }
+.hall-list .tag { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.hall-list .tag.saved { color: var(--wisp); }
+.hud-name .hud-owner { margin-top: 1px; }

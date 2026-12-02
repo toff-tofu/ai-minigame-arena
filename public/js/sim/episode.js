@@ -3,9 +3,10 @@
 // the bout so the mind learns what each one asks for.
 
 import { DT, DECIDE_EVERY, ARENA_R, BODY_R, MAX_CARDS, PRAISE, DEFAULT_PRAISE, TRAIN_HP } from './constants.js';
-import { createWorld, step } from './sim.js';
+import { createWorld, step, foeOf } from './sim.js';
 import { isWeaponKind } from './arcana.js';
-import { mindController } from './brain.js';
+import { mindController, SENSE_INDEX } from './brain.js';
+import { isDrill, makeDrillWorld, drillDuration, DRILLS } from './drills.js';
 import { markPoint } from './rules.js';
 import { scriptedController, PARTNERS } from './partners.js';
 import { makeRng } from './rng.js';
@@ -26,7 +27,14 @@ export const UNIT = {
   care: -0.12, // per swing that hits nothing
   mark: 0.6, // per second, times its closeness to the marker
   herd: 0.6, // per second, times the foe's closeness to the marker
+  clear: -0.6, // per second standing where a shot or a marked strike will land
+  kill: 0.35, // share of the knock-out bonus for each monster slain in a drill
 };
+const I_SHOT = SENSE_INDEX.shotSoon, I_COUNT = SENSE_INDEX.shotCount, I_MARK = SENSE_INDEX.inMark, I_LANDS = SENSE_INDEX.markLands;
+// How much harm's way the mind is standing in right now, from what it senses.
+export function harmsWay(input) {
+  return Math.max(input[I_MARK] * input[I_LANDS], input[I_COUNT] > 0 ? input[I_SHOT] : 0);
+}
 const MARK_FALLOFF = 320;
 
 export const PRAISE_KEYS = PRAISE.map((p) => p.key);
@@ -47,6 +55,7 @@ export function emptyStats() {
     ticks: 0, dealt: 0, taken: 0, swings: 0, hits: 0, whiffs: 0, rolls: 0, dodges: 0, threats: 0,
     casts: 0, spellHits: 0, spellDmg: 0, aimOn: 0, inReach: 0, outside: 0, distSum: 0, moved: 0,
     ko: 0, died: 0, episodes: 0, markTicks: 0, markDist: 0, herdDist: 0,
+    marked: 0, kills: 0, clears: 0,
     // Behavior per command slot (0 = no card, 1..4 = cards) to measure obedience.
     cmd: Array.from({ length: MAX_CARDS + 1 }, () => ({ ticks: 0, dist: 0, center: 0, dealt: 0, taken: 0, spellDmg: 0, dodges: 0 })),
   };
@@ -79,6 +88,7 @@ export function spawnPair(rng) {
 export const isRival = (kind) => typeof kind === 'string' && kind.startsWith('rival:');
 
 export function partnerSpec(kind, ownSpec, rival = null) {
+  if (isDrill(kind)) return { name: DRILLS[kind].name, look: ownSpec.look, loadout: ownSpec.loadout };
   if (kind === 'mirror') return { name: 'Mirror', look: ownSpec.look, loadout: ownSpec.loadout };
   if (isRival(kind)) return { name: rival?.name || 'Rival', look: rival?.look || ownSpec.look, loadout: rival?.loadout || ownSpec.loadout };
   const p = PARTNERS[kind] || PARTNERS.straw;
@@ -87,6 +97,7 @@ export function partnerSpec(kind, ownSpec, rival = null) {
 
 // Builds a controller for the partner side.
 export function makePartner(kind, rng, mirrorParams, mirrorRules = null, rival = null) {
+  if (isDrill(kind)) return null;
   if (kind === 'mirror') return mindController(mirrorParams, mirrorRules);
   if (isRival(kind)) return rival?.params ? mindController(rival.params, rival.rules || null) : scriptedController('brawler', rng);
   return scriptedController(kind, rng);
@@ -162,7 +173,7 @@ export function scheduleFollower(schedule) {
 
 /**
  * cfg: {
- *   params, spec: {name, look, loadout},
+ *   params, spec: {name, look, loadout}, dungeon (for drills),
  *   partner: 'straw' | ... | 'mirror' | 'rival:<id>', mirrorParams, rival: {params, rules, look, loadout, name},
  *   profiles: [freePraise, card1Praise, ...], rotation: [card indexes practiced],
  *   seed, duration, ring: bool, trace: bool,
@@ -172,17 +183,23 @@ export function scheduleFollower(schedule) {
  */
 export function runEpisode(cfg) {
   const rng = makeRng(cfg.seed);
-  const spawn = spawnPair(rng);
-  const mine = { ...cfg.spec, ...spawn[0] };
-  const theirs = { ...partnerSpec(cfg.partner, cfg.spec, cfg.rival), ...spawn[1] };
-  const duration = cfg.duration || 14;
-  const ring = cfg.ring ? { from: ARENA_R, to: 190, start: duration * 0.25, end: duration * 0.9 } : null;
-  const world = createWorld({ fighters: [{ ...mine, hp: TRAIN_HP }, { ...theirs, hp: TRAIN_HP }], seed: rng.seed(), ring, hitstop: false });
-  // Dummies stay easy to knock out so a beginner mind can find the win at all.
-  if (PARTNERS[cfg.partner]?.straw || cfg.partner === 'wander') world.fighters[1].hp = world.fighters[1].maxHp = 100;
+  const drill = isDrill(cfg.partner);
+  const duration = drill ? drillDuration(cfg.duration || 14) : cfg.duration || 14;
+  let world;
+  if (drill) {
+    world = makeDrillWorld(cfg.partner, cfg.dungeon, rng.seed(), cfg.spec, TRAIN_HP);
+  } else {
+    const spawn = spawnPair(rng);
+    const mine = { ...cfg.spec, ...spawn[0] };
+    const theirs = { ...partnerSpec(cfg.partner, cfg.spec, cfg.rival), ...spawn[1] };
+    const ring = cfg.ring ? { from: ARENA_R, to: 190, start: duration * 0.25, end: duration * 0.9 } : null;
+    world = createWorld({ fighters: [{ ...mine, hp: TRAIN_HP }, { ...theirs, hp: TRAIN_HP }], seed: rng.seed(), ring, hitstop: false });
+    // Dummies stay easy to knock out so a beginner mind can find the win at all.
+    if (PARTNERS[cfg.partner]?.straw || cfg.partner === 'wander') world.fighters[1].hp = world.fighters[1].maxHp = 100;
+  }
 
   const me = mindController(cfg.params, cfg.rules || null);
-  const partner = makePartner(cfg.partner, makeRng(rng.seed()), cfg.mirrorParams || cfg.params, cfg.rules || null, cfg.rival);
+  const partner = drill ? null : makePartner(cfg.partner, makeRng(rng.seed()), cfg.mirrorParams || cfg.params, cfg.rules || null, cfg.rival);
   const places = cfg.places || [];
   const schedule = cfg.schedule || makeSchedule(rng, cfg.rotation || [], duration, cfg.hold, places, cfg.ghost ?? -1, cfg.cardsOnly);
   const partnerSchedule = cfg.partner === 'mirror'
@@ -193,13 +210,15 @@ export function runEpisode(cfg) {
 
   const stats = emptyStats();
   stats.episodes = 1;
-  const f = world.fighters[0], o = world.fighters[1];
+  const f = world.fighters[0];
   const profiles = cfg.profiles.map((p) => ({ ...DEFAULT_PRAISE, ...p }));
   let fitness = 0;
   let actA = {}, actB = {};
+  const acts = drill ? [actA] : [actA, actB];
   const steps = Math.round(duration / DT);
   const trace = cfg.trace ? [] : null;
   const decideDt = DT * DECIDE_EVERY;
+  let left = drill ? world.drill.monsters : 1;
 
   for (let t = 0; t < steps && !world.over; t++) {
     if (t % DECIDE_EVERY === 0) {
@@ -210,9 +229,10 @@ export function runEpisode(cfg) {
     const cs = stats.cmd[f.cmd + 1];
 
     if (t % DECIDE_EVERY === 0) {
-      actA = me.think(world, 0);
-      actB = partner.think(world, 1);
+      acts[0] = actA = me.think(world, 0);
+      if (partner) acts[1] = actB = partner.think(world, 1);
       // Shaping terms, sampled at decision rate.
+      const o = foeOf(world, f);
       const dx = o.x - f.x, dy = o.y - f.y, d = Math.hypot(dx, dy) || 1;
       const facing = (dx * Math.cos(f.aim) + dy * Math.sin(f.aim)) / d;
       const reach = f.weapon.reach + BODY_R;
@@ -226,8 +246,13 @@ export function runEpisode(cfg) {
         stats.markDist += md * DECIDE_EVERY;
         stats.herdDist += hd * DECIDE_EVERY;
       }
-      fitness += decideDt * positionPraise(pr, d, facing, reach, cd, outside, seg.ghost ? Infinity : md, seg.ghost ? Infinity : hd);
+      // Monsters waiting to rise are not a foe to face or close on yet.
+      const awake = !o.hidden && o !== f;
+      if (awake) fitness += decideDt * positionPraise(pr, d, facing, reach, cd, outside, seg.ghost ? Infinity : md, seg.ghost ? Infinity : hd);
+      const harm = harmsWay(me.input);
+      fitness += decideDt * pr.clear * UNIT.clear * harm;
       const n = DECIDE_EVERY;
+      stats.marked += harm * n;
       stats.ticks += n;
       stats.distSum += d * n;
       if (facing > 0.9) stats.aimOn += n;
@@ -240,11 +265,12 @@ export function runEpisode(cfg) {
       if (trace && t % 6 === 0) trace.push([Math.round(f.x), Math.round(f.y), Math.round(o.x), Math.round(o.y), +f.aim.toFixed(2)]);
     }
 
-    const events = step(world, [actA, actB]);
+    const events = step(world, acts);
+    let done = false;
     for (const e of events) {
       switch (e.type) {
         case 'hit':
-          if (e.by === 0 && e.to === 1) {
+          if (e.by === 0 && e.to !== 0 && world.fighters[e.to]?.team !== f.team) {
             if (isWeaponKind(e.kind)) fitness += pr.hit * UNIT.hit * e.dmg;
             stats.dealt += e.dmg; stats.hits += e.kind === 'melee' || (isWeaponKind(e.kind) && !e.tick) ? 1 : 0; cs.dealt += e.dmg;
           }
@@ -255,11 +281,11 @@ export function runEpisode(cfg) {
           break;
         case 'swing':
           if (e.who === 0) stats.swings += 1;
-          else if (Math.hypot(o.x - f.x, o.y - f.y) < o.weapon.reach + BODY_R + 30) stats.threats += 1;
+          else if (Math.hypot(world.fighters[e.who].x - f.x, world.fighters[e.who].y - f.y) < world.fighters[e.who].weapon.reach + BODY_R + 30) stats.threats += 1;
           break;
         case 'blast':
         case 'bloomErupt':
-          if (e.who === 1) stats.threats += 1;
+          if (e.who !== 0) stats.threats += 1;
           break;
         case 'whiff':
           if (e.who === 0) { fitness += pr.care * UNIT.care; stats.whiffs += 1; }
@@ -274,11 +300,25 @@ export function runEpisode(cfg) {
           if (e.who === 0) { fitness += pr.dodge * UNIT.dodge; stats.dodges += 1; cs.dodges += 1; }
           break;
         case 'ko':
-          if (e.who === 1) { fitness += pr.win * UNIT.win; stats.ko += 1; }
-          else if (e.who === 0) { fitness -= pr.win * UNIT.win * 0.5; stats.died += 1; }
+          if (e.who === 0) { fitness -= pr.win * UNIT.win * 0.5; stats.died += 1; done = drill; }
+          else if (world.fighters[e.who]?.team !== f.team) {
+            if (!drill) { fitness += pr.win * UNIT.win; stats.ko += 1; break; }
+            const boss = world.fighters[e.who].mon?.boss;
+            fitness += pr.win * UNIT.win * (boss ? 1 : UNIT.kill);
+            stats.kills += 1;
+            if (boss) left = 0;
+            else left -= 1;
+            // A cleared room is the drill's knockout.
+            if (left <= 0 && !world.fighters.some((x) => x.mon && x.st !== 'dead')) {
+              fitness += pr.win * UNIT.win * 0.5;
+              stats.ko += 1; stats.clears += 1;
+              done = true;
+            }
+          }
           break;
       }
     }
+    if (done) break;
   }
   return { fitness, stats, trace };
 }
@@ -306,5 +346,8 @@ export function readSkills(s) {
     whiffRate: s.swings ? s.whiffs / s.swings : 0,
     markDist: s.markTicks ? s.markDist / s.markTicks : 0,
     herdDist: s.markTicks ? s.herdDist / s.markTicks : 0,
+    clear: 1 - Math.min(1, s.marked / t), // share of time out of harm's way
+    marked: s.marked / t,
+    killsPerMin: s.kills / secs * 60,
   };
 }
