@@ -658,6 +658,25 @@ export class FightScreen {
         pick.append(b);
       }
     }
+    const own = $('#own-rivals');
+    if (own) {
+      own.innerHTML = '';
+      const others = this.s.slots.filter((slot) => slot !== this.app.character);
+      if (!others.length) own.append(el('p', { class: 'fine', text: 'Make another vessel above the pedestal in Draft, and its mind can fight this one here.' }));
+      for (const slot of others) {
+        const v = slot.vessel;
+        const r = { name: v.name, look: v.look, loadout: v.loadout };
+        const b = tarotButton({
+          w: 72, h: 100, label: v.name, accent: WISP, role: 'button',
+          title: `Your vessel ${v.name}. ${slot.mind.rounds ? `Trained ${fmt(slot.mind.rounds)} rounds.` : 'Fresh mind.'} Click to have ${this.app.character.vessel.name} fight it.`,
+          art: (ctx, size) => { const p = idlePose(v.look, v.loadout, 0.7, -1); p.blink = false; const k = size / 80; ctx.translate(0, size * 0.52); ctx.scale(k, k); drawVessel(ctx, p, 1.7); },
+          onClick: () => this.startOwn(slot),
+        });
+        b.addEventListener('pointerenter', () => { if (!this.match) this.preview(r); });
+        b.addEventListener('focus', () => { if (!this.match) this.preview(r); });
+        own.append(b);
+      }
+    }
     if (!this.rivals.length) { host.append(el('p', { class: 'fine', text: 'No house rivals are installed. Run npm run pretrain to make them.' })); return; }
     for (const r of this.rivals) {
       const b = tarotButton({
@@ -712,6 +731,7 @@ export class FightScreen {
   }
 
   characterChanged() {
+    this.renderRivals();
     if (this.net.state !== 'fighting') this.hello();
   }
 
@@ -905,6 +925,20 @@ export class FightScreen {
     if (!foe.params) { toast(`${rival.name} could not be loaded.`); return; }
     this.matchMode = 'duel';
     this.rival = rival;
+    this.ownFoe = null;
+    this.startPractice([me, foe], s);
+  }
+
+  // Your active vessel against another of your own vessel slots, both minds fighting.
+  startOwn(slot) {
+    const s = this.app.character;
+    if (slot === s || !this.s.slots.includes(slot)) return;
+    if (this.net.state === 'searching' || this.roomCode || this.net.ffa) this.cancel();
+    const me = { ...vesselForFight(s), owner: this.app.username, params: s.mind.params.slice() };
+    const foe = { ...vesselForFight(slot), owner: this.app.username, params: slot.mind.params.slice() };
+    this.matchMode = 'duel';
+    this.rival = null;
+    this.ownFoe = slot;
     this.startPractice([me, foe], s);
   }
 
@@ -959,12 +993,16 @@ export class FightScreen {
     this.status('');
     this.showMatch();
     play('pick');
-    if (this.vsBots) toast('Nobody else was looking, so a house rival stepped in. This fight is unrated.', 5000);
+    if (m.resumed) {
+      // After a reload, drop straight back into the fight.
+      if (this.app.active !== 'fight') location.hash = '#fight';
+      toast('Back in the fight. Your vessel kept fighting while you were away.', 4000);
+    } else if (this.vsBots) toast('Nobody else was looking, so a house rival stepped in. This fight is unrated.', 5000);
     if (m.mode === 'challenge') {
       const foe = m.vessels.find((v) => v.team !== m.team);
       toast(`A rated duel against ${foe ? who(foe) : 'a saved bot'}${foe?.botRating ? `, rated ${foe.botRating}` : ''}.`, 5000);
     }
-    if (this.app.active !== 'fight') {
+    if (this.app.active !== 'fight' && !m.resumed) {
       const foes = m.vessels.filter((v) => v.team !== m.team).map(who).join(' and ');
       $('#fight-banner-text').innerHTML = `Your vessel is fighting <b>${foes}</b>${this.vsBots ? ' (a house rival, unrated)' : ''}.`;
       $('#fight-banner').hidden = false;
@@ -1400,7 +1438,7 @@ export class FightScreen {
     const buttons = el('div', { class: 'row' });
     if (this.mode === 'local') {
       const again = el('button', { type: 'button', class: 'btn btn-primary', text: 'Fight again' });
-      again.addEventListener('click', () => self ? this.startSelf() : this.startLocal(this.rival));
+      again.addEventListener('click', () => self ? this.startSelf() : this.ownFoe ? this.startOwn(this.ownFoe) : this.startLocal(this.rival));
       buttons.append(again);
     } else {
       if (this.matchMode !== 'friendly' && this.matchMode !== 'challenge') {
@@ -1419,7 +1457,7 @@ export class FightScreen {
     buttons.append(back);
     box.append(buttons);
     // Keep a foe's mind as it was in this fight, to spar with in Train.
-    const keepable = self ? [] : foes.filter((i) => v[i].params);
+    const keepable = self || (this.mode === 'local' && this.ownFoe) ? [] : foes.filter((i) => v[i].params);
     if (keepable.length) {
       const spar = el('div', { class: 'row spar-row' });
       for (const i of keepable) {

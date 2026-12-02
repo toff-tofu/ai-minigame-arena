@@ -14,6 +14,7 @@ import { DEFAULT_SETTINGS } from '../sim/es.js';
 import { PARTNERS, PARTNER_ORDER } from '../sim/partners.js';
 import { makeRng } from '../sim/rng.js';
 import { Arena } from '../render/arena.js';
+import { ownPartnerId } from '../train/trainer.js';
 import { DungeonArena } from '../render/dungeon.js';
 import { drawCreature } from '../render/creatures.js';
 import { drawVessel, idlePose, drawSigil, iconCanvas, INK, BONE, BLOOD, CANDLE, WISP, alpha, mix } from '../render/art.js';
@@ -308,6 +309,20 @@ export class TrainScreen {
       host.append(el('div', { class: 'rival-partner' }, b, forget));
     }
     if (rivals.length) $('#partners-note').textContent += ` Rivals are foes you kept after a fight (${rivals.length} of ${MAX_SPARRING}).`;
+    // Your other vessels: their minds as they are now, picked up again each round.
+    const own = this.app.state.slots.filter((slot) => slot !== s);
+    for (const slot of own) {
+      const id = ownPartnerId(slot);
+      const v = slot.vessel;
+      const b = tarotButton({
+        w: 62, h: 88, label: v.name, accent: WISP, tag: 'Yours',
+        title: `Your vessel ${v.name} (${slot.mind.rounds ? `${fmt(slot.mind.rounds)} rounds trained` : 'fresh mind'}). It spars with the mind it has now, so training it later makes it tougher here too.`,
+        role: 'checkbox', selected: s.training.partners.includes(id), art: partnerArt(id, s, v),
+        onClick: () => toggle(id, b),
+      });
+      host.append(b);
+    }
+    if (own.length) $('#partners-note').textContent += ' Cards marked Yours are your other vessels, fighting with their current minds.';
   }
 
   buildTrainingCards() {

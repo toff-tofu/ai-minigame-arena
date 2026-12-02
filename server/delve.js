@@ -8,12 +8,16 @@ import { Dungeon, dungeonCardPick, MAX_PARTY } from '../public/js/sim/dungeon.js
 import { DUNGEON_BY_ID } from '../public/js/sim/bestiary.js';
 
 export const MAX_DELVE_BOTS = 2;
+// A player who drops out of a running descent (a page reload) keeps their seat this long.
+const REJOIN_GRACE_MS = Number(process.env.SKIRRY_REJOIN_GRACE ?? 20) * 1000;
 
 export function createDelve({ send, makeCode, cleanVessel }) {
   const parties = new Map(); // code -> party
   const runs = new Set();
 
   const botsOf = (c) => c.dbots || [];
+  const holdingSeat = (c, now) => !c.ws.open && c.dleftAt && now - c.dleftAt < REJOIN_GRACE_MS;
+  const watching = (c, run, now) => c.drun === run && (c.ws.open || holdingSeat(c, now));
   const seatCount = (p) => p.members.reduce((n, m) => n + 1 + botsOf(m).length, 0);
 
   // Too many bots for the circle: the newest arrivals' bots stay behind first.
@@ -57,7 +61,7 @@ export function createDelve({ send, makeCode, cleanVessel }) {
     const seed = Math.floor(Math.random() * 2 ** 31);
     const learn = vessels.flatMap((v, i) => v.study !== null && !v.bot ? [i] : []);
     const dungeon = new Dungeon({ vessels, dungeon: D.id, seed, learn });
-    const run = { dungeon, watchers: humans.slice(), sides: new Map(), last: performance.now(), sendAcc: 0, events: [], lastRoom: -1, botT: vessels.map(() => Math.random() * 1.5), doneAt: 0, vessels };
+    const run = { dungeonId: D.id, seed, dungeon, watchers: humans.slice(), sides: new Map(), last: performance.now(), sendAcc: 0, events: [], lastRoom: -1, botT: vessels.map(() => Math.random() * 1.5), doneAt: 0, vessels };
     humans.forEach((c, i) => { run.sides.set(c, i); c.drun = run; });
     runs.add(run);
     const pub = vessels.map((v) => ({ name: v.name, owner: v.owner, look: v.look, loadout: v.loadout, cards: (v.cards || []).map((x) => ({ name: x.name, sigil: x.sigil, target: x.target })), bot: !!v.bot }));
@@ -77,6 +81,7 @@ export function createDelve({ send, makeCode, cleanVessel }) {
         const side = run.sides.get(c);
         send(c, { t: 'dover', result: run.dungeon.result, side, lessons: run.dungeon.experience?.lessonsFor(side) });
         c.drun = null;
+        if (!c.ws.open) leave(c);
       }
     }
   }
@@ -112,8 +117,10 @@ export function createDelve({ send, makeCode, cleanVessel }) {
         if (!run.doneAt) run.doneAt = now;
         else if (now - run.doneAt > 400) endRun(run);
       }
+      // Someone dropped and did not come back in time: let their seat go.
+      for (const c of run.watchers) if (c.drun === run && !c.ws.open && !holdingSeat(c, now)) { c.drun = null; leave(c); }
       // Everyone left: nothing to show, so stop.
-      if (!run.watchers.some((c) => c.drun === run && c.ws.open)) { runs.delete(run); }
+      if (!run.watchers.some((c) => watching(c, run, now))) { runs.delete(run); }
     }
   }, 1000 / 60);
 
@@ -179,12 +186,46 @@ export function createDelve({ send, makeCode, cleanVessel }) {
   }
 
   function onClose(c) {
+    // Mid-descent, hold the seat (and the circle) in case this is a reload.
+    if (c.account && c.drun && runs.has(c.drun)) { c.dleftAt = performance.now(); return; }
     leave(c);
     c.drun = null;
+  }
+
+  // A signed-in player's fresh connection takes back the seat a dropped one left.
+  function resume(c) {
+    if (!c.account || c.drun) return false;
+    const now = performance.now();
+    for (const run of runs) {
+      const old = run.watchers.find((w) => w.drun === run && w.account === c.account && holdingSeat(w, now));
+      if (!old) continue;
+      const side = run.sides.get(old);
+      run.watchers[run.watchers.indexOf(old)] = c;
+      run.sides.delete(old);
+      run.sides.set(c, side);
+      old.drun = null;
+      c.drun = run;
+      const p = old.dparty;
+      if (p) {
+        if (c.dparty && c.dparty !== p) leave(c);
+        p.members[p.members.indexOf(old)] = c;
+        c.dparty = p;
+        c.dbots = old.dbots;
+        old.dparty = null;
+      }
+      const v = run.vessels;
+      const pub = v.map((x) => ({ name: x.name, owner: x.owner, look: x.look, loadout: x.loadout, cards: (x.cards || []).map((k) => ({ name: k.name, sigil: k.sigil, target: k.target })), bot: !!x.bot }));
+      send(c, { t: 'dstart', resumed: true, side, study: v[side].study, dungeon: run.dungeonId, seed: run.seed, vessels: pub, snap: run.dungeon.snapshot(true) });
+      run.lastRoom = -1;
+      if (p) partyState(p);
+      console.log(`[delve] ${v[side].name} rejoined`);
+      return true;
+    }
+    return false;
   }
 
   // Re-send the circle after a player's vessel changes (a new hello).
   function refresh(c) { if (c.dparty) partyState(c.dparty); }
 
-  return { onMessage, onClose, refresh };
+  return { onMessage, onClose, refresh, resume };
 }

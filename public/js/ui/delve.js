@@ -363,7 +363,11 @@ export class DelveScreen {
     this.combatContext = this.combatRoster.get(m.study);
     this.beginRunView();
     this.enterRoomView(this.view, this.layoutNow);
-    if (this.app.active !== 'delve') toast('Your party has entered the dungeon. Open Delve to watch and call cards.', 5000);
+    if (m.resumed) {
+      // After a reload, drop straight back into the descent.
+      if (this.app.active !== 'delve') location.hash = '#delve';
+      toast('Back in the dungeon. Your vessel kept fighting while you were away.', 4000);
+    } else if (this.app.active !== 'delve') toast('Your party has entered the dungeon. Open Delve to watch and call cards.', 5000);
   }
 
   beginRunView() {

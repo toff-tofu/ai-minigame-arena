@@ -125,11 +125,19 @@ export class Trainer {
   rivals() {
     const out = {};
     for (const r of this.app.state.sparring) out[`rival:${r.id}`] = r;
+    // Your other vessel slots spar as they are right now.
+    for (const slot of this.app.state.slots) {
+      if (slot === this.app.character) continue;
+      out[ownPartnerId(slot)] = {
+        name: slot.vessel.name, look: slot.vessel.look, loadout: slot.vessel.loadout,
+        params: slot.mind.params, rules: headRules(slot.rules, slot.cards), rounds: slot.mind.rounds,
+      };
+    }
     return out;
   }
 
   partners() {
-    const known = new Set(this.app.state.sparring.map((r) => `rival:${r.id}`));
+    const known = new Set(Object.keys(this.rivals()));
     const list = this.app.character.training.partners.filter((p) => !p.startsWith('rival:') || known.has(p));
     return list.length ? list : ['straw'];
   }
@@ -230,3 +238,6 @@ export class Trainer {
     });
   }
 }
+
+// Partner id for one of your own vessel slots. It is a 'rival:' id so every bout path treats it as a mind.
+export const ownPartnerId = (slot) => `rival:own${slot.vessel.id}`;

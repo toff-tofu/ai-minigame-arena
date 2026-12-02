@@ -574,7 +574,7 @@ function startMatch(sides, mode, entries = []) {
   const match = new Match({ vessels, seed, learn, arena });
   // A saved player bot (a challenge) is rated; house rivals are not.
   const vsBots = players.some((c) => c.bot && !c.ghost);
-  const m = { match, players, profiles: players.map((c) => c.profile), mode, vsBots, rated: mode !== 'friendly' && !vsBots, last: performance.now(), sendAcc: 0, events: [], doneAt: 0, rematch: players.map(() => false), id: nextId++ };
+  const m = { match, players, profiles: players.map((c) => c.profile), mode, vsBots, arena, seed, rated: mode !== 'friendly' && !vsBots, last: performance.now(), sendAcc: 0, events: [], doneAt: 0, rematch: players.map(() => false), id: nextId++ };
   matches.add(m);
   const pub = players.map((c) => publicVessel(c, c.team));
   players.forEach((c, side) => { c.match = m; c.side = side; });
@@ -588,6 +588,36 @@ function startMatch(sides, mode, entries = []) {
 
 // The seats a player controls: its own, plus its squad's puppets.
 const ownSides = (m, c) => m.players.flatMap((o, i) => (o === c || o.owner === c ? [i] : []));
+
+// A player who drops (a page reload, a blip) keeps their seat this long. Their vessel
+// fights on, and the reloaded page takes the seat back without anyone noticing.
+const REJOIN_GRACE_MS = Number(process.env.SKIRRY_REJOIN_GRACE ?? 20) * 1000;
+const holdingSeat = (c, now) => !c.ws.open && c.leftAt && now - c.leftAt < REJOIN_GRACE_MS;
+
+// A signed-in player's fresh connection takes back the seat a dropped one left.
+function resumeMatch(c) {
+  if (!c.account || c.match) return false;
+  const now = performance.now();
+  for (const m of matches) {
+    const side = m.players.findIndex((o) => o.match === m && !o.puppet && !o.bot && o.account === c.account && holdingSeat(o, now));
+    if (side < 0) continue;
+    const old = m.players[side];
+    leaveQueue(c);
+    leaveParty(c);
+    m.players[side] = c;
+    for (const o of m.players) if (o.owner === old) o.owner = c;
+    Object.assign(c, { match: m, side, team: old.team, fightVessel: old.fightVessel, squad: old.squad, lastMatch: null });
+    old.match = null;
+    if (old.leftNotified) for (const o of m.players) if (o !== c && o.match === m) send(o, { t: 'note', text: `${seatVessel(c).name} is back.` });
+    const own = ownSides(m, c);
+    const vessels = m.match.vessels;
+    send(c, { t: 'start', resumed: true, side, own, studies: own.map((s) => vessels[s].study), study: vessels[side].study, team: c.team, mode: m.mode, rated: m.rated, vsBots: m.vsBots, seed: m.seed, arena: m.arena, vessels: m.players.map((o) => publicVessel(o, o.team)), snap: m.match.snapshot() });
+    console.log(`[match ${m.id}] ${seatVessel(c).name} rejoined`);
+    broadcastOnline();
+    return true;
+  }
+  return false;
+}
 
 // Elo on team averages: beating a stronger team moves you further.
 // Beating the same player again and again is worth less each time: rating
@@ -806,8 +836,14 @@ setInterval(() => {
         continue;
       }
     }
+    // A dropped player who did not come back in time: now tell the others.
+    for (const c of m.players) {
+      if (c.match !== m || c.ws.open || !c.leftAt || c.leftNotified || holdingSeat(c, now)) continue;
+      c.leftNotified = true;
+      for (const o of m.players) if (o !== c && o.match === m) send(o, { t: 'opponentLeft', name: c.vessel?.name, ally: o.team === c.team });
+    }
     // Nobody is watching any more: finish the fight instantly so it still counts.
-    if (m.players.every((c) => c.match !== m || !c.ws.open)) {
+    if (m.players.every((c) => c.match !== m || (!c.ws.open && !holdingSeat(c, now)))) {
       m.match.experience = null;
       let guard = 0;
       while (!m.match.result && guard++ < 60 * 200) m.match.update(1 / 60);
@@ -878,6 +914,8 @@ function onMessage(c, raw) {
       send(c, { t: 'welcome', id: c.profile.id, key: c.profile.key, profile: publicProfile(c.profile) });
       if (c.party) partyState(c.party);
       delve.refresh(c);
+      // A reloaded page jumps back into the fight or dungeon it dropped out of.
+      if (msg.delve) delve.resume(c); else resumeMatch(c);
       broadcastOnline();
       break;
     }
@@ -1032,7 +1070,9 @@ server.on('upgrade', (req, socket) => {
       leaveQueue(c);
       leaveParty(c);
       delve.onClose(c);
-      if (c.match) {
+      // A signed-in player's seat is held for a moment in case this was a reload; the others hear about it later.
+      if (c.match && c.account) c.leftAt = performance.now();
+      else if (c.match) {
         for (const o of c.match.players) if (o !== c && o.match === c.match) send(o, { t: 'opponentLeft', name: c.vessel?.name, ally: o.team === c.team });
       }
       leaveLastMatches(c);

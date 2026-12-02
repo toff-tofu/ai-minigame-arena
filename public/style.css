@@ -665,6 +665,7 @@ details > * + * { margin-top: 10px; }
 .ladder-list canvas { border-radius: 50%; background: radial-gradient(circle at 50% 40%, #3b5246, #1b1321); }
 
 .practice .cards { gap: 12px; }
+.practice .own-rivals-head { margin-top: 14px; }
 .gate-invite { display: grid; gap: 8px; width: 100%; }
 .gate-invite .row { justify-content: center; gap: 8px; }
 .join input { width: 92px; text-transform: uppercase; letter-spacing: 0.16em; font-size: 18px; }
