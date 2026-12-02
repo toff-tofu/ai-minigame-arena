@@ -4,7 +4,7 @@ Draft a little horned vessel, teach its mind to fight, then send it into a closi
 
 ## Run it
 
-You need Node.js 18 or newer. There is nothing to install.
+You need Node.js 22.13 or newer. There is nothing to install.
 
 ```sh
 npm start
@@ -94,11 +94,18 @@ save dialog. Earlier minigame accounts and replays used a separate database.
 
 ## Keep leaderboard data across deployments
 
-The server stores Elo (players' and each bot's), profiles, and match history in
-`ladder.json`, the saved bots in `hall.json`, alongside
-the `progress/` directory for account saves. Local development defaults to
+The server stores Elo (players' and each bot's), profiles, account usernames,
+match history and the saved bots in a SQLite database, `skirry.db`, using Node's
+built-in `node:sqlite` (Node 22.13 or newer). Account saves stay in the `progress/`
+directory beside it. Every write is a transaction, and pending changes are written
+when the server is stopped, so a crash or redeploy never leaves a half-written
+leaderboard. On first start, an existing `ladder.json` and `hall.json` are imported
+into the database and kept as `*.imported` backups. Local development defaults to
 `server/data`. Set `SKIRRY_DATA` to use a different directory on persistent
 storage. The older variable `RELAY_DATA` also works.
+
+Signed-in players' browsers also keep a copy of their username. If the server
+ever has no username for that account, the page restores it automatically.
 
 On Railway, the server uses the attached volume by default. An explicit
 `SKIRRY_DATA` or `RELAY_DATA` keeps using its configured directory. The game
@@ -106,7 +113,9 @@ starts even if that directory is outside the volume or if there is no volume.
 In either case, Railway logs a warning because files outside the volume can be
 lost on redeploy. [Railway volume setup](https://docs.railway.com/volumes)
 
-If the current leaderboard is outside a volume, back up `ladder.json` and
-`progress/` from the running service before redeploying. Restore them to the
+A database file outside a volume is lost on every redeploy, which resets the
+leaderboard and usernames. If the current data is outside a volume, back up
+`skirry.db` (or `ladder.json` and `hall.json` from older versions) and `progress/`
+from the running service before redeploying. Restore them to the
 directory the updated service will use. If the current data is already on a
 volume, keep the same volume and data path.

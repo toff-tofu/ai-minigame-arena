@@ -3,7 +3,7 @@
 
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
-import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,7 @@ import { accountId, handleAccount, onlineAccount, railwayOrigin } from './accoun
 import { handleProgress, level30GrantAccounts } from './progress.js';
 import { handleUpgrade } from './ws.js';
 import { createDelve } from './delve.js';
+import { openStore } from './db.js';
 import { Match } from '../public/js/sim/match.js';
 import { combatPraise } from '../public/js/sim/combat-experience.js';
 import { decodeParams, encodeParams } from '../public/js/sim/brain.js';
@@ -45,7 +46,7 @@ const server = createServer(async (req, res) => {
       destination.search = url.search;
       return res.writeHead(308, { Location: destination.href }).end();
     }
-    if (await handleAccount(req, res, url, accountUsername, level30Accounts)) return;
+    if (await handleAccount(req, res, url, accountUsername, level30Accounts, (id) => typeof ladder[id]?.username === 'string')) return;
     if (url.pathname === '/api/account/username') return await updateUsername(req, res);
     if (url.pathname === '/api/account/progress') return await handleProgress(req, res, DATA_DIR);
     if (url.pathname === '/health') {
@@ -97,37 +98,25 @@ function dataDirectory() {
 }
 
 const DATA_DIR = dataDirectory();
-const LADDER_FILE = join(DATA_DIR, 'ladder.json');
 const START_RATING = 1000;
 
-function readLadder() {
-  try {
-    const data = JSON.parse(readFileSync(LADDER_FILE, 'utf8'));
-    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Expected a leaderboard object');
-    return data;
-  } catch (err) {
-    if (err.code === 'ENOENT') return {};
-    throw new Error('Could not load the leaderboard at ' + LADDER_FILE, { cause: err });
-  }
-}
-
-const ladder = readLadder();
+// Profiles, usernames and the hall live in a SQLite database (server/db.js).
+// The in-memory `ladder` mirrors the profiles table.
+const store = openStore(DATA_DIR);
+const ladder = store.loadProfiles();
 const level30Accounts = railwayOrigin ? level30GrantAccounts(DATA_DIR, Object.keys(ladder)) : new Set();
 let ladderTimer = 0;
-function writeLadder(data) {
-  mkdirSync(DATA_DIR, { recursive: true });
-  writeFileSync(LADDER_FILE + '.tmp', JSON.stringify(data), { mode: 0o600 });
-  renameSync(LADDER_FILE + '.tmp', LADDER_FILE);
+function flushLadder() {
+  clearTimeout(ladderTimer);
+  ladderTimer = 0;
+  try {
+    store.saveProfiles(Object.values(ladder));
+  } catch (err) { console.warn('Could not save the ladder', err.message); }
 }
 
 function saveLadder() {
   if (ladderTimer) return;
-  ladderTimer = setTimeout(() => {
-    ladderTimer = 0;
-    try {
-      writeLadder(ladder);
-    } catch (err) { console.warn('Could not save the ladder', err.message); }
-  }, 1000);
+  ladderTimer = setTimeout(flushLadder, 1000);
 }
 
 const token = (n) => randomBytes(n).toString('hex');
@@ -183,7 +172,12 @@ async function updateUsername(req, res) {
   }
 
   const p = ladder[id] ?? createProfile(id);
-  writeLadder({ ...ladder, [id]: { ...p, username } });
+  try {
+    store.saveUsername(p, username);
+  } catch (err) {
+    console.error('Could not save a username:', err.message);
+    return res.writeHead(503).end();
+  }
   p.username = username;
   for (const c of clients.values()) {
     if (c.account !== id || !c.vessel) continue;
@@ -217,31 +211,14 @@ function ladderTop(n = 25) {
 // profile.bots[botId] = { name, look, loadout, rating, best, fights, wins, losses, draws }.
 // After HALL_AFTER rated fights a bot is saved to the hall, where other players
 // may challenge it once a day. Its rating, and its owner's, rides on those duels.
-const HALL_FILE = join(DATA_DIR, 'hall.json');
 const HALL_AFTER = 5;
 const DEFENSE_SHARE = 0.5; // an owner's own rating moves half as much while their bot defends
 
-function readHall() {
+const hall = store.loadHall(); // `${profileId}.${botId}` -> { pid, botId, vessel, savedAt }
+function saveHall(entries) {
   try {
-    const data = JSON.parse(readFileSync(HALL_FILE, 'utf8'));
-    return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
-  } catch (err) {
-    if (err.code !== 'ENOENT') console.warn('Could not read the hall of saved bots:', err.message);
-    return {};
-  }
-}
-const hall = readHall(); // `${profileId}.${botId}` -> { pid, botId, vessel, savedAt }
-let hallTimer = 0;
-function saveHall() {
-  if (hallTimer) return;
-  hallTimer = setTimeout(() => {
-    hallTimer = 0;
-    try {
-      mkdirSync(DATA_DIR, { recursive: true });
-      writeFileSync(HALL_FILE + '.tmp', JSON.stringify(hall), { mode: 0o600 });
-      renameSync(HALL_FILE + '.tmp', HALL_FILE);
-    } catch (err) { console.warn('Could not save the hall', err.message); }
-  }, 1000);
+    store.saveHall(entries);
+  } catch (err) { console.warn('Could not save the hall', err.message); }
 }
 
 const botRecord = (profile, botId) => (botId && profile?.bots?.[botId]) || null;
@@ -750,10 +727,8 @@ function settle(m, tickTime) {
   });
   // Puppets' owners may already have a copy; make sure every copy is written.
   for (const [profile, updated] of copies) if (!results.some((x) => x.profile === profile)) results.push({ side: -1, profile, updated, delta: 0, repeat: 0 });
-  const next = { ...ladder };
-  for (const { updated } of results) next[updated.id] = updated;
   try {
-    writeLadder(next);
+    store.saveProfiles(results.map((x) => x.updated));
   } catch (err) {
     console.error(`Could not save ranked match ${m.id}: ${err.message}`);
     m.saveRetryAt = tickTime + 1000;
@@ -761,12 +736,13 @@ function settle(m, tickTime) {
   }
   for (const { profile, updated } of results) Object.assign(profile, updated);
   // Bots that have proven themselves are saved (or refreshed) in the hall.
+  const hallChanges = {};
   for (const e of saved) {
     const fresh = !hall[e.key];
-    hall[e.key] = { pid: e.pid, botId: e.botId, vessel: e.vessel, savedAt: now };
+    hall[e.key] = hallChanges[e.key] = { pid: e.pid, botId: e.botId, vessel: e.vessel, savedAt: now };
     if (fresh) botChanges[e.side].savedNow = true;
   }
-  if (saved.length) saveHall();
+  if (saved.length) saveHall(hallChanges);
   m.ratingChanges = Object.fromEntries(results.filter((x) => x.side >= 0).map(({ side, delta, repeat }) => [side, { delta, repeat }]));
   m.botChanges = botChanges;
   m.settled = true;
@@ -1061,6 +1037,15 @@ server.on('upgrade', (req, socket) => {
     });
   });
 });
+
+// Write anything still pending before a redeploy or Ctrl-C stops the server.
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.once(signal, () => {
+    flushLadder();
+    store.close();
+    process.exit(0);
+  });
+}
 
 server.listen(PORT, HOST, () => {
   console.log(`Skirry is running. Open http://localhost:${PORT}`);

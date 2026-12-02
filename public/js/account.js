@@ -203,8 +203,38 @@ export function initUsernameForm(account, onSaved) {
   const input = document.getElementById('account-username');
   const save = form.querySelector('button');
   const feedback = document.getElementById('username-status');
+  // A copy of the chosen name on this device. If the server ever comes back
+  // without one (lost data, a fresh deploy), the copy is sent again.
+  const backupKey = `skirry.username.${account.account}`;
+  const remember = (name) => { try { localStorage.setItem(backupKey, name); } catch { /* storage unavailable */ } };
+  const put = (username) => fetch('/api/account/username', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', 'X-Skirry-Account': account.account },
+    body: JSON.stringify({ username }),
+    signal: AbortSignal.timeout(4000),
+  });
+  const applied = (username) => {
+    account.username = username;
+    account.usernameSet = true;
+    input.value = username;
+    remember(username);
+  };
+
   input.value = account.username;
   form.hidden = false;
+  if (account.usernameSet) remember(account.username);
+  else {
+    let backup = null;
+    try { backup = localStorage.getItem(backupKey); } catch { /* storage unavailable */ }
+    if (backup) {
+      put(backup).then(async (response) => {
+        if (!response.ok) return;
+        applied((await response.json()).username);
+        onSaved();
+      }).catch(() => { /* the form still works; the next reload tries again */ });
+    }
+  }
+
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (save.disabled) return;
@@ -212,16 +242,9 @@ export function initUsernameForm(account, onSaved) {
     input.readOnly = true;
     feedback.hidden = true;
     try {
-      const response = await fetch('/api/account/username', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'X-Skirry-Account': account.account },
-        body: JSON.stringify({ username: input.value }),
-        signal: AbortSignal.timeout(4000),
-      });
+      const response = await put(input.value);
       if (response.ok) {
-        const { username } = await response.json();
-        account.username = username;
-        input.value = username;
+        applied((await response.json()).username);
         feedback.textContent = 'Username saved.';
         onSaved();
       } else if (response.status === 400) {

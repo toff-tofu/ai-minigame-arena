@@ -48,7 +48,7 @@ export function onlineAccount(req) {
   return origin && req.headers.origin === origin.origin ? accountId(req) : null;
 }
 
-export async function handleAccount(req, res, url, accountUsername, level30Accounts) {
+export async function handleAccount(req, res, url, accountUsername, level30Accounts, hasUsername = () => false) {
   const path = url.pathname;
   if (path === '/api/account' && req.method === 'GET') {
     const account = accountId(req);
@@ -56,6 +56,7 @@ export async function handleAccount(req, res, url, accountUsername, level30Accou
       .end(JSON.stringify({
         enabled: Boolean(origin), signedIn: Boolean(account), account,
         username: account ? accountUsername(account) : null,
+        usernameSet: Boolean(account && hasUsername(account)),
         ...(level30Accounts.has(account) && { level30Grant: true }),
       }));
     return true;

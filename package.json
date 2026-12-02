@@ -5,7 +5,7 @@
   "description": "Skirry: train a little vessel's mind, then send it to fight other players' vessels.",
   "type": "module",
   "engines": {
-    "node": ">=18"
+    "node": ">=22.13"
   },
   "scripts": {
     "start": "node server/server.js",

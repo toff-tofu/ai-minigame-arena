@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { makeRng } from '../public/js/sim/rng.js';
 import { createMind, encodeParams, decodeParams, PARAM_COUNT, copyHead, DEFAULT_ARCH, ARCHS, archOf, makeBrain, N_IN, N_OUT, HEADS, TOKENS, TOKEN_DIM } from '../public/js/sim/brain.js';
 import { isDrill } from '../public/js/sim/drills.js';
@@ -15,6 +16,16 @@ import { runEpisode, readSkills } from '../public/js/sim/episode.js';
 import { makeOptimizer, trainRound, DEFAULT_SETTINGS, centeredRanks, planRound } from '../public/js/sim/es.js';
 import { Match } from '../public/js/sim/match.js';
 import { DEFAULT_PRAISE, CARD_TEMPLATES, DECIDE_EVERY, DT } from '../public/js/sim/constants.js';
+
+// The ladder as the server stored it in its database, keyed by profile id.
+function storedLadder(dir) {
+  const db = new DatabaseSync(join(dir, 'skirry.db'));
+  try {
+    const out = Object.fromEntries(db.prepare('SELECT id, data FROM profiles').all().map((r) => [r.id, JSON.parse(r.data)]));
+    for (const { account, username } of db.prepare('SELECT account, username FROM usernames').all()) if (out[account]) out[account].username = username;
+    return out;
+  } finally { db.close(); }
+}
 
 const spec = { name: 'Test', look: null, loadout: { weapon: 'sword', spell: 'blast', cloak: 'moth' } };
 const profiles = [DEFAULT_PRAISE, ...CARD_TEMPLATES.map((c) => c.praise)];
@@ -313,7 +324,7 @@ test('two drafted squads fight three against three and each player is rated once
     let ladder = {};
     for (let i = 0; i < 100 && Object.values(ladder).filter((p) => p.fights).length < 2; i++) {
       await new Promise((r) => setTimeout(r, 100));
-      try { ladder = JSON.parse(readFileSync(join(data, 'ladder.json'), 'utf8')); } catch { /* not written yet */ }
+      try { ladder = storedLadder(data); } catch { /* not written yet */ }
     }
     const rated = Object.values(ladder).filter((p) => p.fights);
     assert.equal(rated.length, 2);
@@ -386,8 +397,8 @@ test('a Railway redeploy keeps the latest Elo and match history on its volume', 
   await finished;
   // Replace the server immediately, before a deferred ladder write could run.
   await stopServer();
-  const file = join(volume, 'ladder.json');
-  const stored = JSON.parse(readFileSync(file, 'utf8'));
+  const file = join(volume, 'skirry.db');
+  const stored = storedLadder(volume);
   assert.equal(stored[a.id].fights, 1);
   assert.equal(stored[b.id].fights, 1);
   server = startServer(releases[1]);
@@ -413,6 +424,7 @@ test('a Railway redeploy keeps the latest Elo and match history on its volume', 
   }
 
   await stopServer();
+  for (const suffix of ['-wal', '-shm']) rmSync(file + suffix, { force: true });
   writeFileSync(file, 'corrupt data');
   server = startServer(releases[1]);
   const stderr = [];
@@ -556,7 +568,7 @@ test('a bot keeps its own name, shown under its owner\'s public username', { tim
   const saved = await saveUsername(' Moon Fern ');
   assert.deepEqual(await saved.json(), { username: 'Moon Fern' });
   assert.equal((await getAccount()).username, 'Moon Fern');
-  assert.equal(JSON.parse(readFileSync(join(data, 'ladder.json'), 'utf8'))[account].username, 'Moon Fern');
+  assert.equal(storedLadder(data)[account].username, 'Moon Fern');
 
   async function connect(clientHeaders) {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: clientHeaders });
@@ -907,4 +919,68 @@ test('a swing lands on a foe pressed against the vessel, even off to the side', 
     }
     assert.ok(hit, `${weapon}: swing at contact range whiffed`);
   }
+});
+
+test('usernames and the ladder survive a restart, and an old ladder.json is imported once', { timeout: 10_000 }, async (t) => {
+  const port = 7700 + Math.floor(Math.random() * 200);
+  const origin = `http://127.0.0.1:${port}`;
+  const data = mkdtempSync(join(tmpdir(), 'skirry-restart-'));
+  const secret = 'skirry-test-secret';
+  const id = 'd'.repeat(43);
+  const account = 'google-' + id;
+  const session = `${id}.${Date.now() + 60_000}`;
+  const signature = createHmac('sha256', secret).update('relay-session:' + session).digest('base64url');
+  const headers = { Origin: origin, Cookie: `relay_session=${session}.${signature}` };
+  // A leaderboard written by an earlier version of the server.
+  const guest = 'ab12cd34ef567890';
+  writeFileSync(join(data, 'ladder.json'), JSON.stringify({
+    [account]: { id: account, username: 'Old Name', rating: 1234, fights: 3, history: [] },
+    [guest]: { id: guest, key: 'k', name: 'Guest', rating: 1100, fights: 2, history: [] },
+  }));
+  let server;
+  const start = async () => {
+    server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], {
+      env: {
+        ...process.env, PORT: String(port), HOST: '127.0.0.1', SKIRRY_DATA: data,
+        RAILWAY_ENVIRONMENT_NAME: '', APP_ORIGIN: origin, GOOGLE_CLIENT_ID: 'skirry-test', GOOGLE_CLIENT_SECRET: secret,
+      },
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    await new Promise((resolve, reject) => {
+      server.stdout.on('data', (d) => { if (String(d).includes('running')) resolve(); });
+      server.on('exit', () => reject(new Error('server exited')));
+    });
+  };
+  const stop = async () => {
+    if (server.exitCode !== null || server.signalCode !== null) return;
+    const exit = once(server, 'exit');
+    server.kill();
+    await exit;
+  };
+  t.after(async () => { await stop(); rmSync(data, { recursive: true, force: true }); });
+  const getAccount = async () => (await fetch(origin + '/api/account', { headers })).json();
+
+  await start();
+  let me = await getAccount();
+  assert.equal(me.username, 'Old Name', 'the username comes over from ladder.json');
+  assert.equal(me.usernameSet, true);
+  assert.ok(readFileSync(join(data, 'ladder.json.imported'), 'utf8'), 'the old file is kept as a backup');
+  const renamed = await fetch(origin + '/api/account/username', {
+    method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json', 'X-Skirry-Account': account },
+    body: JSON.stringify({ username: 'Moon Fern' }),
+  });
+  assert.equal(renamed.status, 200);
+
+  // Restart twice: once politely, once killed outright.
+  await stop();
+  await start();
+  assert.equal((await getAccount()).username, 'Moon Fern');
+  server.kill('SIGKILL');
+  await once(server, 'exit');
+  await start();
+  me = await getAccount();
+  assert.equal(me.username, 'Moon Fern');
+  const stored = storedLadder(data);
+  assert.equal(stored[account].rating, 1234);
+  assert.equal(stored[guest].rating, 1100, 'guest standings are kept too');
 });
