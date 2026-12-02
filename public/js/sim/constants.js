@@ -376,17 +376,6 @@ const ZERO = Object.fromEntries(PRAISE.map((p) => [p.key, 0]));
 
 export const DEFAULT_PRAISE = { ...ZERO, hit: 2, spell: 2, win: 2, care: 0.5, hurt: 1.5, inside: 1.5, clear: 1, face: 1, close: 1 };
 
-// One-click goals. Each sets every praise slider (marker sliders are kept).
-const G = (o) => ({ ...ZERO, inside: 1.5, clear: 1, ...o });
-export const GOALS = [
-  { id: 'brawl', name: 'Brawl', sigil: 'fang', line: 'Trade blows up close and go for the knockout.', praise: G({ hit: 3, spell: 1.5, win: 2.5, hurt: 1, close: 2, face: 1 }) },
-  { id: 'close', name: 'Close in', sigil: 'pin', line: 'Get to striking distance and stay there. Hits do not matter.', praise: G({ close: 3, face: 2, hurt: 0.5 }) },
-  { id: 'run', name: 'Run', sigil: 'moon', line: 'Keep as far from the foe as it can, and never get caught.', praise: G({ run: 3, hurt: 2.5, inside: 2.5 }) },
-  { id: 'kite', name: 'Kite', sigil: 'star', line: 'Hang back at spell range and let the spell do the work.', praise: G({ spell: 3, far: 2.5, face: 1.5, hurt: 2, win: 1.5 }) },
-  { id: 'duel', name: 'Duel', sigil: 'eye', line: 'Patient. Step out of reach, avoid hits, then punish.', praise: G({ hit: 2, spell: 1, win: 2, hurt: 2.5, care: 1, face: 1, close: 0.5 }) },
-  { id: 'hold', name: 'Hold ground', sigil: 'knot', line: 'Keep the middle of the clearing and stay out of the dark.', praise: G({ center: 3, inside: 3, hurt: 1.5, hit: 1, spell: 1, face: 1 }) },
-];
-
 // Strict rules: hard limits on what the mind may do while a card (or no card)
 // is active. They are applied after the mind decides, in training and in
 // fights alike, so the mind learns to play within them.

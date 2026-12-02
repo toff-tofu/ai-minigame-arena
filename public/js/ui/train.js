@@ -2,7 +2,7 @@
 // that show what the mind is doing and how it is changing.
 
 import {
-  DT, DECIDE_EVERY, ARENA_R, PRAISE, PRAISE_GROUPS, PRAISE_MAX, GOALS, RULES, CARD_TARGETS, CARD_TEMPLATES, CARD_SIGILS, USUAL_CARD,
+  DT, DECIDE_EVERY, ARENA_R, PRAISE, PRAISE_GROUPS, PRAISE_MAX, RULES, CARD_TARGETS, CARD_TEMPLATES, CARD_SIGILS, USUAL_CARD,
   MAX_CARDS, DEFAULT_PRAISE, TRAIN_HP, hasRules,
 } from '../sim/constants.js';
 import { createWorld, step } from '../sim/sim.js';
@@ -339,27 +339,10 @@ export class TrainScreen {
     const profile = card ? card.praise : s.praise;
     const marked = hasTarget(card);
     $('#praise-note').textContent = !card
-      ? 'How it is judged while playing Usual, its default card. Pick a goal to start from, then fine-tune. Only the balance between sliders matters.'
+      ? 'How it is judged while playing Usual, its default card. Only the balance between sliders matters.'
       : marked
         ? `While ${card.name} is active it is judged by these instead. In training its marker goes to ${CARD_TARGETS.find((t) => t.id === card.target).name.toLowerCase()}, so it learns to use it in a fight.`
         : `While ${card.name} is active it is judged by these instead.`;
-
-    const goals = $('#goals');
-    goals.innerHTML = '';
-    this.goalEls = GOALS.map((g) => {
-      const b = el('button', { type: 'button', class: 'goal', title: g.line },
-        iconCanvas(24, 24, (ctx) => { ctx.translate(12, 12); drawSigil(ctx, g.sigil, 24, BONE); }), el('span', { text: g.name }));
-      b.addEventListener('click', () => {
-        for (const p of PRAISE) if (p.group !== 'marker') profile[p.key] = g.praise[p.key] ?? 0;
-        s.praiseChanged = true;
-        this.app.save(true);
-        this.buildPraise();
-        play('card');
-        toast(`${g.name}: ${g.line}`);
-      });
-      goals.append(b);
-      return { b, g };
-    });
 
     const host = $('#praise-sliders');
     host.innerHTML = '';
@@ -395,10 +378,6 @@ export class TrainScreen {
     const host = $('#balance');
     host.innerHTML = '';
     host.append(bar, el('p', { class: 'fine', html: top.length ? `Chases most: ${top.map((p) => `<b>${p.label}</b>`).join(', ')}` : 'Nothing is praised, so nothing will be learned.' }));
-    for (const { b, g } of this.goalEls || []) {
-      const on = PRAISE.every((p) => p.group === 'marker' || Math.abs((profile[p.key] ?? 0) - (g.praise[p.key] ?? 0)) < 0.01);
-      b.setAttribute('aria-pressed', String(on));
-    }
   }
 
   buildRules(rules, card) {
