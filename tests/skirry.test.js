@@ -474,6 +474,51 @@ test('Railway production redirects old site links and Google sign-in to the shor
   assert.equal(failed.headers.location, `${canonical}/?signin=failed`);
 });
 
+test('the level 30 grant reaches existing Google accounts even after the original startup grant ran', { timeout: 10_000 }, async (t) => {
+  const port = 7100 + Math.floor(Math.random() * 300);
+  const data = mkdtempSync(join(tmpdir(), 'skirry-level-30-'));
+  const secret = 'skirry-test-secret';
+  const savedId = 'a'.repeat(43);
+  const profileId = 'b'.repeat(43);
+  const newId = 'c'.repeat(43);
+  mkdirSync(join(data, 'progress'));
+  writeFileSync(join(data, '.level-30-granted'), '');
+  writeFileSync(join(data, 'progress', `google-${savedId}.json`), '{}');
+  writeFileSync(join(data, 'ladder.json'), JSON.stringify({ [`google-${profileId}`]: {} }));
+
+  const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], {
+    env: {
+      ...process.env, PORT: String(port), HOST: '127.0.0.1', SKIRRY_DATA: data,
+      RAILWAY_ENVIRONMENT_NAME: 'production', RAILWAY_VOLUME_MOUNT_PATH: data,
+      GOOGLE_CLIENT_ID: 'skirry-test', GOOGLE_CLIENT_SECRET: secret,
+    },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(async () => {
+    if (server.exitCode === null && server.signalCode === null) {
+      const exit = once(server, 'exit');
+      server.kill();
+      await exit;
+    }
+    rmSync(data, { recursive: true, force: true });
+  });
+  await once(server.stdout, 'data', { signal: AbortSignal.timeout(3000) });
+
+  async function getAccount(id) {
+    const session = `${id}.${Date.now() + 60_000}`;
+    const signature = createHmac('sha256', secret).update('relay-session:' + session).digest('base64url');
+    const response = await fetch(`http://127.0.0.1:${port}/api/account`, {
+      headers: { Cookie: `__Host-relay_session=${session}.${signature}` },
+    });
+    const account = await response.json();
+    assert.equal(account.signedIn, true);
+    return account;
+  }
+  assert.equal((await getAccount(savedId)).level30Grant, true);
+  assert.equal((await getAccount(profileId)).level30Grant, true);
+  assert.equal((await getAccount(newId)).level30Grant, undefined);
+});
+
 test('a bot keeps its own name, shown under its owner\'s public username', { timeout: 10_000 }, async (t) => {
   const port = 6300 + Math.floor(Math.random() * 400);
   const origin = `http://127.0.0.1:${port}`;

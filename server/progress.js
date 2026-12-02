@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFile
 import { join } from 'node:path';
 import { accountId, onlineAccount } from './accounts.js';
 import { decodeParams } from '../public/js/sim/brain.js';
-import { levelXp } from '../public/js/sim/constants.js';
 import { MAX_VESSELS } from '../public/js/store.js';
 
 // Big minds (up to about 90k weights each, twelve vessels and eight rivals) fit with room to spare.
@@ -37,24 +36,24 @@ function writeProgress(file, save) {
   return revision;
 }
 
-export function grantLevel30Once(dataDir) {
-  const marker = join(dataDir, '.level-30-granted');
-  if (existsSync(marker)) return;
+export function level30GrantAccounts(dataDir, ladderAccounts) {
+  const snapshot = join(dataDir, 'level-30-accounts.json');
+  if (existsSync(snapshot)) return new Set(JSON.parse(readFileSync(snapshot, 'utf8')));
 
+  const accountIdPattern = /^google-[\w-]{43}$/;
   const progressDir = join(dataDir, 'progress');
   const files = existsSync(progressDir) ? readdirSync(progressDir, { withFileTypes: true }) : [];
-  const xp = levelXp(30);
+  const accounts = new Set(ladderAccounts.filter((id) => accountIdPattern.test(id)));
   for (const file of files) {
-    if (!file.isFile() || !/^google-[\w-]{43}\.json$/.test(file.name)) continue;
-    const path = join(progressDir, file.name);
-    const { save } = readProgress(path);
-    if (!save || Number(save.progress?.xp) >= xp) continue;
-    save.progress = { ...save.progress, xp };
-    writeProgress(path, save);
+    if (!file.isFile() || !file.name.endsWith('.json')) continue;
+    const id = file.name.slice(0, -5);
+    if (accountIdPattern.test(id)) accounts.add(id);
   }
 
   mkdirSync(dataDir, { recursive: true });
-  writeFileSync(marker, '', { mode: 0o600 });
+  writeFileSync(snapshot + '.tmp', JSON.stringify([...accounts]), { mode: 0o600 });
+  renameSync(snapshot + '.tmp', snapshot);
+  return accounts;
 }
 
 export async function handleProgress(req, res, dataDir) {

@@ -17,6 +17,10 @@ import { $, $$, toast, fmt } from './ui/widgets.js';
 
 const account = await initAccount();
 const state = loadState();
+if (account?.level30Grant && !(state.progress.xp >= levelXp(30))) {
+  state.progress.xp = levelXp(30);
+  saveState(state);
+}
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const app = {
