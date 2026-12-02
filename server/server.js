@@ -210,8 +210,10 @@ function ladderTop(n = 25) {
 // Each vessel slot (a "bot") keeps its own rating inside its owner's profile:
 // profile.bots[botId] = { name, look, loadout, rating, best, fights, wins, losses, draws }.
 // After HALL_AFTER rated fights a bot is saved to the hall, where other players
-// may challenge it once a day. Its rating, and its owner's, rides on those duels.
-const HALL_AFTER = 5;
+// may challenge it up to HALL_DAILY times a day. Its rating, and its owner's,
+// rides on those duels.
+const HALL_AFTER = 2;
+const HALL_DAILY = 3;
 const DEFENSE_SHARE = 0.5; // an owner's own rating moves half as much while their bot defends
 
 const hall = store.loadHall(); // `${profileId}.${botId}` -> { pid, botId, vessel, savedAt }
@@ -225,6 +227,12 @@ const botRecord = (profile, botId) => (botId && profile?.bots?.[botId]) || null;
 const freshBot = (v) => ({ name: v.name, look: v.look, loadout: v.loadout, rating: START_RATING, best: START_RATING, fights: 0, wins: 0, losses: 0, draws: 0 });
 const hallKey = (pid, botId) => `${pid}.${botId}`;
 const today = () => new Date().toISOString().slice(0, 10); // challenges reset at midnight UTC
+// profile.challenged[key] is 'YYYY-MM-DD' (one duel that day) or 'YYYY-MM-DD#n'.
+function duelsToday(profile, key) {
+  const v = profile?.challenged?.[key];
+  if (typeof v !== 'string' || !v.startsWith(today())) return 0;
+  return Number(v.split('#')[1]) || 1;
+}
 
 // What the hall keeps of a vessel: enough to field it again.
 const hallVessel = (v) => ({ name: v.name, look: v.look, loadout: v.loadout, cards: v.cards, rules: v.rules, rounds: v.rounds, params: v.paramsB64 });
@@ -236,7 +244,7 @@ function hallEntryView(key, e, viewer) {
   return {
     key, name: b.name, owner: profileName(owner), look: b.look, loadout: b.loadout, rounds: e.vessel.rounds,
     rating: b.rating, wins: b.wins, losses: b.losses, draws: b.draws, fights: b.fights,
-    mine: viewer?.id === e.pid, ready: viewer?.challenged?.[key] !== today(),
+    mine: viewer?.id === e.pid, left: Math.max(0, HALL_DAILY - duelsToday(viewer, key)), ready: duelsToday(viewer, key) < HALL_DAILY,
   };
 }
 
@@ -248,7 +256,7 @@ function hallList(viewer) {
     botId, name: b.name, look: b.look, loadout: b.loadout, rating: b.rating, wins: b.wins, losses: b.losses, draws: b.draws, fights: b.fights,
     saved: !!hall[hallKey(viewer.id, botId)], toGo: Math.max(0, HALL_AFTER - b.fights),
   })).sort((a, b) => b.rating - a.rating);
-  return { t: 'hall', others, mine, after: HALL_AFTER, day: today() };
+  return { t: 'hall', others, mine, after: HALL_AFTER, daily: HALL_DAILY, day: today() };
 }
 
 function botLadder(n = 25) {
@@ -566,7 +574,9 @@ function startMatch(sides, mode, entries = []) {
   const seed = Math.floor(Math.random() * 2 ** 31);
   const vessels = players.map((c) => ({ ...seatVessel(c), team: c.team }));
   const learn = vessels.flatMap((v, i) => v.study !== null && !players[i].bot ? [i] : []);
-  const match = new Match({ vessels, seed, learn });
+  // Every queued fight takes place in a random clearing, each with its own shape and traps.
+  const arena = ARENAS[Math.floor(Math.random() * ARENAS.length)].id;
+  const match = new Match({ vessels, seed, learn, arena });
   // A saved player bot (a challenge) is rated; house rivals are not.
   const vsBots = players.some((c) => c.bot && !c.ghost);
   const m = { match, players, profiles: players.map((c) => c.profile), mode, vsBots, rated: mode !== 'friendly' && !vsBots, last: performance.now(), sendAcc: 0, events: [], doneAt: 0, rematch: players.map(() => false), id: nextId++ };
@@ -575,7 +585,7 @@ function startMatch(sides, mode, entries = []) {
   players.forEach((c, side) => { c.match = m; c.side = side; });
   players.forEach((c, side) => {
     const own = ownSides(m, c);
-    send(c, { t: 'start', side, own, studies: own.map((s) => vessels[s].study), study: vessels[side].study, team: c.team, mode, rated: m.rated, vsBots, seed, arena: ARENAS[seed % ARENAS.length].id, vessels: pub, snap: match.snapshot() });
+    send(c, { t: 'start', side, own, studies: own.map((s) => vessels[s].study), study: vessels[side].study, team: c.team, mode, rated: m.rated, vsBots, seed, arena, vessels: pub, snap: match.snapshot() });
   });
   console.log(`[match ${m.id}] ${mode}: ${sides.map((u) => u.map((c) => c.squad && isSquad(mode) ? c.squad.map((v) => v.name).join(' + ') : c.vessel.name).join(' + ')).join(' vs ')}`);
   broadcastOnline();
@@ -889,14 +899,15 @@ function onMessage(c, raw) {
       const e = hall[key];
       if (!e) { send(c, { t: 'error', text: 'That bot is no longer in the hall.' }); return; }
       if (e.pid === c.profile.id) { send(c, { t: 'error', text: 'You cannot challenge your own bot.' }); return; }
-      if (c.profile.challenged?.[key] === today()) { send(c, { t: 'error', text: 'You already dueled that bot today. Try again tomorrow.' }); return; }
+      const done = duelsToday(c.profile, key);
+      if (done >= HALL_DAILY) { send(c, { t: 'error', text: `You already dueled that bot ${HALL_DAILY} times today. Try again tomorrow.` }); return; }
       const ghost = ghostSeat(key);
       if (!ghost) { send(c, { t: 'error', text: 'That bot could not be fielded.' }); return; }
       leaveLastMatches(c);
       leaveQueue(c);
-      // Once a day per bot: only today's entries are kept.
+      // Up to HALL_DAILY duels a day per bot: only today's entries are kept.
       const day = today();
-      c.profile.challenged = Object.fromEntries([...Object.entries(c.profile.challenged || {}).filter(([, d]) => d === day), [key, day]]);
+      c.profile.challenged = Object.fromEntries([...Object.entries(c.profile.challenged || {}).filter(([, d]) => typeof d === 'string' && d.startsWith(day)), [key, `${day}#${done + 1}`]]);
       saveLadder();
       startMatch([[c], [ghost]], 'challenge');
       send(c, hallList(c.profile));

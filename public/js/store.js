@@ -107,6 +107,7 @@ function readVessel(raw, legacyArena) {
   const arena = training?.arena ?? legacyArena;
   if (ARENAS.some((entry) => entry.id === arena)) slot.training.arena = arena;
   Object.assign(slot.training.settings, training?.settings);
+  if (![1, 3, 4, 5].includes(slot.training.settings.team)) slot.training.settings.team = 1;
   if (['watch', 'steady', 'full'].includes(training?.pace)) slot.training.pace = training.pace;
   if (Array.isArray(training?.selectedCards)) {
     slot.training.selectedCards = [...new Set(training.selectedCards.filter((i) => Number.isInteger(i) && i >= -1 && i < slot.cards.length))];

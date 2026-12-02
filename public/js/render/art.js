@@ -12,6 +12,8 @@ export const MOSS = '#34483f';
 export const SIDE = [CANDLE, BLOOD];
 export const TILT = 0.62; // how flat the ground looks; 1 = straight down
 
+import { DEEP_WEAPONS, DEEP_FIT, DEEP_SPELL_ICONS, DEEP_HEMS, DEEP_SIGILS, DEEP_AURAS, DEEP_MATERIALS } from './deep-art.js';
+
 const SHADOW_TINT = '#2b1840';
 const LIGHT_TINT = '#fff1d8';
 const TAU = Math.PI * 2;
@@ -206,6 +208,8 @@ function robePath(cloak) {
     p.lineTo(-20, -6);
     for (const [x, y] of [[-17, -2], [-15, -6], [-11, 0], [-8, -4], [-5, -1], [-1, -5], [2, 0], [6, -3], [9, 1], [12, -4], [15, -1], [18, -5], [20, -3]]) p.lineTo(x, y);
     p.lineTo(18, -19);
+  } else if (DEEP_HEMS[cloak]) {
+    DEEP_HEMS[cloak](p);
   } else {
     p.lineTo(-18, -5);
     p.lineTo(-10, -3);
@@ -556,6 +560,8 @@ function drawCloakSigil(ctx, cloak, pal, t) {
       ctx.fillStyle = alpha('#ff8a3a', 0.4 + 0.6 * a);
       ctx.beginPath(); ctx.arc(x, y, 1 + a * 0.4, 0, TAU); ctx.fill();
     }
+  } else if (DEEP_SIGILS[cloak]) {
+    DEEP_SIGILS[cloak](ctx, pal, t);
   } else {
     ctx.strokeStyle = alpha('#3a2a1c', 0.8);
     ctx.lineWidth = 1;
@@ -799,6 +805,8 @@ export function drawWeapon(ctx, weapon, ol, flash) {
     }
   } else if (NEW_WEAPONS[weapon]) {
     NEW_WEAPONS[weapon](ctx, ol, flash, F);
+  } else if (DEEP_WEAPONS[weapon]) {
+    DEEP_WEAPONS[weapon](ctx, ol, flash, F);
   } else {
     const blade = new Path2D();
     blade.moveTo(4, -2.4); blade.bezierCurveTo(12, -6, 19, -5, 24, 1); blade.bezierCurveTo(17, -1, 11, 1, 4, 2.6); blade.closePath();
@@ -843,6 +851,7 @@ export function drawVessel(ctx, pose, ol = 1.6) {
   const W = (c) => (flash ? '#fff7ea' : c);
   ctx.save();
   if (pose.alpha !== undefined) ctx.globalAlpha *= pose.alpha;
+  if (cloak === 'ghost' && !flash) ctx.globalAlpha *= 0.72;
   if (pose.dead) {
     ctx.translate(pose.facing * 6, -4);
     ctx.rotate(pose.facing * -Math.PI / 2 * Math.min(1, pose.deadT * 4));
@@ -855,6 +864,8 @@ export function drawVessel(ctx, pose, ol = 1.6) {
     ctx.translate(0, 24);
   }
   ctx.scale(pose.sx * pose.facing, pose.sy);
+  const aura = !flash && !pose.dead ? DEEP_AURAS[cloak] : null;
+  if (aura?.back) { ctx.save(); aura.back(ctx, pose); ctx.restore(); }
 
   const [handX, handY] = B(12, pose.cast ? -30 : -18);
   const weaponDraw = () => {
@@ -971,6 +982,7 @@ export function drawVessel(ctx, pose, ol = 1.6) {
   if (flash) { ctx.fillStyle = W(''); ctx.fill(robe); } else {
     shade3(ctx, robe, pal.cloak, pal.cloakShade, pal.cloakLight, 4.5, 1.8);
     ctx.save(); ctx.clip(robe);
+    if (DEEP_MATERIALS[cloak]) DEEP_MATERIALS[cloak](ctx, pal, pose.t);
     ctx.strokeStyle = alpha(pal.cloakDeep, 0.85);
     ctx.lineWidth = 1.1;
     ctx.lineCap = 'round';
@@ -1059,6 +1071,7 @@ export function drawVessel(ctx, pose, ol = 1.6) {
     glow(ctx, handX, handY - 1, 13, pose.castColor || WISP, 0.95);
     glow(ctx, -handX, handY - 1, 10, pose.castColor || WISP, 0.7);
   }
+  if (aura?.front) { ctx.save(); aura.front(ctx, pose); ctx.restore(); }
   ctx.restore();
 }
 
@@ -1146,7 +1159,7 @@ export function drawWeaponIcon(ctx, weapon, s, color = CANDLE) {
   ctx.strokeStyle = alpha(color, 0.6); ctx.lineWidth = 1;
   ctx.beginPath(); ctx.arc(0, 0, 17, 0, TAU); ctx.stroke();
   ctx.rotate(-Math.PI / 4 - (weapon === 'hammer' ? 0.1 : 0));
-  const fit = { dagger: [1.55, -9, 0], hammer: [1.05, -18, 0], scythe: [0.92, -16, 8], spear: [0.74, -23, 0], flail: [0.82, -19, 0], sickles: [1.45, -11, 12], whip: [0.92, -24, 0], bow: [1.0, -14, 0], chakram: [1.5, -14, 0], lantern: [1.0, -16, -14], rapier: [0.76, -22, 0], anchor: [0.95, -14, 0], mirror: [1.05, -17, 0], maul: [1.0, -17, 0] }[weapon] || [1.08, -16, 0];
+  const fit = { dagger: [1.55, -9, 0], hammer: [1.05, -18, 0], scythe: [0.92, -16, 8], spear: [0.74, -23, 0], flail: [0.82, -19, 0], sickles: [1.45, -11, 12], whip: [0.92, -24, 0], bow: [1.0, -14, 0], chakram: [1.5, -14, 0], lantern: [1.0, -16, -14], rapier: [0.76, -22, 0], anchor: [0.95, -14, 0], mirror: [1.05, -17, 0], maul: [1.0, -17, 0], ...DEEP_FIT }[weapon] || [1.08, -16, 0];
   ctx.scale(fit[0], fit[0]);
   ctx.translate(fit[1], fit[2]);
   drawWeapon(ctx, weapon, 1.6, false);
@@ -1401,6 +1414,8 @@ export function drawSpellIcon(ctx, spell, s, color = WISP) {
     for (const [x, y] of [[-14, -18], [15, -24], [-4, -28]]) { ctx.beginPath(); ctx.arc(x, y, 1.3, 0, TAU); ctx.fill(); }
   } else if (NEW_SPELL_ICONS[spell]) {
     NEW_SPELL_ICONS[spell](ctx, color);
+  } else if (DEEP_SPELL_ICONS[spell]) {
+    DEEP_SPELL_ICONS[spell](ctx, color);
   } else {
     // A comet with a feathered tail.
     for (let i = 0; i < 5; i++) {

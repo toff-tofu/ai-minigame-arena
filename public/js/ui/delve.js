@@ -7,9 +7,9 @@
 // A party of just you runs here in the page.
 // A party with other players runs on the server, which streams the rooms.
 
-import { MAX_HP, HEARTS, MAX_CARDS, USUAL_CARD, CARD_TARGETS, cardTarget } from '../sim/constants.js';
+import { MAX_HP, HEARTS, MAX_CARDS, USUAL_CARD, CARD_TARGETS, XP_MULT, cardTarget } from '../sim/constants.js';
 import { createWorld } from '../sim/sim.js';
-import { Dungeon, dungeonView, dungeonCardPick, MAX_PARTY, planRun } from '../sim/dungeon.js';
+import { Dungeon, dungeonView, dungeonCardPick, MAX_PARTY, planRun, delveRewards } from '../sim/dungeon.js';
 import { initDungeonWorld, spawnMonster } from '../sim/monsters.js';
 import { DUNGEONS, DUNGEON_BY_ID, ALL } from '../sim/bestiary.js';
 import { DungeonArena } from '../render/dungeon.js';
@@ -180,9 +180,12 @@ export class DelveScreen {
     const leader = !this.party || this.party.leader;
     for (const D of DUNGEONS) {
       const open = this.unlocked(D);
+      const rw = delveRewards(D.id);
+      // Five doors in one row, whatever the window: smaller cards on narrower screens.
+      const dw = innerWidth < 1250 ? 92 : innerWidth < 1500 ? 74 : 92;
       const b = tarotButton({
-        w: 92, h: 128, label: open ? D.name.replace(/^The /, '') : `Level ${D.level}`, accent: open ? D.accent : '#6a5a70', selected: D.id === cur, role: 'radio',
-        title: open ? D.line : `${D.name} opens at level ${D.level}.`,
+        w: dw, h: Math.round(dw * 1.39), label: open ? D.name.replace(/^The /, '') : `Level ${D.level}`, accent: open ? D.accent : '#6a5a70', selected: D.id === cur, role: 'radio',
+        title: open ? `${D.line} Pays ${rw.mul}x XP.` : `${D.name} opens at level ${D.level}.`, tag: `${rw.mul}x`,
         art: (ctx, size) => drawDoorArt(ctx, size, D, open),
         onClick: () => {
           if (!open) { toast(`${D.name} opens at level ${D.level}.`); return; }
@@ -195,7 +198,15 @@ export class DelveScreen {
       host.append(b);
     }
     const D = DUNGEON_BY_ID[cur];
+    const rw = delveRewards(D.id), xp = (v) => fmt(Math.round(v * XP_MULT));
+    const hard = D.hard || { hp: 1, dmg: 0.9 };
     $('#dv-door-line').innerHTML = `<b>${D.name}.</b> ${D.line} Eight to ten rooms, then one of its two bosses.`;
+    $('#dv-rewards').replaceChildren(
+      el('div', { class: 'reward' }, el('b', { text: `${rw.mul}x` }), el('span', { text: 'XP of the first dungeon' })),
+      el('div', { class: 'reward' }, el('b', { text: xp(rw.room) }), el('span', { text: 'XP a room' })),
+      el('div', { class: 'reward' }, el('b', { text: xp(rw.boss + rw.win) }), el('span', { text: 'XP for a full clear' })),
+      el('div', { class: 'reward danger' }, el('b', { text: `${Math.round(hard.hp * 100)}%` }), el('span', { text: `monster health, ${Math.round(hard.dmg / 0.9 * 100)}% damage` })),
+    );
   }
 
   renderBestiary() {
@@ -712,7 +723,7 @@ export class DelveScreen {
     const box = el('div', { class: 'result-box frame' },
       el('h2', { class: r.won ? 'win' : 'lose', text: r.won ? 'Cleansed' : 'Fallen' }),
       el('p', { class: 'why', text: why }),
-      el('p', { class: 'xp-gain', html: `<b>+${this.lastXp || r.xp || 0} XP</b>, ${r.rooms} ${r.rooms === 1 ? 'room' : 'rooms'} cleared in ${mmss(r.time)}` }),
+      el('p', { class: 'xp-gain', html: `<b>+${this.lastXp || r.xp || 0} XP</b>${(D.reward || 1) > 1 ? ` (${D.reward}x dungeon)` : ''}, ${r.rooms} ${r.rooms === 1 ? 'room' : 'rooms'} cleared in ${mmss(r.time)}` }),
       this.combatLearned ? el('p', { class: 'xp-gain', text: 'Your vessel learned from this delve.' }) : null,
       el('div', { class: 'result-table', style: `grid-template-columns: 1fr repeat(${order.length}, auto)` },
         el('span', { class: 'h' }), ...order.map((i) => el('b', { class: `h ally${i === this.side ? ' me' : ''}`, text: this.vessels[i].name })),

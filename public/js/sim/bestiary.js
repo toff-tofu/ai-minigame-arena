@@ -22,7 +22,7 @@
 
 export const DUNGEONS = [
   {
-    id: 'grove', name: 'The Hollow Grove', arena: 'grove',
+    id: 'grove', hard: { hp: 1.0, dmg: 0.9, count: 1.0, pace: 1.0 }, reward: 1, name: 'The Hollow Grove', arena: 'grove',
     line: 'Rotting roots and spore-choked shrines. The first descent.',
     level: 1, flame: '#9fd06a', accent: '#7fa86a',
     enemies: ['sporeling', 'thornhog', 'gloommoth', 'creeper', 'acolyte', 'beetle'],
@@ -30,7 +30,7 @@ export const DUNGEONS = [
     traps: ['spikes', 'brambles', 'rune', 'blade'],
   },
   {
-    id: 'crypt', name: 'The Ossuary', arena: 'crypt',
+    id: 'crypt', hard: { hp: 1.55, dmg: 1.2, count: 1.15, pace: 1.06 }, reward: 1.8, name: 'The Ossuary', arena: 'crypt',
     line: 'Bone-stacked halls where a choir never stops singing.',
     level: 3, flame: '#f4c56a', accent: '#b9a7d6',
     enemies: ['skitter', 'warden', 'shade', 'archer', 'priest', 'rattlesack'],
@@ -38,7 +38,7 @@ export const DUNGEONS = [
     traps: ['spikes', 'blade', 'rune', 'vent'],
   },
   {
-    id: 'frost', name: 'Rime Hollow', arena: 'frost',
+    id: 'frost', hard: { hp: 2.2, dmg: 1.5, count: 1.3, pace: 1.12 }, reward: 2.7, name: 'Rime Hollow', arena: 'frost',
     line: 'Frozen caverns hung with webs and icicles.',
     level: 5, flame: '#9fe8ff', accent: '#9fc8e0',
     enemies: ['frostling', 'rimewolf', 'iciclebat', 'golem', 'snowhag', 'crystalsnail'],
@@ -46,7 +46,7 @@ export const DUNGEONS = [
     traps: ['icicles', 'spikes', 'blade', 'rune'],
   },
   {
-    id: 'ember', name: 'The Cinder Shrine', arena: 'ember',
+    id: 'ember', hard: { hp: 3.0, dmg: 1.85, count: 1.45, pace: 1.18 }, reward: 3.8, name: 'The Cinder Shrine', arena: 'ember',
     line: 'A burning temple where the faithful walk into the fire.',
     level: 7, flame: '#ff8a3a', accent: '#e0794a',
     enemies: ['imp', 'zealot', 'magmaslug', 'pyrehound', 'idol', 'martyr'],
@@ -54,7 +54,7 @@ export const DUNGEONS = [
     traps: ['vent', 'spikes', 'blade', 'embers'],
   },
   {
-    id: 'bog', name: 'The Drowned Mire', arena: 'bog',
+    id: 'bog', hard: { hp: 4.0, dmg: 2.3, count: 1.6, pace: 1.25 }, reward: 5, name: 'The Drowned Mire', arena: 'bog',
     line: 'Black water, reeds, and things that watch from under it.',
     level: 9, flame: '#c6f07a', accent: '#a6c46a',
     enemies: ['leech', 'toad', 'mireeye', 'lurker', 'witchling', 'tentacle'],

@@ -63,22 +63,24 @@
     <!-- DRAFT -->
     <section class="screen" id="screen-draft" data-screen="draft" hidden>
       <div class="draft">
-        <div class="draft-loadout frame">
-          <div class="pick-group">
-            <h2>Weapon</h2>
-            <div class="cards" id="pick-weapon" role="radiogroup" aria-label="Weapon"></div>
+        <div class="draft-loadout frame folio" data-folio="arsenal">
+          <div class="folio-tabs" role="tablist" aria-label="Loadout">
+            <button type="button" role="tab" data-page="weapon"><span>Weapon</span><small id="tab-weapon"></small></button>
+            <button type="button" role="tab" data-page="spell"><span>Spell</span><small id="tab-spell"></small></button>
+            <button type="button" role="tab" data-page="cloak"><span>Cloak</span><small id="tab-cloak"></small></button>
+          </div>
+          <section class="folio-page pick-group" data-page="weapon">
             <p class="pick-note" id="note-weapon"></p>
-          </div>
-          <div class="pick-group">
-            <h2>Spell</h2>
-            <div class="cards" id="pick-spell" role="radiogroup" aria-label="Spell"></div>
+            <div class="cards cards-grid" id="pick-weapon" role="radiogroup" aria-label="Weapon"></div>
+          </section>
+          <section class="folio-page pick-group" data-page="spell">
             <p class="pick-note" id="note-spell"></p>
-          </div>
-          <div class="pick-group">
-            <h2>Cloak</h2>
-            <div class="cards" id="pick-cloak" role="radiogroup" aria-label="Cloak"></div>
+            <div class="cards cards-grid" id="pick-spell" role="radiogroup" aria-label="Spell"></div>
+          </section>
+          <section class="folio-page pick-group" data-page="cloak">
             <p class="pick-note" id="note-cloak"></p>
-          </div>
+            <div class="cards cards-grid" id="pick-cloak" role="radiogroup" aria-label="Cloak"></div>
+          </section>
         </div>
 
         <div class="draft-stage">
@@ -107,9 +109,14 @@
           </div>
         </div>
 
-        <div class="draft-sidebar">
-          <section class="draft-account frame" aria-labelledby="draft-account-title">
-            <h2 id="draft-account-title">Account</h2>
+        <div class="draft-sidebar frame folio" data-folio="dress" data-start="look">
+          <div class="folio-tabs" role="tablist" aria-label="Vessel and account">
+            <button type="button" role="tab" data-page="look"><span>Look</span></button>
+            <button type="button" role="tab" data-page="path"><span>Path</span><small id="tab-path"></small></button>
+            <button type="button" role="tab" data-page="account"><span>Account</span></button>
+          </div>
+          <section class="folio-page draft-account" data-page="account" aria-labelledby="draft-account-title">
+            <h2 class="sr" id="draft-account-title">Account</h2>
             <p id="account-summary">Sign in to unlock Fight and Delve.</p>
             <form id="username-form" class="username-form" hidden>
               <label class="field">
@@ -124,8 +131,7 @@
             <button class="btn btn-quiet" id="google-signout" type="button" hidden>Log out</button>
           </section>
 
-          <div class="draft-look frame">
-            <h2>Look</h2>
+          <section class="folio-page draft-look" data-page="look">
             <label class="field">
               <span>Vessel slot name</span>
               <input id="vessel-name" maxlength="18" autocomplete="off" spellcheck="false" aria-describedby="vessel-name-help">
@@ -139,8 +145,8 @@
             <div class="look-row"><span>Fur and wool</span><div class="swatches" id="opt-wool"></div></div>
             <div class="look-row"><span>Cloak dye</span><div class="swatches" id="opt-cloak"></div></div>
             <button class="btn btn-quiet" id="look-random" type="button">Roll a random look</button>
-            <section class="path-panel" id="path-panel" aria-label="Your path of unlocks"></section>
-          </div>
+          </section>
+          <section class="folio-page path-panel" data-page="path" id="path-panel" aria-label="Your path of unlocks"></section>
         </div>
       </div>
     </section>
@@ -236,46 +242,56 @@
 
           <div class="advice" id="advice" aria-live="polite"></div>
 
-          <details open>
-            <summary>Sparring partners</summary>
+          <div class="train-folio frame folio" data-folio="train" data-start="spar">
+            <div class="folio-tabs" role="tablist" aria-label="Training settings">
+            <button type="button" role="tab" data-page="spar"><span>Spar</span></button>
+            <button type="button" role="tab" data-page="goals"><span>Goals</span></button>
+            <button type="button" role="tab" data-page="playbook"><span>Cards</span></button>
+            <button type="button" role="tab" data-page="shape"><span>Mind</span></button>
+            <button type="button" role="tab" data-page="learn"><span>Learn</span></button>
+            </div>
+          <section class="folio-page" data-page="spar" aria-label="Sparring partners">
+            <div class="train-setup">
+              <span class="setup-label" id="team-size-label">Bout size</span>
+              <div class="seg seg-wide" id="team-size" role="radiogroup" aria-labelledby="team-size-label"></div>
+              <span class="setup-label" id="train-arena-label">Arena</span>
+              <div class="seg seg-wide" id="train-arena" role="radiogroup" aria-labelledby="train-arena-label"></div>
+            </div>
             <p class="fine" id="partners-note"></p>
             <div class="cards cards-small" id="partners"></div>
-          </details>
+          </section>
 
-          <details open>
-            <summary>Goals and praise</summary>
+          <section class="folio-page" data-page="goals" aria-label="Goals and praise">
             <div class="praise-tabs" id="praise-tabs" role="tablist" aria-label="Praise profile"></div>
             <p class="fine" id="praise-note"></p>
             <div class="balance" id="balance"></div>
             <div class="sliders" id="praise-sliders"></div>
             <div class="rules" id="rules"></div>
-          </details>
+          </section>
 
-          <details open>
-            <summary>Playbook</summary>
+          <section class="folio-page" data-page="playbook" aria-label="Playbook">
             <p class="fine">Cards are the plans you can call during a fight. Each has its own goals, strict rules and optional marker. The mind can learn a card in Train or while using it in combat.</p>
             <div class="playbook" id="playbook"></div>
             <button class="btn btn-quiet" id="card-add" type="button">Add a card</button>
-          </details>
+          </section>
 
-          <details open>
-            <summary>Mind shape</summary>
+          <section class="folio-page" data-page="shape" aria-label="Mind shape">
             <p class="fine">How the mind's network is wired. Each shape learns in its own way, and the size sets how many weights it has.</p>
             <div class="cards cards-small" id="shapes" role="radiogroup" aria-label="Mind shape"></div>
             <div class="seg seg-wide shape-sizes" id="shape-sizes" role="group" aria-label="Mind size"></div>
             <div class="shape-info" id="shape-info" aria-live="polite"></div>
             <button class="btn btn-quiet" id="shape-apply" type="button">In use</button>
-          </details>
+          </section>
 
-          <details>
-            <summary>How it learns</summary>
+          <section class="folio-page" data-page="learn" aria-label="How it learns">
             <label class="toggle"><input type="checkbox" id="opt-ring"><span>Practice with the closing ring</span></label>
             <div class="sliders" id="learn-sliders"></div>
             <div class="row">
               <button class="btn btn-quiet" id="learn-defaults" type="button">Restore defaults</button>
               <button class="btn btn-danger" id="mind-reset" type="button">Start a new mind</button>
             </div>
-          </details>
+          </section>
+          </div>
         </aside>
       </div>
     </section>
@@ -343,25 +359,30 @@
           </section>
         </div>
 
-        <div class="lobby-right">
-          <section class="standing frame" id="standing" aria-label="Your standing"></section>
-          <section class="ladder frame" aria-labelledby="ladder-title">
+        <div class="lobby-right frame folio" data-folio="lobby" data-start="standing">
+          <div class="folio-tabs" role="tablist" aria-label="Standing, ladder, hall and practice">
+            <button type="button" role="tab" data-page="standing"><span>Standing</span></button>
+            <button type="button" role="tab" data-page="ladder"><span>Ladder</span></button>
+            <button type="button" role="tab" data-page="hall"><span>Hall</span><small id="tab-hall"></small></button>
+            <button type="button" role="tab" data-page="practice"><span>Practice</span></button>
+          </div>
+          <section class="folio-page standing" data-page="standing" id="standing" aria-label="Your standing"></section>
+          <section class="folio-page ladder" data-page="ladder" aria-labelledby="ladder-title">
             <div class="panel-head"><h3 id="ladder-title">Ladder</h3><span id="ladder-note"></span></div>
             <ol class="ladder-list" id="ladder-list"></ol>
           </section>
-          <section class="ladder hall frame" aria-labelledby="hall-title">
+          <section class="folio-page ladder hall" data-page="hall" aria-labelledby="hall-title">
             <div class="panel-head"><h3 id="hall-title">Hall of bots</h3><span id="hall-note"></span></div>
             <p class="fine hall-line" id="hall-line"></p>
             <ol class="ladder-list hall-list" id="hall-mine" aria-label="Your bots"></ol>
             <ol class="ladder-list hall-list" id="hall-list" aria-label="Saved bots to challenge"></ol>
           </section>
+          <section class="folio-page practice" data-page="practice" aria-labelledby="practice-title">
+            <div class="panel-head"><h3 id="practice-title">Practice against a rival</h3><span>On this device, not rated</span></div>
+            <div class="seg arena-pick" id="arena-pick" role="group" aria-label="Arena for practice and training"></div>
+            <div class="cards cards-small" id="rivals"></div>
+          </section>
         </div>
-
-        <section class="practice frame" aria-labelledby="practice-title">
-          <div class="panel-head"><h3 id="practice-title">Practice against a rival</h3><span>On this device, not rated</span></div>
-          <div class="seg arena-pick" id="arena-pick" role="group" aria-label="Arena for practice and training"></div>
-          <div class="cards cards-small" id="rivals"></div>
-        </section>
       </div>
 
       <div class="match" id="match" hidden>
@@ -423,6 +444,7 @@
           <div class="panel-head"><h3 id="dv-doors-title">Choose a dungeon</h3><span>New ones open as you level up</span></div>
           <div class="door-row" id="dv-doors" role="radiogroup" aria-label="Dungeon"></div>
           <p class="door-line" id="dv-door-line"></p>
+          <div class="rewards" id="dv-rewards" aria-label="What this dungeon pays and how hard it is"></div>
         </section>
         <section class="bestiary frame" aria-labelledby="dv-best-title">
           <div class="panel-head"><h3 id="dv-best-title">Bestiary</h3></div>

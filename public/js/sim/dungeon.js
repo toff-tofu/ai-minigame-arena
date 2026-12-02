@@ -39,9 +39,22 @@ export const DELVE = {
   xpRoom: 12, xpBoss: 120, xpWin: 8000,
 };
 
-// How strong monsters are for a party of n.
-export function partyScale(n) {
-  return { hp: 1 + 0.18 * (n - 1), bossHp: 0.6 + 0.36 * n, dmg: 0.9, adds: 0.7 + 0.25 * n, count: 0.75 + 0.32 * n };
+// How strong monsters are for a party of n, in a dungeon of a given
+// hardness (each deeper dungeon is much harder; see DUNGEONS in bestiary.js).
+export function partyScale(n, hard = null) {
+  const h = { hp: 1, dmg: 0.9, count: 1, pace: 1, ...hard };
+  return {
+    hp: (1 + 0.18 * (n - 1)) * h.hp, bossHp: (0.6 + 0.36 * n) * h.hp, dmg: h.dmg,
+    adds: (0.7 + 0.25 * n) * Math.sqrt(h.count), count: (0.75 + 0.32 * n) * h.count, pace: h.pace,
+  };
+}
+
+// XP a delve pays: per room, per boss and for a full clear, times the
+// dungeon's reward (the Drowned Mire pays five times the Hollow Grove).
+export function delveRewards(dungeonId) {
+  const D = DUNGEON_BY_ID[dungeonId] || DUNGEON_BY_ID.grove;
+  const k = D.reward || 1;
+  return { mul: k, room: Math.round(DELVE.xpRoom * k), boss: Math.round(DELVE.xpBoss * k), win: Math.round(DELVE.xpWin * k) };
 }
 
 // ---------------------------------------------------------------- room plans
@@ -52,7 +65,7 @@ export function planRun(dungeonId, seed, partySize, opts = {}) {
   const D = DUNGEON_BY_ID[dungeonId] || DUNGEON_BY_ID.grove;
   const rng = makeRng(seed);
   const count = opts.rooms ?? 8 + rng.int(3);
-  const sc = partyScale(partySize);
+  const sc = partyScale(partySize, D.hard);
   const rooms = [];
   for (let i = 0; i < count; i++) rooms.push(planRoom(D, i, count, rng, sc));
   const boss = opts.boss && D.bosses.includes(opts.boss) ? opts.boss : rng.pick(D.bosses);
@@ -212,7 +225,8 @@ export class Dungeon {
     this.plan = planRun(dungeon, seed, this.vessels.length, { rooms, boss });
     this.D = DUNGEON_BY_ID[this.plan.dungeon];
     this.seed = seed;
-    this.scale = partyScale(this.vessels.length);
+    this.scale = partyScale(this.vessels.length, this.D.hard);
+    this.rewards = delveRewards(this.D.id);
     this.controllers = this.vessels.map((v) => mindController(v.params, headRules(v.rules, v.cards || [])));
     this.experience = learn.length ? new CombatExperience(this.vessels, learn, seed) : null;
     this.stats = this.vessels.map(() => emptyStats());
@@ -426,7 +440,7 @@ export class Dungeon {
     w.waves.length = 0;
     for (const f of w.fighters) if (!f.mon && f.st !== 'dead') f.hp = Math.min(f.maxHp, f.hp + DELVE.clearHeal);
     const boss = this.isBoss;
-    this.xp += boss ? DELVE.xpBoss + DELVE.xpWin : DELVE.xpRoom;
+    this.xp += boss ? this.rewards.boss + this.rewards.win : this.rewards.room;
     out.push({ type: 'clear', index: this.roomIndex, boss, time: Math.round(this.roomTime) });
     if (boss) this.finish(true, out);
   }
@@ -436,7 +450,7 @@ export class Dungeon {
     this.experience?.endStretch();
     this.saveVessels();
     this.phase = 'end';
-    if (!won) this.xp += Math.round(this.roomsCleared * 2);
+    if (!won) this.xp += Math.round(this.roomsCleared * 2 * this.rewards.mul);
     this.result = {
       won, dungeon: this.plan.dungeon, boss: this.plan.boss, rooms: this.roomsCleared, total: this.roomCount,
       reachedBoss: this.isBoss, time: Math.round(this.totalTime), xp: this.xp, stats: this.stats,

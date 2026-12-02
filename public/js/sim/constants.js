@@ -185,6 +185,108 @@ export const WEAPONS = {
       { windup: 0.38, active: 0.12, recover: 0.5, dmg: 21, kb: 120, lunge: 80, stun: 0.34, void: true },
     ],
   },
+  // ---- Deep weapons (levels 52 to 88).
+  cleaver: {
+    name: 'Cleaver',
+    blurb: 'A butcher\'s cleaver as long as an arm. It cuts every foe in its arc, and each extra body it bites through makes the blow land harder.',
+    reach: 84, arc: 2.5, moveMul: 0.96, slowDuring: 0.24, special: 'cleave', cleave: { per: 0.35 },
+    stats: { damage: 3, speed: 2, reach: 2 },
+    combo: [
+      { windup: 0.2, active: 0.09, recover: 0.28, dmg: 13, kb: 220, lunge: 120, stun: 0.22 },
+      { windup: 0.26, active: 0.1, recover: 0.38, dmg: 17, kb: 340, lunge: 130, stun: 0.3 },
+    ],
+  },
+  harpoon: {
+    name: 'Harpoon',
+    blurb: 'Throws a barbed harpoon down a line. If it sticks, the next swing reels the foe in on the rope and stabs them as they arrive.',
+    reach: 360, arc: 0.3, moveMul: 0.98, slowDuring: 0.3, special: 'harpoon', ranged: true, harpoon: { speed: 980, range: 380, hold: 3.2, reelDmg: 14 },
+    stats: { damage: 2, speed: 2, reach: 3 },
+    combo: [
+      { windup: 0.2, active: 0.06, recover: 0.24, dmg: 10, kb: 60, lunge: 20, stun: 0.2 },
+    ],
+  },
+  censer: {
+    name: 'Censer',
+    blurb: 'A swinging thurible on a chain. Every swing leaves a cloud of incense that slows foes and slowly mends allies standing in it.',
+    reach: 92, arc: 2.3, moveMul: 1, slowDuring: 0.3, special: 'censer', incense: { r: 70, life: 3.4, slow: 0.62, heal: 6, max: 3 },
+    stats: { damage: 1, speed: 2, reach: 2 },
+    combo: [
+      { windup: 0.16, active: 0.09, recover: 0.24, dmg: 8, kb: 150, lunge: 90, stun: 0.16 },
+      { windup: 0.22, active: 0.11, recover: 0.32, dmg: 10, kb: 240, lunge: 60, stun: 0.22, spin: true },
+    ],
+  },
+  sling: {
+    name: 'Sling',
+    blurb: 'Whirls and lobs a stone over everything in the way. It lands on the red mark a moment later and staggers whoever stands there.',
+    reach: 380, arc: 0.4, moveMul: 1.02, slowDuring: 0.35, special: 'sling', ranged: true, sling: { min: 120, max: 380, flight: 0.55, r: 46 },
+    stats: { damage: 3, speed: 1, reach: 3 },
+    combo: [
+      { windup: 0.3, active: 0.05, recover: 0.26, dmg: 16, kb: 260, lunge: -20, stun: 0.34 },
+    ],
+  },
+  gong: {
+    name: 'Temple gong',
+    blurb: 'A bronze gong on a pole. Every strike throws the foe a long way, and a foe slammed into a pillar, wall or the trees takes a second crash.',
+    reach: 90, arc: 2.2, moveMul: 0.9, slowDuring: 0.14, special: 'gong', crash: { dmg: 16, stun: 0.6, window: 0.5 },
+    stats: { damage: 2, speed: 1, reach: 2 },
+    combo: [
+      { windup: 0.28, active: 0.1, recover: 0.36, dmg: 11, kb: 640, lunge: 90, stun: 0.24 },
+      { windup: 0.36, active: 0.12, recover: 0.48, dmg: 14, kb: 900, lunge: 80, stun: 0.3 },
+    ],
+  },
+  stormlance: {
+    name: 'Storm lance',
+    blurb: 'A lance that holds a thunderhead. Each hit arcs lightning to two more foes nearby; with no one else to jump to, every third hit strikes twice.',
+    reach: 112, arc: 0.7, moveMul: 1, slowDuring: 0.35, special: 'chain', chain: { jumps: 2, range: 230, mul: 0.6, charge: 3 },
+    stats: { damage: 2, speed: 2, reach: 3 },
+    combo: [
+      { windup: 0.13, active: 0.07, recover: 0.2, dmg: 9, kb: 160, lunge: 120, stun: 0.15 },
+      { windup: 0.13, active: 0.07, recover: 0.2, dmg: 9, kb: 160, lunge: 120, stun: 0.15 },
+      { windup: 0.2, active: 0.09, recover: 0.32, dmg: 13, kb: 320, lunge: 170, stun: 0.26 },
+    ],
+  },
+  fangs: {
+    name: 'Venom fangs',
+    blurb: 'A pair of snake fangs worn on the knuckles. Each bite leaves venom that slows the foe and makes every hit on them land harder.',
+    reach: 56, arc: 1.5, moveMul: 1.07, slowDuring: 0.5, special: 'venom', venom: { max: 5, slow: 0.06, amp: 0.07, dur: 4 },
+    stats: { damage: 1, speed: 3, reach: 1 },
+    combo: [
+      { windup: 0.06, active: 0.05, recover: 0.12, dmg: 5, kb: 70, lunge: 200, stun: 0.12 },
+      { windup: 0.06, active: 0.05, recover: 0.12, dmg: 5, kb: 70, lunge: 200, stun: 0.12 },
+      { windup: 0.1, active: 0.06, recover: 0.22, dmg: 8, kb: 220, lunge: 240, stun: 0.2 },
+    ],
+  },
+  crescent: {
+    name: 'Crescent glaive',
+    blurb: 'A moon-bladed glaive. Its sweeps send a pale crescent sailing ahead that widens as it flies and cuts everyone it passes through.',
+    reach: 90, arc: 2.1, moveMul: 0.98, slowDuring: 0.3, special: 'crescent', wave: { speed: 560, range: 460, w0: 36, w1: 110, mul: 0.6 },
+    stats: { damage: 2, speed: 2, reach: 3 },
+    combo: [
+      { windup: 0.16, active: 0.08, recover: 0.24, dmg: 10, kb: 180, lunge: 110, stun: 0.18 },
+      { windup: 0.22, active: 0.1, recover: 0.36, dmg: 13, kb: 300, lunge: 100, stun: 0.26, wave: true },
+    ],
+  },
+  coffin: {
+    name: 'Coffin lid',
+    blurb: 'A coffin lid carried like a shield. While it swings, blows from the front lose most of their bite, and the second bash knocks the foe flat.',
+    reach: 70, arc: 1.9, moveMul: 0.92, slowDuring: 0.22, special: 'bulwark', guard: { mul: 0.4, arc: 1.2 },
+    stats: { damage: 2, speed: 2, reach: 1 },
+    combo: [
+      { windup: 0.16, active: 0.08, recover: 0.24, dmg: 10, kb: 260, lunge: 140, stun: 0.2 },
+      { windup: 0.24, active: 0.1, recover: 0.36, dmg: 13, kb: 420, lunge: 150, stun: 0.55 },
+    ],
+  },
+  kusari: {
+    name: 'Kusarigama',
+    blurb: 'A sickle on a weighted chain. Two quick cuts, then it whirls the chain around itself, cutting everything close again and again while it walks.',
+    reach: 96, arc: 1.8, moveMul: 1.02, slowDuring: 0.45, special: 'whirl', whirl: { dur: 0.95, every: 0.19, dmg: 6, r: 104 },
+    stats: { damage: 2, speed: 3, reach: 2 },
+    combo: [
+      { windup: 0.1, active: 0.06, recover: 0.16, dmg: 7, kb: 120, lunge: 150, stun: 0.14 },
+      { windup: 0.1, active: 0.06, recover: 0.16, dmg: 7, kb: 120, lunge: 150, stun: 0.14 },
+      { windup: 0.16, active: 0.06, recover: 0.4, dmg: 8, kb: 180, lunge: 40, stun: 0.16, spin: true, whirl: true },
+    ],
+  },
 };
 
 export const SPELLS = {
@@ -213,8 +315,8 @@ export const SPELLS = {
     cost: 34, windup: 0.2, recover: 0.26, cd: 0.8, dmg: 11, length: 340, width: 30, stun: 0.45,
   },
   mend: {
-    name: 'Mend', blurb: 'Kneels for a long moment, then knits its wounds closed. A hit cancels it.',
-    cost: 52, windup: 0.55, recover: 0.2, cd: 2.4, heal: 36,
+    name: 'Mend', blurb: 'Kneels for a long moment, then knits its own wounds closed and heals every ally close by. A hit cancels it.',
+    cost: 50, windup: 0.55, recover: 0.2, cd: 2.4, heal: 78, allyHeal: 58, r: 240,
   },
   // ---- Higher-level spells. Most of them leave something in the world (see arcana.js).
   frost: {
@@ -257,6 +359,27 @@ export const SPELLS = {
     name: 'Blood pact', blurb: 'Pays a heart of its own health. Its next four weapon hits strike much harder and drink back half the damage.',
     cost: 10, windup: 0.3, recover: 0.16, cd: 2, price: 30, hits: 4, mul: 1.6, drink: 0.5, last: 9,
   },
+  // ---- Deep spells (levels 54 to 86).
+  blink: {
+    name: 'Blink', blurb: 'Steps through a fold in the air to a spot ahead. The afterimage it leaves behind bursts a moment later.',
+    cost: 30, windup: 0.12, recover: 0.12, cd: 1, range: 230, delay: 0.6, r: 80, dmg: 16, kb: 260,
+  },
+  meteor: {
+    name: 'Meteor', blurb: 'Calls a burning stone down on a spot ahead. It lands hard after a long red warning and leaves the ground on fire.',
+    cost: 48, windup: 0.3, recover: 0.2, cd: 1.2, range: 300, delay: 1.1, r: 96, dmg: 34, kb: 420, burn: { r: 70, life: 2.6, dps: 9 },
+  },
+  link: {
+    name: 'Soul link', blurb: 'Binds its soul to the foe ahead. For five seconds, half of every hurt it takes is also dealt to the linked foe.',
+    cost: 36, windup: 0.18, recover: 0.2, cd: 1.4, range: 380, half: 0.6, life: 5, share: 0.5, snap: 520,
+  },
+  ward: {
+    name: 'Ward', blurb: 'Draws a warding circle around itself. Allies inside take less hurt, and foes inside are slowed and singed.',
+    cost: 42, windup: 0.24, recover: 0.2, cd: 1.4, r: 150, life: 4.5, guard: 0.6, slow: 0.7, dps: 5,
+  },
+  gale: {
+    name: 'Gale', blurb: 'A howling gust in a wide cone. It hurls foes away and turns their arrows, bolts and wisps around to fly back at them.',
+    cost: 38, windup: 0.22, recover: 0.2, cd: 1, range: 300, half: 0.7, dmg: 8, kb: 760, stun: 0.3,
+  },
 };
 
 export const CLOAKS = {
@@ -269,6 +392,27 @@ export const CLOAKS = {
   tide: { name: 'Tide cloak', blurb: 'Slowly mends whenever it has gone a few seconds unhurt.', regen: 2.2, regenAfter: 3 },
   star: { name: 'Star cloak', blurb: 'Spells cost a fifth less spirit.', spellCost: 0.8 },
   ash: { name: 'Ash cloak', blurb: 'Shrugs off most of the closing dark.', burnMul: 0.4 },
+  // ---- Deep cloaks (levels 51 to 90). Each one bends a rule of the fight.
+  mirror: { name: 'Mirror cloak', blurb: 'Sewn with shards of looking glass. Once every six seconds it turns a blow aside completely and sends the hurt back to whoever struck.', fx: 'mirror', mirror: { cd: 6 } },
+  hourglass: { name: 'Hourglass cloak', blurb: 'When it drops below half health, time thickens around it: every foe close by crawls at half speed for a few seconds.', fx: 'hourglass', hourglass: { r: 280, slow: 0.5, dur: 2.8, cd: 12 } },
+  wisp: { name: 'Wisp cloak', blurb: 'A will-o\'-wisp circles it and zaps the nearest foe within reach every second or so.', fx: 'wisp', wisp: { r: 170, every: 1.15, dmg: 5 } },
+  plague: { name: 'Plague cloak', blurb: 'Rotten herbs and a beaked hood. Foes who stand close breathe its miasma and sicken.', fx: 'plague', plague: { r: 96, dps: 3.2 } },
+  glass: { name: 'Glass cloak', blurb: 'Thin as a soap bubble. It hits a third harder, and breaks a quarter easier.', fx: 'glass', dealMul: 1.32, dmgMul: 1.25 },
+  phoenix: { name: 'Phoenix cloak', blurb: 'Once a fight, a blow that would knock it out instead burns it back to its feet with two hearts, scorching everyone close.', fx: 'phoenix', phoenix: { hp: 60, r: 130, dmg: 18 } },
+  vampire: { name: 'Vampire cloak', blurb: 'High-collared and blood-lined. It drinks back an eighth of every hurt it deals.', fx: 'vampire', lifesteal: 0.125 },
+  wolf: { name: 'Wolf pelt', blurb: 'The more it bleeds, the wilder it gets: at its last heart it hits half again as hard and runs faster.', fx: 'wolf', fury: { dmg: 0.5, speed: 0.14 } },
+  shell: { name: 'Snail shell', blurb: 'A coiled shell on its back. Standing still for a moment hardens it, halving every hurt until it moves.', fx: 'shell', shell: { after: 0.7, mul: 0.5 }, speedMul: 0.96 },
+  dice: { name: 'Gambler\'s cloak', blurb: 'Lined with knucklebone dice. Every hit it lands is a roll: sometimes triple, sometimes half.', fx: 'dice', dice: { high: 3, low: 0.5 } },
+  storm: { name: 'Storm cloak', blurb: 'Crackles like the air before rain. Every fourth hit it lands calls lightning down on the foe.', fx: 'storm', storm: { every: 4, dmg: 14 } },
+  ghost: { name: 'Ghost cloak', blurb: 'Half there. It drifts through other bodies and stone walls as if they were mist, and moves a little faster.', fx: 'ghost', ghost: true, speedMul: 1.05 },
+  echo: { name: 'Echo cloak', blurb: 'Whispers its spells back to it. Spells charge faster and come back from cooldown in half the time.', fx: 'echo', spellCd: 0.5, castMul: 0.75 },
+  lodestone: { name: 'Lodestone cloak', blurb: 'Iron-weighted and humming. Foes nearby are dragged slowly toward it, whether they like it or not.', fx: 'lodestone', lodestone: { r: 300, pull: 46 } },
+  hoarfrost: { name: 'Hoarfrost cloak', blurb: 'Rimed with frost. Anyone who strikes it with a weapon is chilled and slowed for a moment.', fx: 'hoarfrost', hoarfrost: { slow: 0.62, dur: 1.6 } },
+  banner: { name: 'Herald\'s banner', blurb: 'A war banner on its back. Allies close by hit harder and refill spirit faster. Worth little alone.', fx: 'banner', banner: { r: 280, dmg: 0.18, spirit: 1.4 } },
+  oak: { name: 'Oak cloak', blurb: 'Bark and roots. Nothing slows, roots, chains or staggers it for long, but it walks a little heavier.', fx: 'oak', oak: true, stunMul: 0.25, speedMul: 0.95 },
+  candle: { name: 'Candle cloak', blurb: 'Dripping with lit wax. It burns brighter as the fight wears on, hitting harder every few seconds.', fx: 'candle', candle: { per: 0.012, every: 1, max: 0.45 } },
+  martyr: { name: 'Martyr cloak', blurb: 'Stitched with prayers. When it is knocked out it bursts, tearing into every foe close by.', fx: 'martyr', martyr: { r: 160, dmg: 46 } },
+  void: { name: 'Void cloak', blurb: 'Stars swim in its folds. Spells cost no spirit at all, but every cast takes a bite of its health instead.', fx: 'void', bloodCast: 0.45 },
   none: { name: 'No cloak', blurb: '', hidden: true },
 };
 
@@ -301,8 +445,19 @@ export const ARENAS = [
 export const XP = { round: 1, practice: 25, practiceWin: 25, online: 50, onlineWin: 50, ranked: 90, rankedWin: 160, rankedStreak: 30, rankedStreakMax: 5 };
 // Every XP gain is multiplied by this before it is added.
 export const XP_MULT = 1.3;
+// Levels stop at MAX_LEVEL for now. A save found above it is set back to
+// RESET_LEVEL (unlocks past the cap wait for a later season).
+export const MAX_LEVEL = 75;
+export const RESET_LEVEL = 65;
 export const levelXp = (l) => 50 * (l - 1) * l; // total XP needed to reach level l
-export const levelFor = (xp) => { let l = 1; while (xp >= levelXp(l + 1)) l++; return l; };
+export const levelFor = (xp) => { let l = 1; while (l < MAX_LEVEL && xp >= levelXp(l + 1)) l++; return l; };
+// The XP a save may hold: above the cap it drops back to RESET_LEVEL, and it
+// never climbs past the start of MAX_LEVEL.
+export function cappedXp(xp) {
+  xp = Math.max(0, Number(xp) || 0);
+  if (xp > levelXp(MAX_LEVEL + 1) - 1) return levelXp(RESET_LEVEL);
+  return Math.min(xp, levelXp(MAX_LEVEL));
+}
 export const STARTER = {
   weapon: ['sword', 'dagger'], spell: ['blast', 'dash'], cloak: ['moth', 'bell'],
   kind: ['lamb', 'fox'], horns: ['curl', 'nub', 'none'], ears: ['floppy', 'perky', 'tuft'], eyes: ['round', 'sleepy'], mark: ['moon', 'none'],
@@ -339,6 +494,41 @@ export const UNLOCKS = [
   { level: 47, items: [['spell', 'cage']] },
   { level: 49, items: [['weapon', 'maul']] },
   { level: 50, items: [['spell', 'pact']] },
+  { level: 51, items: [['cloak', 'mirror']] },
+  { level: 52, items: [['weapon', 'cleaver']] },
+  { level: 53, items: [['cloak', 'hourglass']] },
+  { level: 54, items: [['spell', 'blink']] },
+  { level: 55, items: [['cloak', 'wisp']] },
+  { level: 56, items: [['weapon', 'harpoon']] },
+  { level: 57, items: [['cloak', 'plague']] },
+  { level: 58, items: [['cloak', 'glass']] },
+  { level: 59, items: [['cloak', 'phoenix']] },
+  { level: 60, items: [['weapon', 'censer']] },
+  { level: 61, items: [['cloak', 'vampire']] },
+  { level: 62, items: [['spell', 'meteor']] },
+  { level: 63, items: [['cloak', 'wolf']] },
+  { level: 64, items: [['weapon', 'sling']] },
+  { level: 65, items: [['cloak', 'shell']] },
+  { level: 66, items: [['cloak', 'dice']] },
+  { level: 67, items: [['cloak', 'storm']] },
+  { level: 68, items: [['weapon', 'gong']] },
+  { level: 69, items: [['cloak', 'ghost']] },
+  { level: 70, items: [['spell', 'link']] },
+  { level: 71, items: [['cloak', 'echo']] },
+  { level: 72, items: [['weapon', 'stormlance']] },
+  { level: 73, items: [['cloak', 'lodestone']] },
+  { level: 74, items: [['cloak', 'hoarfrost']] },
+  { level: 75, items: [['cloak', 'banner']] },
+  { level: 76, items: [['weapon', 'fangs']] },
+  { level: 77, items: [['cloak', 'oak']] },
+  { level: 78, items: [['spell', 'ward']] },
+  { level: 80, items: [['weapon', 'crescent']] },
+  { level: 81, items: [['cloak', 'candle']] },
+  { level: 84, items: [['weapon', 'coffin']] },
+  { level: 85, items: [['cloak', 'martyr']] },
+  { level: 86, items: [['spell', 'gale']] },
+  { level: 88, items: [['weapon', 'kusari']] },
+  { level: 90, items: [['cloak', 'void']] },
 ];
 // The level an item unlocks at (1 for starter items).
 export function unlockLevel(kind, id) {

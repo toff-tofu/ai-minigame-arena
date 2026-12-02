@@ -2,6 +2,7 @@
 // movement, but turn no faster than a mind can.
 
 import { BODY_R, ARENA_R } from './constants.js';
+import { fieldNorm } from './field.js';
 import { angleDiff, foeOf } from './sim.js';
 
 export const PARTNERS = {
@@ -46,11 +47,12 @@ export const PARTNERS = {
 export const PARTNER_ORDER = ['straw', 'wander', 'brawler', 'hexer', 'volley', 'mirror'];
 
 function steerHome(world, f, mx, my, margin = 110) {
-  const d = Math.hypot(f.x, f.y);
+  const n = world.room ? Math.hypot(f.x, f.y) : fieldNorm(world, f.x, f.y);
+  const d = Math.hypot(f.x, f.y) || 1;
   const edge = Math.min(ARENA_R, world.borderR);
   margin = Math.min(margin, edge * 0.6);
-  if (d > edge - margin) {
-    const k = (d - (edge - margin)) / margin;
+  if (n > edge - margin) {
+    const k = (n - (edge - margin)) / margin;
     mx -= f.x / d * k * 1.4;
     my -= f.y / d * k * 1.4;
   }

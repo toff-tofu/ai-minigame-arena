@@ -9,12 +9,15 @@ import { Fx } from './fx.js';
 import { AIR_KINDS, drawArcanaGround, drawCastTelegraph, drawArcanaItem, drawArcanaOver, cageThorns, arcanaEvent, drawConeEffect } from './arcana-art.js';
 import { play } from '../audio.js';
 import { makeRng } from '../sim/rng.js';
+import { fieldFor, shapeNorm, shapePoints, trapPhase } from '../sim/field.js';
+import { paintTerrain, paintDetails } from './terrain.js';
 
 const FLOOR_HALF = 700; // world units covered by the floor canvas, each way
 const FLOOR_SCALE = 1.25; // floor canvas pixels per world unit
 const TAU = Math.PI * 2;
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const easeOut = (k) => 1 - (1 - k) * (1 - k);
+const smoothFall = (k) => (k < 0.7 ? 0 : ((k - 0.7) / 0.3) ** 2);
 function lerpAngle(a, b, k) {
   let d = (b - a) % TAU;
   if (d > Math.PI) d -= TAU;
@@ -61,6 +64,8 @@ const scenes = new Map();
 function buildScene(id = 'grove') {
   const T = THEMES[id] || THEMES.grove;
   if (scenes.has(id)) return scenes.get(id);
+  const field = fieldFor(id);
+  const shape = field?.shape || null;
   const rng = makeRng(1337);
   const size = Math.round(FLOOR_HALF * 2 * FLOOR_SCALE);
   const floor = document.createElement('canvas');
@@ -68,98 +73,46 @@ function buildScene(id = 'grove') {
   const g = floor.getContext('2d');
   const W = (v) => (v + FLOOR_HALF) * FLOOR_SCALE; // world -> floor px
   const S = (v) => v * FLOOR_SCALE;
+  const norm = (x, y) => shapeNorm(shape, x, y);
+  // Play area factor: solid inside the clearing, fading out past its edge.
+  const inside = (x, y) => clamp(1 - (norm(x, y) - (EDGE_R - 10)) / 150, 0, 1) ** 1.4;
+  const outline = (r, steps = 160) => {
+    const pts = shapePoints(shape, r, steps);
+    g.beginPath();
+    pts.forEach(([x, y], i) => (i ? g.lineTo(W(x), W(y)) : g.moveTo(W(x), W(y))));
+    g.closePath();
+  };
 
   g.fillStyle = '#17121c';
   g.fillRect(0, 0, size, size);
-  const base = g.createRadialGradient(W(0), W(0), S(40), W(0), W(0), S(EDGE_R + 30));
-  base.addColorStop(0, T.floor[0]);
-  base.addColorStop(0.75, T.floor[1]);
-  base.addColorStop(1, T.floor[2]);
-  g.fillStyle = base;
-  g.beginPath(); g.arc(W(0), W(0), S(EDGE_R + 26), 0, TAU); g.fill();
+  paintTerrain(g, size, FLOOR_HALF, FLOOR_SCALE, { id, seed: 11 + id.length * 7, inside, res: 0.5 });
+  paintDetails(g, W, S, id, makeRng(91), inside, EDGE_R + 10);
+
+  // Slowing ground (mud, brambles, slush) belongs to the arena's layout.
+  for (const tr of field?.traps || []) {
+    if (tr.type !== 'mire') continue;
+    paintMire(g, W, S, tr, rng);
+  }
+  // A worn trench where the trees (or walls) stop you, following the shape.
   g.save();
-  g.beginPath(); g.arc(W(0), W(0), S(EDGE_R + 26), 0, TAU); g.clip();
-  if (T.tiles) {
-    // Worn flagstones, each a little different.
-    for (let y = -EDGE_R - 40; y < EDGE_R + 40; y += 46) {
-      const off = ((y / 46) & 1) * 23;
-      for (let x = -EDGE_R - 60 + off; x < EDGE_R + 60; x += 46) {
-        const w = rng.range(40, 45), h = rng.range(40, 44);
-        g.fillStyle = mix(T.flat, '#1a1420', rng.range(0.35, 0.6));
-        g.beginPath(); g.roundRect(W(x), W(y), S(w), S(h), S(3)); g.fill();
-        g.fillStyle = 'rgba(255,240,230,0.04)';
-        g.fillRect(W(x + 2), W(y + 2), S(w - 6), S(3));
-      }
-    }
-  }
-  for (let i = 0; i < 70; i++) {
-    const a = rng.range(0, TAU), r = Math.sqrt(rng.next()) * EDGE_R;
-    g.fillStyle = rng.chance(0.5) ? T.patch[0] : T.patch[1];
-    g.beginPath(); g.ellipse(W(Math.cos(a) * r), W(Math.sin(a) * r), S(rng.range(18, 60)), S(rng.range(12, 40)), rng.range(0, 3), 0, TAU); g.fill();
-  }
-  for (let i = 0; i < 5000; i++) {
-    const a = rng.range(0, TAU), r = Math.sqrt(rng.next()) * (EDGE_R + 20);
-    g.fillStyle = rng.chance(0.55) ? T.speck[0] : T.speck[1];
-    g.fillRect(W(Math.cos(a) * r), W(Math.sin(a) * r), S(rng.range(1, 2.6)), S(rng.range(1, 2.6)));
-  }
-  if (T.pools) {
-    for (let i = 0; i < 12; i++) {
-      const a = rng.range(0, TAU), r = rng.range(200, EDGE_R - 30);
-      const x = W(Math.cos(a) * r), y = W(Math.sin(a) * r), rx = S(rng.range(26, 60)), ry = rx * rng.range(0.5, 0.75);
-      g.fillStyle = '#16201a';
-      g.beginPath(); g.ellipse(x, y, rx + S(3), ry + S(3), 0, 0, TAU); g.fill();
-      g.fillStyle = '#23342c';
-      g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, TAU); g.fill();
-      g.strokeStyle = 'rgba(200,240,190,0.22)'; g.lineWidth = S(1.5);
-      g.beginPath(); g.ellipse(x - rx * 0.2, y - ry * 0.3, rx * 0.5, ry * 0.25, 0, Math.PI * 1.1, Math.PI * 1.8); g.stroke();
-    }
-  }
-  if (T.snow) {
-    for (let i = 0; i < 40; i++) {
-      const a = rng.range(0, TAU), r = Math.sqrt(rng.next()) * EDGE_R;
-      g.fillStyle = 'rgba(235,244,250,0.14)';
-      g.beginPath(); g.ellipse(W(Math.cos(a) * r), W(Math.sin(a) * r), S(rng.range(20, 70)), S(rng.range(8, 22)), rng.range(-0.3, 0.3), 0, TAU); g.fill();
-    }
-  }
-  if (T.cracks) {
-    // Glowing seams in the ash.
-    g.lineCap = 'round';
-    for (let i = 0; i < 26; i++) {
-      let a = rng.range(0, TAU), r = rng.range(60, EDGE_R - 20);
-      let x = Math.cos(a) * r, y = Math.sin(a) * r;
-      g.beginPath(); g.moveTo(W(x), W(y));
-      for (let k = 0; k < 6; k++) { a += rng.range(-0.9, 0.9); x += Math.cos(a) * rng.range(12, 28); y += Math.sin(a) * rng.range(12, 28); g.lineTo(W(x), W(y)); }
-      g.strokeStyle = 'rgba(255,120,50,0.18)'; g.lineWidth = S(7); g.stroke();
-      g.strokeStyle = 'rgba(255,170,80,0.55)'; g.lineWidth = S(1.8); g.stroke();
-    }
-  }
-  // Flat stones.
-  for (let i = 0; i < 26; i++) {
-    const a = rng.range(0, TAU), r = rng.range(90, EDGE_R - 20);
-    const x = W(Math.cos(a) * r), y = W(Math.sin(a) * r), rx = S(rng.range(8, 20)), ry = rx * rng.range(0.6, 0.9);
-    g.fillStyle = 'rgba(20,16,26,0.45)';
-    g.beginPath(); g.ellipse(x + S(2), y + S(3), rx, ry, 0, 0, TAU); g.fill();
-    g.fillStyle = T.flat;
-    g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, TAU); g.fill();
-    g.fillStyle = 'rgba(255,240,220,0.1)';
-    g.beginPath(); g.ellipse(x - rx * 0.2, y - ry * 0.25, rx * 0.6, ry * 0.45, 0, 0, TAU); g.fill();
-  }
+  outline(EDGE_R + 4);
+  g.strokeStyle = 'rgba(14,9,18,0.55)'; g.lineWidth = S(16); g.stroke();
+  g.strokeStyle = 'rgba(14,9,18,0.35)'; g.lineWidth = S(34); g.stroke();
   g.restore();
-  // Carved ritual ring where the fight starts.
-  g.strokeStyle = 'rgba(214,200,180,0.22)';
+  // Carved ritual ring where the fight starts, in the clearing's own shape.
+  g.strokeStyle = 'rgba(214,200,180,0.2)';
   g.lineWidth = S(9);
-  g.beginPath(); g.arc(W(0), W(0), S(ARENA_R - 4), 0, TAU); g.stroke();
+  outline(ARENA_R - 4); g.stroke();
   g.strokeStyle = 'rgba(20,14,24,0.45)';
   g.lineWidth = S(2);
-  g.beginPath(); g.arc(W(0), W(0), S(ARENA_R - 10), 0, TAU); g.stroke();
-  g.beginPath(); g.arc(W(0), W(0), S(ARENA_R + 2), 0, TAU); g.stroke();
+  outline(ARENA_R - 10); g.stroke();
+  outline(ARENA_R + 2); g.stroke();
   g.strokeStyle = 'rgba(30,20,34,0.6)';
   g.lineWidth = S(2.2);
   g.lineCap = 'round';
-  for (let i = 0; i < 40; i++) {
-    const a = (i / 40) * TAU;
-    const cx = Math.cos(a) * (ARENA_R - 4), cy = Math.sin(a) * (ARENA_R - 4);
-    const t = a + Math.PI / 2;
+  const runeAt = shapePoints(shape, ARENA_R - 4, 40);
+  runeAt.forEach(([cx, cy], i) => {
+    const a = Math.atan2(cy, cx), t = a + Math.PI / 2;
     const ux = Math.cos(t), uy = Math.sin(t), vx = Math.cos(a), vy = Math.sin(a);
     g.beginPath();
     const k = i % 4;
@@ -168,8 +121,8 @@ function buildScene(id = 'grove') {
     if (k === 1) { g.moveTo(W(cx - ux * 4), W(cy - uy * 4)); g.lineTo(W(cx + vx * 3.5), W(cy + vy * 3.5)); }
     if (k === 2) { g.moveTo(W(cx + ux * 4), W(cy + uy * 4)); g.lineTo(W(cx - vx * 3.5), W(cy - vy * 3.5)); }
     g.stroke();
-  }
-  g.strokeStyle = 'rgba(214,200,180,0.13)';
+  });
+  g.strokeStyle = 'rgba(214,200,180,0.12)';
   g.lineWidth = S(5);
   g.beginPath();
   for (let i = 0; i <= 7; i++) {
@@ -179,27 +132,34 @@ function buildScene(id = 'grove') {
   }
   g.stroke();
   g.beginPath(); g.arc(W(0), W(0), S(170), 0, TAU); g.stroke();
-  g.fillStyle = 'rgba(214,200,180,0.07)';
+  g.fillStyle = 'rgba(214,200,180,0.06)';
   g.beginPath(); g.arc(W(0), W(0), S(46), 0, TAU); g.fill();
-  const edge = g.createRadialGradient(W(0), W(0), S(EDGE_R - 60), W(0), W(0), S(EDGE_R + 40));
-  edge.addColorStop(0, 'rgba(18,13,22,0)');
-  edge.addColorStop(1, 'rgba(18,13,22,0.75)');
-  g.fillStyle = edge;
-  g.beginPath(); g.arc(W(0), W(0), S(EDGE_R + 60), 0, TAU); g.fill();
+  // Pillars leave a ring of shadow and rubble at their feet.
+  for (const p of field?.pillars || []) {
+    const gr = g.createRadialGradient(W(p.x + 8), W(p.y + 10), S(p.r * 0.6), W(p.x + 8), W(p.y + 10), S(p.r * 2.2));
+    gr.addColorStop(0, 'rgba(12,8,16,0.55)'); gr.addColorStop(1, 'rgba(12,8,16,0)');
+    g.fillStyle = gr; g.beginPath(); g.arc(W(p.x + 8), W(p.y + 10), S(p.r * 2.2), 0, TAU); g.fill();
+    for (let i = 0; i < 6; i++) {
+      const a = rng.range(0, TAU), r = p.r + rng.range(4, 18);
+      g.fillStyle = mix(T.stone[1], '#1a1420', 0.3);
+      g.beginPath(); g.ellipse(W(p.x + Math.cos(a) * r), W(p.y + Math.sin(a) * r), S(rng.range(2, 4.5)), S(rng.range(1.5, 3)), rng.range(0, 3), 0, TAU); g.fill();
+    }
+  }
 
-  // Props, placed once.
+  // Props, placed once, following the clearing's outline.
   const P = T.props;
   const props = [];
+  const onEdge = (r0, r1, a) => { const n = shapeNorm(shape, Math.cos(a), Math.sin(a)) || 1; const r = rng.range(r0, r1) / n; return [Math.cos(a) * r, Math.sin(a) * r]; };
   const nCandles = 14;
   for (let i = 0; i < nCandles; i++) {
     const a = (i / nCandles) * TAU + 0.11;
-    const r = ARENA_R + 18;
+    const n = shapeNorm(shape, Math.cos(a), Math.sin(a)) || 1, r = (ARENA_R + 18) / n;
     props.push({ kind: 'candle', x: Math.cos(a) * r, y: Math.sin(a) * r, h: rng.range(9, 15), phase: rng.range(0, 10) });
   }
   const ring = (n, kind, r0, r1, extra = () => ({}), a0 = 0, a1 = TAU) => {
     for (let i = 0; i < (n || 0); i++) {
-      const a = rng.range(a0, a1), r = rng.range(r0, r1);
-      props.push({ kind, x: Math.cos(a) * r, y: Math.sin(a) * r, seed: rng.seed(), ...extra() });
+      const [x, y] = onEdge(r0, r1, rng.range(a0, a1));
+      props.push({ kind, x, y, seed: rng.seed(), ...extra() });
     }
   };
   ring(P.stone, 'stone', EDGE_R - 6, EDGE_R + 18, () => ({ h: rng.range(34, 58), w: rng.range(18, 26), rune: rng.chance(0.5) }));
@@ -214,12 +174,52 @@ function buildScene(id = 'grove') {
   ring(P.reed, 'reed', ARENA_R - 10, EDGE_R + 30, () => ({ s: rng.range(0.8, 1.4), lean: rng.range(-0.3, 0.3) }));
   for (let i = 0; i < (P.tuft || 0); i++) {
     const a = rng.range(0, TAU), r = Math.sqrt(rng.next()) * (EDGE_R + 10);
+    const x = Math.cos(a) * r, y = Math.sin(a) * r;
+    if (norm(x, y) > EDGE_R + 10) continue;
     if (r < 190 && rng.chance(0.7)) continue;
-    props.push({ kind: 'tuft', x: Math.cos(a) * r, y: Math.sin(a) * r, s: rng.range(0.7, 1.3), lean: rng.range(-0.3, 0.3) });
+    props.push({ kind: 'tuft', x, y, s: rng.range(0.7, 1.3), lean: rng.range(-0.3, 0.3) });
   }
-  const scene = { floor, props, theme: T, id };
+  for (const p of field?.pillars || []) props.push({ kind: 'pillar', x: p.x, y: p.y, r: p.r, seed: rng.seed(), h: p.r * 3.2 + rng.range(0, 20) });
+  const scene = { floor, props, theme: T, id, field };
   scenes.set(id, scene);
   return scene;
+}
+
+// Mud, brambles and slush painted into the floor where a mire trap sits.
+function paintMire(g, W, S, tr, rng) {
+  const look = tr.look;
+  g.save();
+  g.translate(W(tr.x), W(tr.y));
+  const rx = S(tr.rx), ry = S(tr.ry);
+  if (look === 'mud') {
+    const gr = g.createRadialGradient(0, 0, 0, 0, 0, rx);
+    gr.addColorStop(0, '#1c1a12'); gr.addColorStop(0.7, '#2a2618'); gr.addColorStop(1, 'rgba(42,38,24,0)');
+    g.fillStyle = gr; g.scale(1, ry / rx); g.beginPath(); g.arc(0, 0, rx * 1.1, 0, TAU); g.fill(); g.scale(1, rx / ry);
+    g.strokeStyle = 'rgba(200,220,170,0.22)'; g.lineWidth = S(1.4);
+    for (let i = 0; i < 4; i++) { g.beginPath(); g.ellipse(rng.range(-rx, rx) * 0.5, rng.range(-ry, ry) * 0.5, S(rng.range(5, 12)), S(rng.range(2, 5)), 0, Math.PI * 1.1, Math.PI * 1.9); g.stroke(); }
+    for (let i = 0; i < 10; i++) { g.fillStyle = 'rgba(120,140,70,0.5)'; g.beginPath(); g.arc(rng.range(-rx, rx) * 0.7, rng.range(-ry, ry) * 0.7, S(rng.range(1, 2.4)), 0, TAU); g.fill(); }
+  } else if (look === 'slush') {
+    const gr = g.createRadialGradient(0, 0, 0, 0, 0, rx);
+    gr.addColorStop(0, 'rgba(120,150,175,0.75)'); gr.addColorStop(1, 'rgba(120,150,175,0)');
+    g.fillStyle = gr; g.scale(1, ry / rx); g.beginPath(); g.arc(0, 0, rx, 0, TAU); g.fill(); g.scale(1, rx / ry);
+    g.fillStyle = 'rgba(230,240,248,0.5)';
+    for (let i = 0; i < 18; i++) { g.beginPath(); g.ellipse(rng.range(-rx, rx) * 0.6, rng.range(-ry, ry) * 0.6, S(rng.range(2, 5)), S(rng.range(1, 2.5)), rng.range(0, 3), 0, TAU); g.fill(); }
+  } else {
+    // Brambles: a tangle of thorny stems over a dark patch.
+    g.fillStyle = 'rgba(20,26,18,0.45)'; g.beginPath(); g.ellipse(0, 0, rx, ry, 0, 0, TAU); g.fill();
+    g.lineCap = 'round';
+    for (let i = 0; i < 26; i++) {
+      const a = rng.range(0, TAU), r = rng.range(0, 0.8);
+      let x = Math.cos(a) * rx * r, y = Math.sin(a) * ry * r, h = rng.range(0, TAU);
+      g.strokeStyle = rng.chance(0.5) ? '#3a2a20' : '#4a3a24'; g.lineWidth = S(rng.range(1.4, 2.4));
+      g.beginPath(); g.moveTo(x, y);
+      for (let k = 0; k < 4; k++) { h += rng.range(-1, 1); x += Math.cos(h) * S(8); y += Math.sin(h) * S(5); g.lineTo(x, y); }
+      g.stroke();
+      g.fillStyle = '#c8b89a'; g.beginPath(); g.arc(x, y, S(0.9), 0, TAU); g.fill();
+    }
+    for (let i = 0; i < 6; i++) { g.fillStyle = 'rgba(160,40,60,0.8)'; g.beginPath(); g.arc(rng.range(-rx, rx) * 0.6, rng.range(-ry, ry) * 0.6, S(1.6), 0, TAU); g.fill(); }
+  }
+  g.restore();
 }
 
 // ---------------------------------------------------------------- arena view
@@ -431,6 +431,7 @@ export class Arena {
         }
         case 'mend': {
           fx.ring(e.x, e.y, 8, 54, 0.5, '#9fe8a4', 3);
+          if (e.r) fx.ring(e.x, e.y, 30, e.r, 0.6, alpha('#9fe8a4', 0.6), 2);
           for (let i = 0; i < 3; i++) fx.wisp(e.x + (Math.random() - 0.5) * 30, e.y + (Math.random() - 0.5) * 20, '#9fe8a4');
           if (e.amount > 0.5) fx.label(e.x, e.y, `+${Math.round(e.amount)}`, '#9fe8a4');
           snd('mend', { pan });
@@ -439,6 +440,19 @@ export class Arena {
         case 'dash':
           fx.dust(e.x, e.y, 6, 8, '#9c9483', 8);
           snd('dash', { pan });
+          break;
+        case 'trapSpikes':
+          fx.dust(e.x, e.y, 6, e.r, '#8f8a7c', 8);
+          snd('clang', { pan, gap: 0.05 });
+          break;
+        case 'trapDrop':
+          if (e.look === 'icicle') { fx.chunks(e.x, e.y, 10, '#d8f0ff'); fx.ring(e.x, e.y, 6, e.r, 0.3, '#d8f0ff', 3); snd('clang', { pan }); }
+          else { fx.ring(e.x, e.y, 6, e.r, 0.35, '#c6f07a', 3); fx.sparks(e.x, e.y, 6, 0, -1, 10, '#9fbf5a', 180); snd('pop', { pan }); }
+          fx.shake(0.15 * shk);
+          break;
+        case 'trapVent':
+          for (let i = 0; i < 5; i++) fx.embers(e.x + (e.x2 - e.x) * i / 5, e.y + (e.y2 - e.y) * i / 5, 2, '#ff8a3a');
+          snd('blast', { pan, gap: 0.1 });
           break;
         case 'clang':
           fx.sparks(e.x, e.y, 30, 0, -1, 12, CANDLE, 360);
@@ -673,6 +687,7 @@ export class Arena {
     ctx.globalCompositeOperation = 'source-over';
 
     this.drawRingGround(ctx);
+    this.drawFieldTraps(ctx, w);
     this.drawGroundMarks(ctx, w);
     // Shadows.
     for (const f of w.fighters) {
@@ -697,13 +712,15 @@ export class Arena {
       }
     }
     if (w.borderR < ARENA_R - 2) {
+      const shape = w.shape ?? this.scene.field?.shape ?? null;
       const n = Math.max(24, Math.round((TAU * w.borderR) / 30));
       for (let i = 0; i < n; i++) {
         const a = (i / n) * TAU + w.borderR * 0.002;
-        const r = w.borderR + 10;
-        items.push({ y: Math.sin(a) * r, thorn: { x: Math.cos(a) * r, y: Math.sin(a) * r, h: 16 + ((i * 7919) % 13), i } });
+        const k = (w.borderR + 10) / (shapeNorm(shape, Math.cos(a), Math.sin(a)) || 1);
+        items.push({ y: Math.sin(a) * k, thorn: { x: Math.cos(a) * k, y: Math.sin(a) * k, h: 16 + ((i * 7919) % 13), i } });
       }
     }
+    for (const tr of w.fieldTraps || []) if (tr.type === 'spikes' || tr.type === 'drop') items.push({ y: tr.y, trap: tr });
     for (const sh of w.shots || []) items.push({ y: sh.y, shot: sh });
     for (const a of w.arcana || []) if (AIR_KINDS.has(a.kind)) items.push({ y: a.y, arc: a });
     items.push(...cageThorns(w));
@@ -717,6 +734,7 @@ export class Arena {
       else if (it.f) this.drawFighter(ctx, it.f, it.i);
       else if (it.block) this.drawWallBlock(ctx, it.block);
       else if (it.thorn) this.drawThorn(ctx, it.thorn);
+      else if (it.trap) this.drawTrapStanding(ctx, it.trap, w);
       else this.drawProp(ctx, it.p, w);
     }
 
@@ -751,29 +769,128 @@ export class Arena {
   drawRingGround(ctx) {
     const r = this.world.borderR;
     if (r >= ARENA_R - 1) return;
+    const shape = this.world.shape ?? this.scene.field?.shape ?? null;
+    const path = (rr) => {
+      const pts = shapePoints(shape, Math.max(0.1, rr), 96);
+      ctx.beginPath();
+      pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.closePath();
+    };
     ctx.save();
     ctx.beginPath();
     ctx.rect(-FLOOR_HALF * 2, -FLOOR_HALF * 2, FLOOR_HALF * 4, FLOOR_HALF * 4);
-    ctx.arc(0, 0, Math.max(0.1, r), 0, TAU, true);
+    const pts = shapePoints(shape, Math.max(0.1, r), 96);
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = pts.length - 1; i >= 0; i--) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
     ctx.fillStyle = 'rgba(16,8,18,0.66)';
     ctx.fill('evenodd');
     // Soft inner edge.
-    const g = ctx.createRadialGradient(0, 0, Math.max(0, r - 40), 0, 0, r + 4);
-    g.addColorStop(0, 'rgba(16,8,18,0)');
-    g.addColorStop(1, 'rgba(16,8,18,0.45)');
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(0, 0, r + 4, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(16,8,18,0.3)';
+    for (const [d, lw] of [[6, 14], [16, 22]]) { ctx.lineWidth = lw; path(r - d); ctx.stroke(); }
     ctx.globalCompositeOperation = 'lighter';
     ctx.strokeStyle = alpha(BLOOD, 0.75);
     ctx.lineWidth = 3;
     ctx.setLineDash([18, 10]);
     ctx.lineDashOffset = -this.time * 30;
-    ctx.beginPath(); ctx.arc(0, 0, Math.max(0.1, r), 0, TAU); ctx.stroke();
+    path(r); ctx.stroke();
     ctx.setLineDash([]);
     ctx.strokeStyle = alpha(BLOOD, 0.25);
     ctx.lineWidth = 12;
-    ctx.beginPath(); ctx.arc(0, 0, Math.max(0.1, r + 2), 0, TAU); ctx.stroke();
+    path(r + 2); ctx.stroke();
     ctx.restore();
+  }
+
+  // Beat traps on the ground: grates, vents and the red warning before they fire.
+  drawFieldTraps(ctx, w) {
+    const list = w.fieldTraps;
+    if (!list?.length) return;
+    const time = w.time || 0;
+    const T = this.scene.theme;
+    for (const tr of list) {
+      if (tr.type === 'mire') continue;
+      const st = trapPhase(tr, time);
+      ctx.save();
+      ctx.translate(tr.x, tr.y);
+      if (tr.type === 'spikes') {
+        const thorns = tr.look === 'thorns';
+        // The plate: iron grate (or a ring of roots) with holes.
+        ctx.fillStyle = thorns ? 'rgba(30,24,18,0.75)' : mix(T.stone[1], '#14101a', 0.45);
+        ctx.beginPath(); ctx.arc(0, 0, tr.r, 0, TAU); ctx.fill();
+        ctx.strokeStyle = thorns ? '#3a2a20' : mix(T.stone[2], '#14101a', 0.3); ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(0, 0, tr.r - 1.5, 0, TAU); ctx.stroke();
+        ctx.fillStyle = 'rgba(8,4,10,0.85)';
+        for (let i = 0; i < 12; i++) { const a = i / 12 * TAU + (i % 2) * 0.2, rr = i % 2 ? tr.r * 0.62 : tr.r * 0.32; ctx.beginPath(); ctx.arc(Math.cos(a) * rr, Math.sin(a) * rr, 3, 0, TAU); ctx.fill(); }
+      } else if (tr.type === 'vent') {
+        // A cracked fissure that breathes fire along a line.
+        ctx.rotate(tr.ang);
+        ctx.fillStyle = 'rgba(10,4,4,0.8)';
+        ctx.beginPath(); ctx.ellipse(0, 0, 18, 10, 0, 0, TAU); ctx.fill();
+        ctx.strokeStyle = alpha('#ff7a2a', 0.5 + 0.3 * Math.sin(this.time * 6)); ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(-4, 2); ctx.lineTo(6, -2); ctx.lineTo(15, 1); ctx.stroke();
+      } else if (tr.type === 'drop' && tr.look === 'bubble') {
+        ctx.fillStyle = 'rgba(20,28,22,0.5)';
+        ctx.beginPath(); ctx.ellipse(0, 0, tr.r * 0.8, tr.r * 0.6, 0, 0, TAU); ctx.fill();
+      }
+      // The warning: a red mark that fills as the moment nears.
+      if (st.warn || st.up) {
+        const k = st.up ? 1 : st.k;
+        if (tr.type === 'vent') {
+          ctx.fillStyle = alpha(BLOOD, 0.12 + 0.25 * k);
+          ctx.fillRect(0, -24, tr.len, 48);
+          ctx.strokeStyle = alpha(BLOOD, 0.5 + 0.4 * k); ctx.lineWidth = 2; ctx.setLineDash([10, 6]);
+          ctx.strokeRect(0, -24, tr.len, 48); ctx.setLineDash([]);
+          if (st.up) {
+            ctx.globalCompositeOperation = 'lighter';
+            const g = ctx.createLinearGradient(0, 0, tr.len, 0);
+            g.addColorStop(0, alpha('#fff0c0', 0.9)); g.addColorStop(0.4, alpha('#ff8a3a', 0.7)); g.addColorStop(1, alpha('#c4263d', 0));
+            ctx.fillStyle = g;
+            ctx.beginPath(); ctx.moveTo(0, -10); ctx.quadraticCurveTo(tr.len * 0.5, -26 - Math.sin(this.time * 20) * 6, tr.len, 0); ctx.quadraticCurveTo(tr.len * 0.5, 26 + Math.sin(this.time * 17) * 6, 0, 10); ctx.closePath(); ctx.fill();
+          }
+        } else {
+          const r = tr.r;
+          ctx.fillStyle = alpha(BLOOD, 0.1 + 0.25 * k);
+          ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
+          ctx.strokeStyle = alpha(BLOOD, 0.55 + 0.4 * k); ctx.lineWidth = 2.4;
+          ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.stroke();
+          ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, 0, r * (1 - k * 0.85), 0, TAU); ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+  }
+
+  // Spikes standing up, an icicle about to fall, bubbles about to burst.
+  drawTrapStanding(ctx, tr, w) {
+    const st = trapPhase(tr, w.time || 0);
+    const z = this.cam.zoom;
+    if (tr.type === 'spikes' && st.up) {
+      const thorns = tr.look === 'thorns';
+      for (let i = 0; i < 12; i++) {
+        const a = i / 12 * TAU + (i % 2) * 0.2, rr = i % 2 ? tr.r * 0.62 : tr.r * 0.32;
+        const [x, y] = this.project(tr.x + Math.cos(a) * rr, tr.y + Math.sin(a) * rr, 0);
+        const h = (thorns ? 22 : 26) * z;
+        ctx.fillStyle = thorns ? '#4a3a24' : '#c8c0b0'; ctx.strokeStyle = INK; ctx.lineWidth = 1.4 * z;
+        ctx.beginPath(); ctx.moveTo(x - 3.4 * z, y); ctx.lineTo(x, y - h); ctx.lineTo(x + 3.4 * z, y); ctx.closePath(); ctx.fill(); ctx.stroke();
+      }
+    } else if (tr.type === 'drop' && st.warn && tr.look === 'icicle') {
+      // The icicle hangs high above, shivering, and drops in the last moment.
+      const fall = smoothFall(st.k);
+      const [x, y] = this.project(tr.x, tr.y, 260 * (1 - fall) + 10);
+      ctx.save(); ctx.translate(x, y); ctx.scale(z, z);
+      ctx.translate(Math.sin(this.time * 40) * (1 - fall) * 1.5, 0);
+      ctx.fillStyle = '#d8f0ff'; ctx.strokeStyle = INK; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(-8, -40); ctx.lineTo(8, -40); ctx.lineTo(0, 6); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.beginPath(); ctx.moveTo(-4, -38); ctx.lineTo(-1, -38); ctx.lineTo(-1, -6); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    } else if (tr.type === 'drop' && st.warn && tr.look === 'bubble') {
+      for (let i = 0; i < 4; i++) {
+        const a = i * 1.7 + this.time * 2, rr = tr.r * 0.4 * ((i * 37) % 10) / 10;
+        const [x, y] = this.project(tr.x + Math.cos(a) * rr, tr.y + Math.sin(a) * rr, 4 + st.k * 8);
+        ctx.strokeStyle = alpha('#c6f07a', 0.7); ctx.lineWidth = 1.4 * z;
+        ctx.beginPath(); ctx.arc(x, y, (3 + st.k * 5) * z, 0, TAU); ctx.stroke();
+      }
+    }
   }
 
   drawGroundMarks(ctx, w) {
@@ -1147,6 +1264,51 @@ export class Arena {
         cel(bowl, ['#4a3438', '#2a1c20', '#7a5a5e'], 1.6, 0.8);
         flame(sx - 4 * z, sy - 22 * z, z * 1.3, T.flame, p.phase);
         flame(sx + 5 * z, sy - 21 * z, z * 1.1, T.flame, p.phase + 2);
+        break;
+      }
+      case 'pillar': {
+        // A standing obstacle in the clearing, dressed for each arena.
+        const id = this.scene.id;
+        const rw = p.r * z, h = p.h * z, ry = rw * TILT;
+        const col = id === 'frost' ? ['#a8c8de', '#5d7f9c', '#e8f6ff'] : id === 'ember' ? ['#3a2a2a', '#1e1414', '#6a4a40'] : id === 'bog' ? ['#4a3a2a', '#2a2018', '#6a5a40'] : id === 'crypt' ? ['#7a7286', '#4a4352', '#a8a0b4'] : T.stone;
+        const body = new Path2D();
+        if (id === 'frost') {
+          // A cluster of ice crystals.
+          body.moveTo(sx - rw, sy); body.lineTo(sx - rw * 0.9, sy - h * 0.55); body.lineTo(sx - rw * 0.35, sy - h * 1.05); body.lineTo(sx + rw * 0.1, sy - h * 0.7);
+          body.lineTo(sx + rw * 0.45, sy - h * 0.95); body.lineTo(sx + rw, sy - h * 0.5); body.lineTo(sx + rw, sy); body.closePath();
+        } else if (id === 'bog') {
+          // A drowned stump with broken roots.
+          body.moveTo(sx - rw * 1.15, sy); body.quadraticCurveTo(sx - rw * 0.8, sy - h * 0.1, sx - rw * 0.8, sy - h * 0.55);
+          body.lineTo(sx - rw * 0.5, sy - h * 0.62); body.lineTo(sx - rw * 0.2, sy - h * 0.5); body.lineTo(sx + rw * 0.2, sy - h * 0.66); body.lineTo(sx + rw * 0.8, sy - h * 0.55);
+          body.quadraticCurveTo(sx + rw * 0.8, sy - h * 0.1, sx + rw * 1.15, sy); body.closePath();
+        } else {
+          // Carved columns in the crypt, rough standing stones and basalt elsewhere.
+          const top = id === 'crypt' ? 1 : 0.94;
+          body.moveTo(sx - rw, sy); body.lineTo(sx - rw * 0.92, sy - h * top); body.quadraticCurveTo(sx, sy - h * (top + 0.06), sx + rw * 0.92, sy - h * top); body.lineTo(sx + rw, sy); body.closePath();
+        }
+        ctx.fillStyle = 'rgba(14,8,18,0.35)';
+        ctx.beginPath(); ctx.ellipse(sx + 6 * z, sy + 2 * z, rw * 1.15, ry * 1.1, 0, 0, TAU); ctx.fill();
+        cel(body, col, 5, 2);
+        ctx.save(); ctx.clip(body);
+        if (id === 'crypt') {
+          ctx.strokeStyle = alpha(INK, 0.35); ctx.lineWidth = 1.2 * z;
+          for (let i = -2; i <= 2; i++) { ctx.beginPath(); ctx.moveTo(sx + i * rw * 0.35, sy); ctx.lineTo(sx + i * rw * 0.33, sy - h); ctx.stroke(); }
+          ctx.fillStyle = col[1]; ctx.fillRect(sx - rw, sy - h * 0.12, rw * 2, h * 0.12); ctx.fillRect(sx - rw, sy - h, rw * 2, h * 0.1);
+        } else if (id === 'ember') {
+          ctx.strokeStyle = alpha('#ff7a2a', 0.65 + 0.2 * Math.sin(this.time * 3 + p.x)); ctx.lineWidth = 1.6 * z;
+          ctx.beginPath(); ctx.moveTo(sx - rw * 0.3, sy); ctx.lineTo(sx - rw * 0.1, sy - h * 0.4); ctx.lineTo(sx + rw * 0.25, sy - h * 0.55); ctx.lineTo(sx + rw * 0.1, sy - h * 0.85); ctx.stroke();
+        } else if (id === 'frost') {
+          ctx.fillStyle = alpha('#ffffff', 0.45); ctx.beginPath(); ctx.moveTo(sx - rw * 0.5, sy - h * 0.8); ctx.lineTo(sx - rw * 0.3, sy - h * 0.95); ctx.lineTo(sx - rw * 0.35, sy - h * 0.2); ctx.closePath(); ctx.fill();
+        } else if (id === 'bog') {
+          ctx.strokeStyle = alpha(INK, 0.4); ctx.lineWidth = 1 * z;
+          for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.moveTo(sx - rw * 0.6 + i * rw * 0.4, sy - h * 0.55); ctx.quadraticCurveTo(sx - rw * 0.5 + i * rw * 0.4, sy - h * 0.25, sx - rw * 0.7 + i * rw * 0.45, sy); ctx.stroke(); }
+          ctx.fillStyle = alpha('#6a8a3a', 0.7); ctx.beginPath(); ctx.ellipse(sx, sy - h * 0.58, rw * 0.7, 4 * z, 0, 0, TAU); ctx.fill();
+        } else {
+          ctx.fillStyle = T.moss; ctx.beginPath(); ctx.ellipse(sx - rw * 0.1, sy - h * 0.93, rw * 0.9, 5 * z, -0.1, 0, TAU); ctx.fill();
+          ctx.strokeStyle = alpha(T.flame, 0.5 + 0.25 * Math.sin(this.time * 2 + p.x)); ctx.lineWidth = 1.8 * z;
+          ctx.beginPath(); ctx.moveTo(sx - 4 * z, sy - h * 0.6); ctx.lineTo(sx, sy - h * 0.36); ctx.lineTo(sx + 4 * z, sy - h * 0.6); ctx.moveTo(sx, sy - h * 0.68); ctx.lineTo(sx, sy - h * 0.24); ctx.stroke();
+        }
+        ctx.restore();
         break;
       }
       case 'stone': {

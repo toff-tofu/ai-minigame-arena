@@ -14,6 +14,7 @@ export const DEFAULT_SETTINGS = {
   bouts: 3, // bouts per experiment
   duration: 14, // seconds per bout
   ring: true, // practice with the closing ring
+  team: 1, // vessels a side: 1 (one-on-one), 3, 4 or 5
 };
 
 export function makeOptimizer(n) {
@@ -159,6 +160,8 @@ export function evaluateTasks(shared, tasks) {
         dungeon: shared.dungeon,
         duration: shared.duration,
         ring: shared.ring,
+        arena: shared.arena,
+        team: shared.team,
       });
       fitness += r.fitness;
       bouts.push(r.fitness);

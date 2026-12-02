@@ -10,8 +10,15 @@ import { makeRng } from './rng.js';
 import {
   freshStatus, weaponRelease, swingDamage, afterSwingHit, afterWhiff, weaponHit, releaseArcanaSpell, updateArcana, tickStatuses, TICK_KINDS,
 } from './arcana.js';
+import { incomingMul, outgoingMul, afterDamage, onKnockout, cloakTick, spellCostOf, castReady } from './cloaks.js';
+import { fieldNorm, fieldPillarsCut, updateField, fieldFor } from './field.js';
 
 const TAU = Math.PI * 2;
+// Swinging slows a vessel down: a little more during the swing itself, and
+// for a short moment after the combo ends it is still finding its feet.
+const SWING_SLOW = 0.85;
+const SWING_DRAG = 0.8;
+const SWING_DRAG_T = 0.16;
 
 export function wrapAngle(a) {
   a %= TAU;
@@ -26,15 +33,18 @@ const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 export const rad = (f) => f.r || BODY_R;
 
 // Dungeon rooms are rectangles (world.room = { hw, hh }); the ring is a circle.
+// Ring arenas come in shapes (see field.js): fieldNorm is the distance from the
+// middle measured in that shape, so EDGE_R and the closing ring keep meaning
+// the same thing in a circle, an oval, a hexagon or a rounded square.
 export function outOfBounds(world, x, y, pad = 0) {
   const R = world.room;
   if (R) return x < -R.hw - pad || x > R.hw + pad || y < -R.hh - pad || y > R.hh + pad;
-  return Math.hypot(x, y) > EDGE_R + pad;
+  return fieldNorm(world, x, y) > EDGE_R + pad;
 }
 export function clampToBounds(world, x, y, margin = 0) {
   const R = world.room;
   if (R) return { x: clamp(x, -R.hw + margin, R.hw - margin), y: clamp(y, -R.hh + margin, R.hh - margin) };
-  const d = Math.hypot(x, y), lim = EDGE_R - margin;
+  const d = fieldNorm(world, x, y), lim = EDGE_R - margin;
   return d > lim ? { x: x / d * lim, y: y / d * lim } : { x, y };
 }
 
@@ -61,7 +71,7 @@ function segmentHit(px, py, qx, qy, ax, ay, bx, by) {
 
 // Earliest wall crossing along p->q, as a fraction of the path (1 if clear).
 export function wallCut(world, px, py, qx, qy) {
-  let best = 1;
+  let best = world.pillars?.length ? fieldPillarsCut(world, px, py, qx, qy) : 1;
   for (const w of world.walls) {
     // Treat the wall as its centre line plus two offset lines for thickness.
     const nx = -(w.y2 - w.y1) / w.len * (w.thick / 2), ny = (w.x2 - w.x1) / w.len * (w.thick / 2);
@@ -125,7 +135,8 @@ export function makeFighter(side, spec, x, y, aim) {
   };
 }
 
-export function createWorld({ fighters, seed = 1, ring = null, hitstop = true }) {
+export function createWorld({ fighters, seed = 1, ring = null, hitstop = true, arena = null }) {
+  const field = fieldFor(arena);
   const rng = makeRng(seed);
   const f = fighters.map((spec, i) => makeFighter(i, spec, spec.x ?? (i ? 160 : -160), spec.y ?? 0, spec.aim ?? (i ? Math.PI : 0)));
   return {
@@ -147,6 +158,12 @@ export function createWorld({ fighters, seed = 1, ring = null, hitstop = true })
     useHitstop: hitstop,
     over: false,
     winner: -1,
+    // Ring arena layout: shape, standing pillars and traps (field.js).
+    arena: field ? arena : null,
+    shape: field?.shape || null,
+    pillars: field?.pillars ? field.pillars.map((p) => ({ ...p })) : [],
+    fieldTraps: field?.traps ? field.traps.map((t) => ({ ...t })) : [],
+    dangers: field?.traps?.length ? [] : undefined,
   };
 }
 
@@ -156,13 +173,22 @@ function emit(world, e) {
 
 const hitstopFor = (dmg) => (dmg >= 20 ? 0.13 : dmg >= 12 ? 0.09 : 0.055);
 
-export const spellCost = (f) => f.spell.cost * (f.cloak.spellCost ?? 1);
+export const spellCost = (f) => spellCostOf(f).spirit;
 
 export function applyDamage(world, t, src, dmg, dx, dy, kb, stun, kind) {
   if (t.st === 'dead' || dmg <= 0) return;
   dmg *= kind === 'burn' ? (t.cloak.burnMul ?? 1) : (t.cloak.dmgMul ?? 1);
+  if (src && src !== t && kind !== 'burn') dmg *= outgoingMul(world, src, t, kind);
+  dmg *= incomingMul(world, t, src, kind);
   if (t.mon && world.ext) dmg = world.ext.adjust(world, t, src, dmg, dx, dy, kind);
   if (dmg <= 0) return;
+  // The mirror cloak turns a whole blow back on whoever struck.
+  if (t.cloak.mirror && src && src !== t && t.mirrorCd <= 0 && !TICK_KINDS.has(kind) && kind !== 'mirror') {
+    t.mirrorCd = t.cloak.mirror.cd;
+    emit(world, { type: 'mirror', who: t.side, x: t.x, y: t.y, x2: src.x, y2: src.y });
+    applyDamage(world, src, t, dmg, -dx, -dy, kb * 0.5, stun * 0.5, 'mirror');
+    return;
+  }
   t.hp -= dmg;
   if (kind !== 'burn') t.calmT = 0;
   if (t.flourish && kind !== 'burn') { t.flourish = 0; t.flourishT = 0; }
@@ -177,6 +203,8 @@ export function applyDamage(world, t, src, dmg, dx, dy, kb, stun, kind) {
   const tick = TICK_KINDS.has(kind);
   emit(world, { type: 'hit', by: src ? src.side : -1, to: t.side, dmg, kind, x: t.x, y: t.y, dx, dy, heavy: !tick && dmg >= 14, tick });
   if (!tick && world.useHitstop) world.stop = Math.max(world.stop, hitstopFor(dmg));
+  afterDamage(world, t, src, dmg, kind);
+  if (t.hp <= 0 && onKnockout(world, t)) return;
   if (t.hp <= 0) {
     t.hp = 0;
     t.st = 'dead';
@@ -219,7 +247,9 @@ function startAttack(world, f) {
 }
 
 function startCast(world, f) {
-  f.spirit -= spellCost(f);
+  const cost = spellCostOf(f);
+  f.spirit -= cost.spirit;
+  if (cost.hp) { f.hp = Math.max(1, f.hp - cost.hp); f.flash = 0.1; emit(world, { type: 'bloodCast', who: f.side, x: f.x, y: f.y, amount: cost.hp }); }
   f.st = 'cast';
   f.stT = 0;
   f.cast.phase = 0;
@@ -228,7 +258,7 @@ function startCast(world, f) {
 }
 
 function spellReady(f) {
-  return f.spirit >= spellCost(f) && f.spellCd <= 0 && !(f.silenceT > 0);
+  return castReady(f) && f.spellCd <= 0 && !(f.silenceT > 0);
 }
 
 function releaseSpell(world, f) {
@@ -309,7 +339,14 @@ function releaseSpell(world, f) {
   } else if (kind === 'mend') {
     const before = f.hp;
     f.hp = Math.min(f.maxHp, f.hp + sp.heal);
-    emit(world, { type: 'mend', who: f.side, x: f.x, y: f.y, amount: f.hp - before });
+    emit(world, { type: 'mend', who: f.side, x: f.x, y: f.y, amount: f.hp - before, r: sp.r });
+    // The light spills over onto every ally close by.
+    for (const o of world.fighters) {
+      if (o === f || o.team !== f.team || o.st === 'dead' || o.mon || Math.hypot(o.x - f.x, o.y - f.y) > sp.r + rad(o)) continue;
+      const was = o.hp;
+      o.hp = Math.min(o.maxHp, o.hp + sp.allyHeal);
+      emit(world, { type: 'mend', who: o.side, by: f.side, x: o.x, y: o.y, amount: o.hp - was, ally: true });
+    }
   } else if (kind === 'dash') {
     f.st = 'dash';
     f.stT = 0;
@@ -331,8 +368,9 @@ function control(world, f, act) {
   if (f.iframes > 0) f.iframes -= dt;
   if (f.flash > 0) f.flash -= dt;
   if (f.st === 'dead') { f.vx = f.vy = 0; return; }
-  f.spirit = Math.min(SPIRIT_MAX, f.spirit + SPIRIT_REGEN * (f.cloak.spiritRegen ?? 1) * dt);
+  f.spirit = Math.min(SPIRIT_MAX, f.spirit + SPIRIT_REGEN * (f.cloak.spiritRegen ?? 1) * (f.spiritBuff ?? 1) * dt);
   f.calmT += dt;
+  if (f.swingDrag > 0) f.swingDrag -= dt;
   if (f.cloak.regen && f.calmT > f.cloak.regenAfter && f.hp < f.maxHp) f.hp = Math.min(f.maxHp, f.hp + f.cloak.regen * dt);
 
   // Turning speed depends on what the body is busy with.
@@ -358,7 +396,9 @@ function control(world, f, act) {
   f.moveX = mx;
   f.moveY = my;
 
-  const speed = MOVE_SPEED * f.weapon.moveMul * (f.cloak.speedMul ?? 1);
+  // Swinging weighs a vessel down for a moment after the blow, too.
+  const drag = f.swingDrag > 0 ? SWING_DRAG : 1;
+  const speed = MOVE_SPEED * f.weapon.moveMul * (f.cloak.speedMul ?? 1) * (f.furySpeed ?? 1) * drag;
   let vdx = 0, vdy = 0, steer = true;
 
   switch (f.st) {
@@ -374,8 +414,9 @@ function control(world, f, act) {
       break;
     case 'attack': {
       const a = f.atk, step = f.weapon.combo[a.i];
-      vdx = mx * speed * f.weapon.slowDuring;
-      vdy = my * speed * f.weapon.slowDuring;
+      vdx = mx * speed * f.weapon.slowDuring * SWING_SLOW;
+      vdy = my * speed * f.weapon.slowDuring * SWING_SLOW;
+      f.swingDrag = SWING_DRAG_T;
       a.t += dt;
       if (a.phase === 0 && a.t >= step.windup) {
         a.phase = 1;
@@ -410,7 +451,7 @@ function control(world, f, act) {
       vdx = mx * speed * 0.3;
       vdy = my * speed * 0.3;
       c.t += dt;
-      if (c.phase === 0 && c.t >= sp.windup) {
+      if (c.phase === 0 && c.t >= sp.windup * (f.cloak.castMul ?? 1)) {
         c.phase = 1;
         c.t = 0;
         releaseSpell(world, f);
@@ -418,7 +459,7 @@ function control(world, f, act) {
       } else if (c.phase === 1 && c.t >= sp.recover) {
         f.st = 'free';
         f.stT = 0;
-        f.spellCd = sp.cd;
+        f.spellCd = sp.cd * (f.cloak.spellCd ?? 1);
       }
       break;
     }
@@ -439,7 +480,7 @@ function control(world, f, act) {
       if (f.stT >= sp.dur) {
         f.st = 'free';
         f.stT = 0;
-        f.spellCd = sp.cd;
+        f.spellCd = sp.cd * (f.cloak.spellCd ?? 1);
         f.vx *= 0.25;
         f.vy *= 0.25;
       }
@@ -459,11 +500,29 @@ function meleeCheck(world, f, step) {
   if (step.quake && f.atk.t <= DT * 1.01) {
     emit(world, { type: 'quake', who: f.side, x: f.x + Math.cos(f.aim) * f.weapon.reach * 0.7, y: f.y + Math.sin(f.aim) * f.weapon.reach * 0.7, r: step.quake });
   }
+  // The cleaver bites through everything in its arc at once.
+  if (f.weapon.special === 'cleave') return cleaveCheck(world, f, step);
   // A swing lands on the first enemy it finds.
   for (const t of enemies(world, f)) {
     if (f.atk.hitDone) return;
     if (t.st !== 'dead' && !t.hidden) meleeOne(world, f, step, t);
   }
+}
+
+function cleaveCheck(world, f, step) {
+  const caught = [];
+  for (const t of enemies(world, f)) {
+    if (t.st === 'dead' || t.hidden) continue;
+    const dx = t.x - f.x, dy = t.y - f.y, d = Math.hypot(dx, dy);
+    const off = Math.abs(angleDiff(Math.atan2(dy, dx), f.aim));
+    if (!swingReaches(f, t, step.spin, d, off) || wallCut(world, f.x, f.y, t.x, t.y) < 1) continue;
+    caught.push([t, dx / (d || 1), dy / (d || 1)]);
+  }
+  if (!caught.length) return;
+  f.atk.hitDone = true;
+  const mul = 1 + f.weapon.cleave.per * (caught.length - 1);
+  if (caught.length > 1) emit(world, { type: 'cleave', who: f.side, x: f.x, y: f.y, n: caught.length });
+  for (const [t, nx, ny] of caught) weaponHit(world, f, t, step.dmg * mul, nx, ny, step.kb, step.stun, 'melee');
 }
 
 // Bodies pushed together sit exactly rad(a) + rad(b) apart, and at that range
@@ -511,7 +570,7 @@ function physics(world) {
     f.px = f.x;
     f.py = f.y;
     // Dungeon mud and traps (slowMul), frost and tethers (arcana.js): walking only, never knockback.
-    const sm = (f.slowMul ?? 1) * (f.rootT > 0 ? 0 : f.slowT > 0 ? f.slowK : 1);
+    const sm = (f.slowMul ?? 1) * (f.rootT > 0 ? 0 : f.slowT > 0 ? f.slowK : 1) * (f.venomN > 0 ? 1 - (f.venomSlow || 0) * f.venomN : 1) * (f.fieldSlow ?? 1);
     f.x += (f.vx * sm + f.kx) * dt;
     f.y += (f.vy * sm + f.ky) * dt;
     f.kx *= decay;
@@ -520,21 +579,36 @@ function physics(world) {
     if (R) {
       // The edges of a dungeon room: rubble and roots nobody can cross.
       const r = rad(f), lx = R.hw - r, ly = R.hh - r;
-      if (f.x < -lx || f.x > lx) { f.x = clamp(f.x, -lx, lx); f.bump = (f.bump || 0) + 1; if (f.vx * f.x > 0) f.vx = 0; if (f.kx * f.x > 0) f.kx *= -0.4; }
-      if (f.y < -ly || f.y > ly) { f.y = clamp(f.y, -ly, ly); f.bump = (f.bump || 0) + 1; if (f.vy * f.y > 0) f.vy = 0; if (f.ky * f.y > 0) f.ky *= -0.4; }
+      if (f.x < -lx || f.x > lx) { f.x = clamp(f.x, -lx, lx); f.bump = (f.bump || 0) + 1; f.slam = Math.max(f.slam || 0, Math.abs(f.kx)); if (f.vx * f.x > 0) f.vx = 0; if (f.kx * f.x > 0) f.kx *= -0.4; }
+      if (f.y < -ly || f.y > ly) { f.y = clamp(f.y, -ly, ly); f.bump = (f.bump || 0) + 1; f.slam = Math.max(f.slam || 0, Math.abs(f.ky)); if (f.vy * f.y > 0) f.vy = 0; if (f.ky * f.y > 0) f.ky *= -0.4; }
     }
-    // Trees at the edge of the clearing.
-    const d = Math.hypot(f.x, f.y);
-    if (!R && d > EDGE_R) {
+    // Trees (or crypt walls, or ice) at the edge of the clearing.
+    const n = R ? 0 : fieldNorm(world, f.x, f.y);
+    if (!R && n > EDGE_R) {
+      const d = Math.hypot(f.x, f.y) || 1;
       const nx = f.x / d, ny = f.y / d;
-      f.x = nx * EDGE_R;
-      f.y = ny * EDGE_R;
+      f.x *= EDGE_R / n;
+      f.y *= EDGE_R / n;
       const vr = f.vx * nx + f.vy * ny, kr = f.kx * nx + f.ky * ny;
+      if (kr > 0) f.slam = Math.max(f.slam || 0, kr);
       if (vr > 0) { f.vx -= vr * nx; f.vy -= vr * ny; }
       if (kr > 0) { f.kx -= kr * nx * 1.5; f.ky -= kr * ny * 1.5; }
     }
-    // Walls are solid.
-    for (const w of world.walls) {
+    // Standing stones in the clearing.
+    for (const p of world.pillars || []) {
+      const ox = f.x - p.x, oy = f.y - p.y, od = Math.hypot(ox, oy), min = p.r + rad(f);
+      if (od >= min || f.air) continue;
+      const nx = od > 1e-4 ? ox / od : 1, ny = od > 1e-4 ? oy / od : 0;
+      f.x = p.x + nx * min;
+      f.y = p.y + ny * min;
+      const vn = f.vx * nx + f.vy * ny, kn = f.kx * nx + f.ky * ny;
+      if (kn < 0) f.slam = Math.max(f.slam || 0, -kn);
+      if (vn < 0) { f.vx -= vn * nx; f.vy -= vn * ny; }
+      if (kn < 0) { f.kx -= kn * nx * 1.4; f.ky -= kn * ny * 1.4; }
+      if (f.st === 'dash') f.stT = f.spell.dur;
+    }
+    // Walls are solid (except to ghosts).
+    if (!f.cloak.ghost) for (const w of world.walls) {
       closestOnSegment(f.x, f.y, w.x1, w.y1, w.x2, w.y2, c);
       const ox = f.x - c.x, oy = f.y - c.y;
       const od = Math.hypot(ox, oy), min = w.thick / 2 + rad(f);
@@ -543,6 +617,7 @@ function physics(world) {
         f.x = c.x + nx * min;
         f.y = c.y + ny * min;
         const vn = f.vx * nx + f.vy * ny, kn = f.kx * nx + f.ky * ny;
+        if (kn < 0) f.slam = Math.max(f.slam || 0, -kn);
         if (vn < 0) { f.vx -= vn * nx; f.vy -= vn * ny; }
         if (kn < 0) { f.kx -= kn * nx; f.ky -= kn * ny; }
         if (f.st === 'dash') { f.stT = f.spell.dur; }
@@ -550,7 +625,7 @@ function physics(world) {
     }
   }
   // Bodies push each other unless one of them is dashing through.
-  const solid = (f) => f.st !== 'dead' && f.st !== 'dash' && !f.hidden && !f.air;
+  const solid = (f) => f.st !== 'dead' && f.st !== 'dash' && !f.hidden && !f.air && !f.cloak.ghost;
   for (let i = 0; i < fs.length; i++) for (let j = i + 1; j < fs.length; j++) {
     const a = fs[i], b = fs[j];
     if (!solid(a) || !solid(b)) continue;
@@ -631,7 +706,7 @@ function ring(world) {
   }
   for (const f of world.fighters) {
     if (f.st === 'dead') continue;
-    if (Math.hypot(f.x, f.y) > world.borderR) {
+    if (fieldNorm(world, f.x, f.y) > world.borderR) {
       f.burnT += DT;
       while (f.burnT >= 0.25 && f.st !== 'dead') {
         f.burnT -= 0.25;
@@ -654,11 +729,13 @@ export function step(world, actions) {
     else control(world, fs[i], actions[i] || {});
   }
   if (ext) ext.before(world);
+  cloakTick(world);
   physics(world);
   hazards(world);
   shots(world);
   updateArcana(world);
   tickStatuses(world);
+  if (world.fieldTraps?.length) updateField(world);
   if (ext) ext.update(world);
   ring(world);
   world.tick += 1;

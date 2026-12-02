@@ -911,13 +911,13 @@ details > * + * { margin-top: 10px; }
 .options button.locked::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: repeating-linear-gradient(45deg, transparent 0 5px, rgba(20, 12, 26, 0.5) 5px 7px); }
 .seg button.locked { opacity: 0.5; }
 
-.path-panel { display: grid; gap: 8px; margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+.path-panel { display: grid; gap: 8px; align-content: start; }
 .path-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .path-head h2 { font: 700 24px/1 var(--display); color: var(--candle); }
 .path-head span { font-size: 12.5px; color: var(--muted); }
 .path-bar { height: 8px; border-radius: 4px; background: #140d18; overflow: hidden; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.8); }
 .path-bar i { display: block; height: 100%; background: linear-gradient(90deg, #c08a2b, var(--candle)); box-shadow: 0 0 8px rgba(240, 178, 58, 0.5); }
-.path-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 260px; overflow-y: auto; }
+.path-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .path-steps li { display: grid; grid-template-columns: 26px 1fr; gap: 8px; align-items: start; font-size: 13px; color: var(--muted); }
 .path-steps li b { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font: 700 12px/1 var(--body); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .path-steps li.done { color: var(--bone-dim); }
@@ -1155,3 +1155,100 @@ details > * + * { margin-top: 10px; }
 .hall-list .tag { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .hall-list .tag.saved { color: var(--wisp); }
 .hud-name .hud-owner { margin-top: 1px; }
+
+
+/* ------------------------------------------------------------ folios
+   A grimoire's bookmarks: ribbon tabs hang from the top of a panel and turn
+   its pages in place, so long panels never push the page into a scroll. */
+
+.folio { display: flex; flex-direction: column; min-height: 0; }
+.folio-tabs {
+  display: flex; gap: 5px; flex: none; margin: 0 0 12px; padding: 0 2px;
+  border-bottom: 1px solid var(--line-strong);
+}
+.folio-tabs [role='tab'] {
+  flex: 1 1 0; min-width: 0; position: relative; cursor: pointer; border: 0;
+  display: grid; justify-items: center; align-content: start; gap: 2px; padding: 8px 6px 15px;
+  color: var(--muted); background: linear-gradient(#2c2236, #1f1727);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 8px), 0 100%);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: color 120ms, padding 160ms cubic-bezier(.3, 1.4, .5, 1);
+}
+.folio-tabs [role='tab'] span { font: 700 18px/1 var(--display); letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.folio-tabs [role='tab'] small { font-size: 11.5px; line-height: 1.1; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.folio-tabs [role='tab'] small:empty { display: none; }
+.folio-tabs [role='tab']:hover { color: var(--bone); }
+.folio-tabs [role='tab'][aria-selected='true'] {
+  color: var(--ink); padding-bottom: 19px; margin-bottom: -5px;
+  background: linear-gradient(#f6cb66, #d6992c 62%, #b97b1c);
+  box-shadow: inset 0 1px 0 #fff0c2, inset 0 0 0 1px #f7d88a;
+}
+.folio-tabs [role='tab'][aria-selected='true'] small { color: #4d3212; }
+.folio-tabs [role='tab']:focus-visible { outline: 2px solid var(--wisp); outline-offset: -4px; }
+.folio-page { min-height: 0; }
+
+/* Draft: tarot cards in a tight grid; the note about the pick sits on top. */
+.cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(60px, 1fr)); gap: 8px 4px; justify-items: center; align-items: start; }
+.cards-grid .tcard span { font-size: 13px; text-align: center; line-height: 1.05; max-width: 64px; }
+.draft-loadout .pick-note { min-height: 4.3em; max-width: none; }
+.draft-loadout, .draft-sidebar { background: linear-gradient(rgba(36, 27, 45, 0.92), rgba(28, 21, 35, 0.92)); }
+.draft-loadout { padding: 18px 18px 16px; gap: 0; }
+.draft-sidebar { padding: 18px 18px 14px; gap: 0; }
+.draft-sidebar > .folio-page { padding: 2px 2px 6px; background: none; display: grid; align-content: start; gap: 12px; }
+.draft-sidebar .options button { width: 44px; height: 44px; }
+.draft-sidebar .look-row { gap: 4px; }
+.pick-group { gap: 10px; align-content: start; }
+
+/* Train: a pinned run panel, then the settings folio filling the rest. */
+.train-setup { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; align-items: center; }
+.setup-label { font-size: 13px; color: var(--muted); }
+.train-setup .seg button { padding: 5px 6px; }
+.seg button.locked { opacity: 0.5; }
+.train-folio { padding: 14px 14px 10px; background: linear-gradient(#211929, #1b1422); }
+.train-folio .folio-tabs [role='tab'] span { font-size: 16px; }
+.train-folio > .folio-page { display: grid; align-content: start; gap: 10px; padding: 0 2px 8px; }
+
+/* Fight lobby: the right column is one folio. */
+.lobby-right > .folio-page { padding: 0 4px 6px 0; background: none; }
+.lobby-right .panel-head { margin: 0 0 2px; }
+
+@media (min-width: 1101px) {
+  /* Every desktop screen fits the window; panels scroll inside themselves if they must. */
+  .draft { height: calc(100dvh - var(--top)); min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; overflow: hidden; }
+  .draft-loadout, .draft-sidebar { margin: 12px; min-height: 0; }
+  .draft-stage { position: relative; top: 0; height: auto; min-height: 0; }
+  :is(.draft-loadout, .draft-sidebar) > .folio-page { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+
+  .lobby { height: calc(100dvh - var(--top)); min-height: 0; grid-template-rows: minmax(0, 1fr); overflow: hidden; }
+  .lobby-left { min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+  .lobby-right { min-height: 0; display: flex; padding: 16px 18px 12px; background: linear-gradient(rgba(38, 28, 47, 0.95), rgba(28, 21, 35, 0.95)); }
+  .lobby-right > .folio-page { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+  .lobby .ladder-list { max-height: none; overflow: visible; }
+  .lobby .seal { width: clamp(190px, 18vw, 250px); }
+  .lobby .gate { gap: 8px; padding: 18px 20px; }
+  .lobby .party { padding: 16px 20px; }
+  .party-slot.empty { min-height: 92px; }
+}
+@media (min-width: 861px) {
+  .train-side { overflow: hidden; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }
+  .run { margin: 0; padding: 16px 16px 14px; gap: 10px; flex: none; }
+  .advice { flex: none; }
+  .train-folio { flex: 1; min-height: 0; }
+  .train-folio > .folio-page { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+}
+@media (max-width: 1100px) {
+  .draft-loadout, .draft-sidebar { margin: 12px; }
+}
+
+/* Delve: what each dungeon pays, and how hard it hits. */
+.rewards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.reward { display: grid; justify-items: center; text-align: center; gap: 2px; padding: 8px 4px 7px; border-radius: 6px; background: rgba(240, 178, 58, 0.07); box-shadow: inset 0 0 0 1px rgba(240, 178, 58, 0.22); }
+.reward b { font: 700 22px/1 var(--display); color: var(--candle); font-variant-numeric: tabular-nums; }
+.reward span { font-size: 11.5px; line-height: 1.15; color: var(--bone-dim); }
+.reward.danger { background: rgba(196, 38, 61, 0.08); box-shadow: inset 0 0 0 1px rgba(196, 38, 61, 0.35); }
+.reward.danger b { color: #ef8a99; }
+@media (min-width: 1101px) and (max-height: 830px) {
+  .lobby .seal { width: clamp(170px, 15vw, 210px); }
+  .lobby .gate-line { min-height: 0; }
+  .draft-sidebar .options button { width: 40px; height: 40px; }
+}

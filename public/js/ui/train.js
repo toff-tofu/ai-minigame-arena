@@ -3,12 +3,12 @@
 
 import {
   DT, DECIDE_EVERY, ARENA_R, PRAISE, PRAISE_GROUPS, PRAISE_MAX, RULES, CARD_TARGETS, CARD_TEMPLATES, CARD_SIGILS, USUAL_CARD,
-  MAX_CARDS, DEFAULT_PRAISE, TRAIN_HP, hasRules,
+  MAX_CARDS, DEFAULT_PRAISE, TRAIN_HP, ARENAS, hasRules, unlockLevel,
 } from '../sim/constants.js';
 import { createWorld, step } from '../sim/sim.js';
 import { mindController, SENSES, ACTIONS, N_IN, N_OUT, reflexIndex, archOf, archFor, SHAPES, SIZES, SHAPE_BY_ID, DEFAULT_ARCH } from '../sim/brain.js';
 import { DRILLS, DRILL_ORDER, isDrill, makeDrillWorld, drillDungeon, drillFace, drillDuration } from '../sim/drills.js';
-import { spawnPair, partnerSpec, makePartner, makeSchedule, readSkills, scheduleFollower, isRival } from '../sim/episode.js';
+import { partnerSpec, makePartner, makeSchedule, readSkills, scheduleFollower, isRival, makeBout, teamSize, TEAM_SIZES } from '../sim/episode.js';
 import { headRules } from '../sim/rules.js';
 import { DEFAULT_SETTINGS } from '../sim/es.js';
 import { PARTNERS, PARTNER_ORDER } from '../sim/partners.js';
@@ -17,7 +17,7 @@ import { Arena } from '../render/arena.js';
 import { DungeonArena } from '../render/dungeon.js';
 import { drawCreature } from '../render/creatures.js';
 import { drawVessel, idlePose, drawSigil, iconCanvas, INK, BONE, BLOOD, CANDLE, WISP, alpha, mix } from '../render/art.js';
-import { $, $$, el, slider, tarotButton, toast, fmt } from './widgets.js';
+import { $, $$, el, slider, tarotButton, toast, fmt, revealInFolio } from './widgets.js';
 import { resetMind, seedCardHead, removeCard, cardFrom, removeSparring, MAX_SPARRING } from '../store.js';
 import { play } from '../audio.js';
 
@@ -233,6 +233,34 @@ export class TrainScreen {
     const host = $('#partners');
     host.innerHTML = '';
     $('#partners-note').textContent = 'Bouts are drawn from every partner you pick. Start with the straw dummy until it can walk, aim and swing, then add tougher ones. Drills put it in a dungeon room of the dungeon that matches your training arena.';
+    // One-on-one or team bouts: in a team bout the mind fights beside copies of
+    // itself against a squad of the picked partners.
+    const team = $('#team-size');
+    team.replaceChildren(...TEAM_SIZES.map((n) => {
+      const on = teamSize(s.training.settings.team) === n;
+      const b = el('button', { type: 'button', role: 'radio', 'aria-checked': String(on), class: on ? 'on' : '', text: n === 1 ? '1v1' : `${n}v${n}`, title: n === 1 ? 'One-on-one bouts' : `${n} against ${n}: your mind fights beside ${n - 1} copies of itself. Bouts run longer and train more slowly.` });
+      b.addEventListener('click', () => {
+        s.training.settings.team = n;
+        this.app.save(true);
+        this.buildPartners();
+        if (!this.trainer.running) this.startBout();
+      });
+      return b;
+    }));
+    const arenaHost = $('#train-arena');
+    arenaHost.replaceChildren(...ARENAS.map((a) => {
+      const open = this.app.unlocked('arena', a.id);
+      const on = this.trainArena() === a.id;
+      const b = el('button', { type: 'button', role: 'radio', 'aria-checked': String(on), class: `${on ? 'on' : ''}${open ? '' : ' locked'}`, text: open ? a.name.split(' ').pop() : `Lv ${unlockLevel('arena', a.id)}`, title: open ? `${a.name}: ${a.line}` : `${a.name} unlocks at level ${unlockLevel('arena', a.id)}.` });
+      b.addEventListener('click', () => {
+        if (!open) { toast(`${a.name} unlocks at level ${unlockLevel('arena', a.id)}.`); return; }
+        s.training.arena = a.id;
+        this.app.save(true);
+        this.buildPartners();
+        this.startBout();
+      });
+      return b;
+    }));
     const toggle = (id, b) => {
       const list = s.training.partners;
       const i = list.indexOf(id);
@@ -410,7 +438,7 @@ export class TrainScreen {
       this.praiseTab = index;
       this.buildPraise();
       const tabs = $('#praise-tabs');
-      tabs.closest('details').open = true;
+      revealInFolio(tabs);
       tabs.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
     const usualRules = ruleText(s.rules);
@@ -986,35 +1014,37 @@ export class TrainScreen {
       this.world = makeDrillWorld(pk, dungeon, rng.seed(), { name: s.vessel.name, look: s.vessel.look, loadout: s.vessel.loadout }, TRAIN_HP);
       this.world.useHitstop = true;
       this.partner = null;
+      this.partners = null;
+      this.teamN = 1;
       this.duration = drillDuration(dur);
       this.partnerName = DRILLS[pk].name;
     } else {
-      const spawn = spawnPair(rng);
-      const ring = s.training.settings.ring ? { from: ARENA_R, to: 190, start: dur * 0.25, end: dur * 0.9 } : null;
-      this.world = createWorld({
-        fighters: [
-          { name: s.vessel.name, look: s.vessel.look, loadout: s.vessel.loadout, ...spawn[0], hp: TRAIN_HP },
-          { ...partnerSpec(pk, s.vessel, rival), ...spawn[1], hp: TRAIN_HP },
-        ],
-        seed: rng.seed(), ring, hitstop: true,
-      });
-      if (pk === 'straw' || pk === 'wander') this.world.fighters[1].hp = this.world.fighters[1].maxHp = 100;
-      this.partner = makePartner(pk, makeRng(rng.seed()), s.mind.params, rules, rival);
-      this.duration = dur;
-      this.partnerName = rival ? rival.name : PARTNERS[pk].name;
+      const team = teamSize(s.training.settings.team);
+      const long = dur * (team > 1 ? 1.5 : 1);
+      const ring = s.training.settings.ring ? { from: ARENA_R, to: 190, start: long * 0.25, end: long * 0.9 } : null;
+      const bout = makeBout({
+        spec: { name: s.vessel.name, look: s.vessel.look, loadout: s.vessel.loadout }, partner: pk, rival,
+        params: s.mind.params, rules, mirrorParams: s.mind.params, ring, arena: this.trainArena(), team, hitstop: true,
+      }, rng);
+      this.world = bout.world;
+      this.partners = bout.partners;
+      this.partner = null;
+      this.duration = long;
+      this.partnerName = `${team > 1 ? `${team} ` : ''}${rival ? rival.name : PARTNERS[pk].name}${team > 1 ? 's' : ''}`;
+      this.teamN = team;
     }
     this.me = mindController(s.mind.params, rules);
     const rotation = this.trainer.cardRotation();
     const cardsOnly = s.training.selectedCards.length > 0;
     const places = s.cards.map((c) => (hasTarget(c) ? c.target : null));
     this.follow = scheduleFollower(makeSchedule(rng, rotation, this.duration, undefined, places, -1, cardsOnly));
-    this.followP = pk === 'mirror' ? scheduleFollower(makeSchedule(rng, rotation, dur, undefined, places, -1, cardsOnly)) : null;
+    this.followP = pk === 'mirror' && this.teamN === 1 ? scheduleFollower(makeSchedule(rng, rotation, dur, undefined, places, -1, cardsOnly)) : null;
     this.follow(this.world, 0);
     if (this.followP) this.followP(this.world, 1);
     this.acc = 0;
     this.freeze = 0;
     this.endT = 0;
-    this.acts = [{}, {}];
+    this.acts = this.world.fighters.map(() => ({}));
     this.useView(drill);
     this.arena.opts.cardNames = [s.cards.map((c) => c.name), pk === 'mirror' ? s.cards.map((c) => c.name) : []];
     this.arena.opts.cardSigils = [s.cards.map((c) => c.sigil), pk === 'mirror' ? s.cards.map((c) => c.sigil) : []];
@@ -1023,11 +1053,16 @@ export class TrainScreen {
       this.arena.opts.doorOpen = false;
       this.arena.setRoom(this.world.drill.dungeon, this.world.drill.layout, rng.seed() % 997);
     } else {
-      this.arena.setArena(this.app.unlocked('arena', s.training.arena) ? s.training.arena : 'grove');
+      this.arena.setArena(this.trainArena());
     }
     this.arena.reset(true);
     if (!this.trainer.running) this.arena.draw();
     this.updateTag();
+  }
+
+  trainArena() {
+    const a = this.s.training.arena;
+    return this.app.unlocked('arena', a) ? a : 'grove';
   }
 
   updateTag() {
@@ -1037,7 +1072,7 @@ export class TrainScreen {
     const rounds = s.mind.rounds;
     $('#bout-tag').replaceChildren(
       el('b', { text: s.vessel.name }),
-      ` vs ${this.partnerName} · ${rounds ? `${fmt(rounds)} ${rounds === 1 ? 'round' : 'rounds'} trained` : 'Fresh mind'}`,
+      `${this.teamN > 1 ? ` and ${this.teamN - 1} copies` : ''} vs ${this.partnerName} · ${rounds ? `${fmt(rounds)} ${rounds === 1 ? 'round' : 'rounds'} trained` : 'Fresh mind'}`,
       card ? `, playing ${card}` : '',
     );
   }
@@ -1064,7 +1099,12 @@ export class TrainScreen {
         if (this.followP) this.followP(w, 1);
         if (f.cmd !== was) cmdChanged = true;
         this.acts[0] = this.me.think(w, 0);
-        if (this.partner) this.acts[1] = this.partner.think(w, 1);
+        if (this.partners) for (let i = 1; i < this.acts.length; i++) {
+          const p = this.partners[i];
+          if (!p) continue;
+          if (w.fighters[i].team === 0) p.brain.params = this.s.mind.params;
+          this.acts[i] = p.think(w, i);
+        }
       }
       const events = step(w, this.acts);
       this.arena.onEvents(events, { sound: this.app.active === 'train' && this.speed <= 1 });

@@ -14,6 +14,7 @@ import { INK, BONE, BLOOD, CANDLE, WISP, TILT, alpha, mix, shade3 } from './art.
 import { DUNGEON_BY_ID, ALL } from '../sim/bestiary.js';
 import { trapState } from '../sim/monsters.js';
 import { makeRng } from '../sim/rng.js';
+import { paintTerrain, paintDetails } from './terrain.js';
 import { play } from '../audio.js';
 
 const TAU = Math.PI * 2;
@@ -68,52 +69,15 @@ function buildRoomScene(dungeonId, layout, seed) {
   // Outer ground beyond the room's edge, sunk in darkness.
   g.fillStyle = mix(T.floor[2], '#0f0b13', 0.55);
   g.beginPath(); g.roundRect(W(-hw - 90), W(-hh - 150), S(hw * 2 + 180), S(hh * 2 + 210), S(60)); g.fill();
-  // The room floor.
-  const base = g.createRadialGradient(W(0), W(-20), S(60), W(0), W(0), S(Math.max(hw, hh) * 1.1));
-  base.addColorStop(0, T.floor[0]);
-  base.addColorStop(0.7, T.floor[1]);
-  base.addColorStop(1, T.floor[2]);
+  // The room floor: painted ground of the dungeon's own material.
+  const inside = (x, y) => {
+    const ex = Math.max(0, Math.abs(x) - hw), ey = Math.max(0, Math.abs(y) - hh);
+    return clamp(1 - Math.hypot(ex, ey) / 26, 0, 1);
+  };
   g.save();
   g.beginPath(); g.roundRect(W(-hw), W(-hh), S(hw * 2), S(hh * 2), S(26)); g.clip();
-  g.fillStyle = base;
-  g.fillRect(W(-hw), W(-hh), S(hw * 2), S(hh * 2));
-  if (T.tiles || D.id === 'crypt' || boss) {
-    // Worn flagstones.
-    const step = 48;
-    for (let y = -hh; y < hh; y += step) {
-      const off = ((y / step) & 1) * 24;
-      for (let x = -hw - 24 + off; x < hw; x += step) {
-        if (!T.tiles && rng.chance(0.55)) continue;
-        g.fillStyle = mix(T.flat, '#1a1420', rng.range(0.35, 0.65));
-        g.beginPath(); g.roundRect(W(x + 2), W(y + 2), S(step - 4), S(step - 4), S(4)); g.fill();
-        g.fillStyle = 'rgba(255,240,230,0.05)';
-        g.fillRect(W(x + 4), W(y + 4), S(step - 10), S(3));
-      }
-    }
-  }
-  for (let i = 0; i < 60; i++) {
-    g.fillStyle = rng.chance(0.5) ? T.patch[0] : T.patch[1];
-    g.beginPath(); g.ellipse(W(rng.range(-hw, hw)), W(rng.range(-hh, hh)), S(rng.range(20, 70)), S(rng.range(12, 40)), rng.range(0, 3), 0, TAU); g.fill();
-  }
-  for (let i = 0; i < 4200; i++) {
-    g.fillStyle = rng.chance(0.55) ? T.speck[0] : T.speck[1];
-    g.fillRect(W(rng.range(-hw, hw)), W(rng.range(-hh, hh)), S(rng.range(1, 2.6)), S(rng.range(1, 2.6)));
-  }
-  if (T.snow) for (let i = 0; i < 30; i++) { g.fillStyle = 'rgba(235,244,250,0.16)'; g.beginPath(); g.ellipse(W(rng.range(-hw, hw)), W(rng.range(-hh, hh)), S(rng.range(30, 90)), S(rng.range(10, 26)), rng.range(-0.3, 0.3), 0, TAU); g.fill(); }
-  if (T.cracks) {
-    g.lineCap = 'round';
-    for (let i = 0; i < 22; i++) {
-      let a = rng.range(0, TAU), x = rng.range(-hw, hw), y = rng.range(-hh, hh);
-      g.beginPath(); g.moveTo(W(x), W(y));
-      for (let k = 0; k < 6; k++) { a += rng.range(-0.9, 0.9); x += Math.cos(a) * rng.range(12, 28); y += Math.sin(a) * rng.range(12, 28); g.lineTo(W(x), W(y)); }
-      g.strokeStyle = 'rgba(255,120,50,0.18)'; g.lineWidth = S(7); g.stroke();
-      g.strokeStyle = 'rgba(255,170,80,0.55)'; g.lineWidth = S(1.8); g.stroke();
-    }
-  }
-  if (T.pools) for (let i = 0; i < 8; i++) {
-    const x = W(rng.range(-hw + 40, hw - 40)), y = W(rng.range(-hh + 40, hh - 40)), rx = S(rng.range(20, 46)), ry = rx * 0.6;
-    g.fillStyle = 'rgba(22,32,26,0.6)'; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, TAU); g.fill();
-  }
+  paintTerrain(g, size, FLOOR_HALF, FLOOR_SCALE, { id: D.arena, seed: seed * 13 + layout.i * 7 + 3, inside, res: 0.45, dark: '#0f0b13' });
+  paintDetails(g, W, S, D.arena, makeRng(seed + layout.i * 3), (x, y) => (Math.abs(x) < hw - 20 && Math.abs(y) < hh - 20 ? 1 : 0), Math.hypot(hw, hh));
   // Fallen leaves, bone chips or ash flakes.
   const flakes = { grove: ['#6a5a2a', '#8a4a2a', '#4a6a3a'], crypt: ['#a8a090', '#6a6270'], frost: ['#dfeaf2', '#9fb6c8'], ember: ['#2a1a18', '#ff8a3a'], bog: ['#4a5a2a', '#6a5a3a'] }[D.id] || ['#6a5a2a'];
   for (let i = 0; i < 160; i++) {

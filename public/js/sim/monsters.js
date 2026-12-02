@@ -67,7 +67,7 @@ export function spawnMonster(world, type, x, y, delay = 0.9, extra = {}) {
     type, def, boss: !!def.boss,
     move: null, mt: 0, mp: 0, data: null, cd: {},
     think: 0.5 + world.rng.next() * 0.8, target: -1, retarget: 0,
-    spawnT: delay, phase: 0, pace: 1, roar: 0,
+    spawnT: delay, phase: 0, pace: sc.pace || 1, roar: 0,
     wander: world.rng.range(0, TAU), wanderT: 0, hopT: world.rng.range(0, 0.6), hop: 0,
     trailT: 0, onHitCd: 0, lurking: !!def.lurks, lurkT: 0, orbitDir: world.rng.chance(0.5) ? 1 : -1,
     dead: false, ...extra,
@@ -825,7 +825,7 @@ function control(world, f) {
     const next = m.def.phases[m.phase + 1];
     if (next && f.hp / f.maxHp <= next.at) {
       m.phase += 1;
-      m.pace = next.pace || 1;
+      m.pace = (next.pace || 1) * (world.scale.pace || 1);
       cancelMove(world, f, m);
       if (f.st === 'attack' || f.st === 'hurt') f.st = 'free';
       m.roar = 1.7;

@@ -8,6 +8,7 @@ import { isWeaponKind } from './arcana.js';
 import { mindController, SENSE_INDEX } from './brain.js';
 import { isDrill, makeDrillWorld, drillDuration, DRILLS } from './drills.js';
 import { markPoint } from './rules.js';
+import { fieldNorm, fieldFor, fieldSafeSpot } from './field.js';
 import { scriptedController, PARTNERS } from './partners.js';
 import { makeRng } from './rng.js';
 
@@ -171,6 +172,48 @@ export function scheduleFollower(schedule) {
   };
 }
 
+// Team sizes a training bout can have: one-on-one, or squads of 3, 4 or 5 a side.
+export const TEAM_SIZES = [1, 3, 4, 5];
+export const teamSize = (n) => (TEAM_SIZES.includes(n) ? n : 1);
+
+/**
+ * Lays out a ring bout (not a drill). Fighter 0 is the mind being trained; in
+ * team bouts fighters 1..n-1 are copies of it on its side, and the last n are
+ * partners on the other side.
+ * Returns { world, partners: [controller|null per fighter], allies: [indexes], n }.
+ */
+export function makeBout({ spec, partner, rival, params, rules, mirrorParams, ring, arena, team, hitstop = false }, rng) {
+  const n = teamSize(team);
+  const theirs = partnerSpec(partner, spec, rival);
+  let specs;
+  if (n === 1) {
+    const spawn = spawnPair(rng);
+    specs = [{ ...spec, ...spawn[0], team: 0 }, { ...theirs, ...spawn[1], team: 1 }];
+  } else {
+    // Two lines facing each other across the middle, a little ragged.
+    const flip = rng.chance(0.5) ? 1 : -1, tilt = rng.range(-0.5, 0.5);
+    const c = Math.cos(tilt), s = Math.sin(tilt);
+    specs = [];
+    for (const t of [0, 1]) for (let k = 0; k < n; k++) {
+      const lx = (t ? 1 : -1) * flip * rng.range(190, 250), ly = (k - (n - 1) / 2) * 92 + rng.range(-18, 18);
+      const x = lx * c - ly * s, y = lx * s + ly * c;
+      const base = t ? theirs : spec;
+      specs.push({ ...base, name: t ? `${base.name} ${k + 1}` : k ? `${spec.name} ${k + 1}` : spec.name, x, y, aim: Math.atan2(-y, -x), team: t });
+    }
+  }
+  const field = fieldFor(arena);
+  if (field) for (const sp of specs) Object.assign(sp, fieldSafeSpot({ shape: field.shape, pillars: field.pillars }, sp.x, sp.y, 50));
+  const world = createWorld({ fighters: specs.map((x) => ({ ...x, hp: TRAIN_HP })), seed: rng.seed(), ring, hitstop, arena });
+  // Dummies stay easy to knock out so a beginner mind can find the win at all.
+  if (PARTNERS[partner]?.straw || partner === 'wander') for (const f of world.fighters) if (f.team === 1) f.hp = f.maxHp = 100;
+  const partners = world.fighters.map((f, i) => {
+    if (i === 0) return null;
+    if (f.team === 0) return mindController(params, rules || null);
+    return makePartner(partner, makeRng(rng.seed()), mirrorParams || params, rules || null, rival);
+  });
+  return { world, partners, n, allies: world.fighters.map((f, i) => i).filter((i) => i > 0 && world.fighters[i].team === 0) };
+}
+
 /**
  * cfg: {
  *   params, spec: {name, look, loadout}, dungeon (for drills),
@@ -184,25 +227,22 @@ export function scheduleFollower(schedule) {
 export function runEpisode(cfg) {
   const rng = makeRng(cfg.seed);
   const drill = isDrill(cfg.partner);
-  const duration = drill ? drillDuration(cfg.duration || 14) : cfg.duration || 14;
-  let world;
+  // Team bouts run half again as long: there are more foes to get through.
+  const duration = drill ? drillDuration(cfg.duration || 14) : (cfg.duration || 14) * (teamSize(cfg.team) > 1 ? 1.5 : 1);
+  let world, bout = null;
   if (drill) {
     world = makeDrillWorld(cfg.partner, cfg.dungeon, rng.seed(), cfg.spec, TRAIN_HP);
   } else {
-    const spawn = spawnPair(rng);
-    const mine = { ...cfg.spec, ...spawn[0] };
-    const theirs = { ...partnerSpec(cfg.partner, cfg.spec, cfg.rival), ...spawn[1] };
     const ring = cfg.ring ? { from: ARENA_R, to: 190, start: duration * 0.25, end: duration * 0.9 } : null;
-    world = createWorld({ fighters: [{ ...mine, hp: TRAIN_HP }, { ...theirs, hp: TRAIN_HP }], seed: rng.seed(), ring, hitstop: false });
-    // Dummies stay easy to knock out so a beginner mind can find the win at all.
-    if (PARTNERS[cfg.partner]?.straw || cfg.partner === 'wander') world.fighters[1].hp = world.fighters[1].maxHp = 100;
+    bout = makeBout({ ...cfg, ring }, rng);
+    world = bout.world;
   }
+  const teamN = bout ? bout.n : 1;
 
   const me = mindController(cfg.params, cfg.rules || null);
-  const partner = drill ? null : makePartner(cfg.partner, makeRng(rng.seed()), cfg.mirrorParams || cfg.params, cfg.rules || null, cfg.rival);
   const places = cfg.places || [];
   const schedule = cfg.schedule || makeSchedule(rng, cfg.rotation || [], duration, cfg.hold, places, cfg.ghost ?? -1, cfg.cardsOnly);
-  const partnerSchedule = cfg.partner === 'mirror'
+  const partnerSchedule = cfg.partner === 'mirror' && teamN === 1
     ? makeSchedule(rng, cfg.rotation || [], duration, undefined, places, -1, cfg.cardsOnly) : null;
   const follow = scheduleFollower(schedule);
   const followP = partnerSchedule ? scheduleFollower(partnerSchedule) : null;
@@ -213,8 +253,8 @@ export function runEpisode(cfg) {
   const f = world.fighters[0];
   const profiles = cfg.profiles.map((p) => ({ ...DEFAULT_PRAISE, ...p }));
   let fitness = 0;
-  let actA = {}, actB = {};
-  const acts = drill ? [actA] : [actA, actB];
+  let actA = {};
+  const acts = world.fighters.map(() => ({}));
   const steps = Math.round(duration / DT);
   const trace = cfg.trace ? [] : null;
   const decideDt = DT * DECIDE_EVERY;
@@ -230,13 +270,13 @@ export function runEpisode(cfg) {
 
     if (t % DECIDE_EVERY === 0) {
       acts[0] = actA = me.think(world, 0);
-      if (partner) acts[1] = actB = partner.think(world, 1);
+      if (bout) for (let i = 1; i < acts.length; i++) if (bout.partners[i]) acts[i] = bout.partners[i].think(world, i);
       // Shaping terms, sampled at decision rate.
       const o = foeOf(world, f);
       const dx = o.x - f.x, dy = o.y - f.y, d = Math.hypot(dx, dy) || 1;
       const facing = (dx * Math.cos(f.aim) + dy * Math.sin(f.aim)) / d;
       const reach = f.weapon.reach + BODY_R;
-      const cd = Math.hypot(f.x, f.y);
+      const cd = world.room ? Math.hypot(f.x, f.y) : fieldNorm(world, f.x, f.y);
       const outside = cd > world.borderR;
       let md = Infinity, hd = Infinity;
       if (point) {
@@ -300,9 +340,17 @@ export function runEpisode(cfg) {
           if (e.who === 0) { fitness += pr.dodge * UNIT.dodge; stats.dodges += 1; cs.dodges += 1; }
           break;
         case 'ko':
-          if (e.who === 0) { fitness -= pr.win * UNIT.win * 0.5; stats.died += 1; done = drill; }
+          if (e.who === 0) { fitness -= pr.win * UNIT.win * 0.5; stats.died += 1; done = drill || teamN > 1; }
           else if (world.fighters[e.who]?.team !== f.team) {
-            if (!drill) { fitness += pr.win * UNIT.win; stats.ko += 1; break; }
+            if (!drill && teamN === 1) { fitness += pr.win * UNIT.win; stats.ko += 1; break; }
+            if (!drill) {
+              // Team bouts: a share for every foe that falls (more if it was this mind's
+              // blow), and the rest when the last foe goes down.
+              fitness += pr.win * UNIT.win * (e.by === 0 ? 0.35 : 0.12);
+              stats.kills += 1;
+              if (world.over && world.winner === f.team) { fitness += pr.win * UNIT.win * 0.7; stats.ko += 1; }
+              break;
+            }
             const boss = world.fighters[e.who].mon?.boss;
             fitness += pr.win * UNIT.win * (boss ? 1 : UNIT.kill);
             stats.kills += 1;

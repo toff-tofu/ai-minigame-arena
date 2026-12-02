@@ -91,3 +91,64 @@ export function toast(msg, ms = 3200) {
 export function fmt(n) {
   return Math.round(n).toLocaleString('en-US');
 }
+
+// ---------------------------------------------------------------- folios
+// A panel with ribbon tabs that switch between pages in place, so one tall
+// scrolling panel becomes a few short ones.
+// Markup: <div class="folio" data-folio="id"><div class="folio-tabs" role="tablist">
+// <button role="tab" data-page="a">…</button>…</div><section class="folio-page" data-page="a">…</section>…</div>
+function remember(key, value) {
+  try {
+    if (value === undefined) return localStorage.getItem(key);
+    localStorage.setItem(key, value);
+  } catch { /* storage may be blocked */ }
+  return null;
+}
+
+export function showFolioPage(folio, page, focus = false) {
+  const tabs = $$(':scope > .folio-tabs [role="tab"]', folio);
+  if (!tabs.some((t) => t.dataset.page === page)) page = tabs[0]?.dataset.page;
+  for (const t of tabs) {
+    const on = t.dataset.page === page;
+    t.setAttribute('aria-selected', String(on));
+    t.tabIndex = on ? 0 : -1;
+    if (on && focus) t.focus();
+  }
+  for (const p of $$(':scope > .folio-page', folio)) p.hidden = p.dataset.page !== page;
+  if (folio.dataset.folio) remember(`skirry.folio.${folio.dataset.folio}`, page);
+  folio.dispatchEvent(new CustomEvent('folio', { detail: page }));
+}
+
+// Opens whichever folio page holds `node`.
+export function revealInFolio(node) {
+  const page = node?.closest?.('.folio-page');
+  const folio = page?.parentElement;
+  if (page && folio?.classList.contains('folio')) showFolioPage(folio, page.dataset.page);
+}
+
+export function initFolios(root = document) {
+  for (const folio of $$('.folio', root)) {
+    if (folio.dataset.ready) continue;
+    folio.dataset.ready = '1';
+    const strip = $(':scope > .folio-tabs', folio);
+    const tabs = $$('[role="tab"]', strip);
+    const pages = $$(':scope > .folio-page', folio);
+    tabs.forEach((t) => {
+      const page = pages.find((p) => p.dataset.page === t.dataset.page);
+      if (page) {
+        page.setAttribute('role', 'tabpanel');
+        if (!page.id) page.id = `folio-${folio.dataset.folio}-${t.dataset.page}`;
+        t.setAttribute('aria-controls', page.id);
+      }
+      t.addEventListener('click', () => { showFolioPage(folio, t.dataset.page); play('pick'); });
+    });
+    strip.addEventListener('keydown', (e) => {
+      const i = tabs.findIndex((t) => t.getAttribute('aria-selected') === 'true');
+      const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (!step) return;
+      e.preventDefault();
+      showFolioPage(folio, tabs[(i + step + tabs.length) % tabs.length].dataset.page, true);
+    });
+    showFolioPage(folio, remember(`skirry.folio.${folio.dataset.folio}`) || folio.dataset.start || tabs[0]?.dataset.page);
+  }
+}

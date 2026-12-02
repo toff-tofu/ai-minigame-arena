@@ -6,20 +6,30 @@ import { freshVessel, learnFromCombat, loadState, MAX_VESSELS, saveState } from 
 import { initAudio, setSound } from './audio.js';
 import { portrait } from './render/art.js';
 import { Trainer } from './train/trainer.js';
-import { XP, XP_MULT, UNLOCKS, levelFor, levelXp, unlockLevel } from './sim/constants.js';
+import { XP, XP_MULT, UNLOCKS, MAX_LEVEL, levelFor, levelXp, unlockLevel, cappedXp } from './sim/constants.js';
 import { unlockName } from './ui/names.js';
 
 import { DraftScreen } from './ui/draft.js';
 import { TrainScreen } from './ui/train.js';
 import { FightScreen } from './ui/fight.js';
 import { DelveScreen } from './ui/delve.js';
-import { $, $$, toast, fmt } from './ui/widgets.js';
+import { $, $$, toast, fmt, initFolios } from './ui/widgets.js';
 
 const account = await initAccount();
 const state = loadState();
 if (account?.level30Grant && !(state.progress.xp >= levelXp(30))) {
   state.progress.xp = levelXp(30);
   saveState(state);
+}
+// Levels stop at MAX_LEVEL for now; a save above it goes back to level 65.
+{
+  const xp = cappedXp(state.progress.xp);
+  if (xp !== state.progress.xp) {
+    const wasOver = state.progress.xp >= levelXp(MAX_LEVEL + 1);
+    state.progress.xp = xp;
+    saveState(state);
+    if (wasOver) setTimeout(() => toast(`Levels stop at ${MAX_LEVEL} for now, so your level was set to ${levelFor(xp)}.`, 7000), 900);
+  }
 }
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -70,6 +80,9 @@ const app = {
     if (!amount) return 0;
     amount = Math.round(amount * XP_MULT);
     const before = levelFor(p.xp);
+    const room = Math.max(0, levelXp(MAX_LEVEL) - p.xp);
+    amount = Math.min(amount, room);
+    if (!amount) return 0;
     p.xp += amount;
     const after = levelFor(p.xp);
     if (after > before) {
@@ -98,8 +111,8 @@ const app = {
     const xp = state.progress.xp, lv = levelFor(xp);
     const k = (xp - levelXp(lv)) / Math.max(1, levelXp(lv + 1) - levelXp(lv));
     $('#chip-lv').textContent = lv;
-    $('#chip-xp').style.width = `${Math.round(k * 100)}%`;
-    $('#chip-level').title = `Level ${lv}: ${fmt(xp - levelXp(lv))} of ${fmt(levelXp(lv + 1) - levelXp(lv))} XP to level ${lv + 1}`;
+    $('#chip-xp').style.width = `${lv >= MAX_LEVEL ? 100 : Math.round(k * 100)}%`;
+    $('#chip-level').title = lv >= MAX_LEVEL ? `Level ${lv}, the highest level for now` : `Level ${lv}: ${fmt(xp - levelXp(lv))} of ${fmt(levelXp(lv + 1) - levelXp(lv))} XP to level ${lv + 1}`;
   },
 };
 
@@ -129,6 +142,7 @@ if (account) {
 for (const s of Object.values(screens)) {
   if (s.arena && reduceMotion) s.arena.opts.shake = 0.25;
 }
+initFolios();
 
 function route() {
   const name = (location.hash || '#draft').slice(1);

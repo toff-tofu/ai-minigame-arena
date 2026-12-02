@@ -3,6 +3,7 @@
 // in the page for practice, where the first fighter can be player-controlled.
 
 import { createWorld, step } from './sim.js';
+import { fieldFor, fieldSafeSpot, shapeNorm } from './field.js';
 import { packArcana, unpackArcana, packStatus, unpackStatus, isWeaponKind } from './arcana.js';
 import { mindController } from './brain.js';
 import { CombatExperience } from './combat-experience.js';
@@ -21,7 +22,7 @@ function emptySide() {
 export class Match {
   /** vessels: [{ name, look, loadout, params: Float32Array, rules, cards: [{name, sigil, target, rules}] }, ...] */
   // Each vessel may carry a `team` (0 or 1); without one, vessel i is team i.
-  constructor({ vessels, seed = 1, playerAction = null, learn = [] }) {
+  constructor({ vessels, seed = 1, playerAction = null, learn = [], arena = null }) {
     this.vessels = vessels;
     const teams = vessels.map((v, i) => (v.team ?? i));
     const teamIds = [...new Set(teams)];
@@ -40,11 +41,16 @@ export class Match {
     });
     this.teams = teams;
     this.teamIds = teamIds;
+    this.arena = arena;
+    // Nobody starts inside a pillar or past the edge of a shaped clearing.
+    const field = fieldFor(arena);
+    if (field) for (const sp of spawn) Object.assign(sp, fieldSafeSpot({ shape: field.shape, pillars: field.pillars }, sp.x, sp.y, 60));
     this.world = createWorld({
       fighters: vessels.map((v, i) => ({ name: v.name, look: v.look, loadout: v.loadout, ...spawn[i] })),
       seed,
       ring: { from: ARENA_R, to: FIGHT.ringTo, start: FIGHT.intro + FIGHT.ringStart, end: FIGHT.intro + FIGHT.ringEnd },
       hitstop: true,
+      arena,
     });
     this.world.burnDps = FIGHT.burnDps;
     this.playerAction = playerAction;
@@ -81,7 +87,7 @@ export class Match {
     const target = c >= 0 ? cardTarget(cards[c]) : 'none';
     let spot = null;
     if (target === 'spot' && Number.isFinite(x) && Number.isFinite(y)) {
-      const d = Math.hypot(x, y), lim = EDGE_R - 10;
+      const d = shapeNorm(w.shape, x, y), lim = EDGE_R - 10;
       spot = d > lim ? { x: x / d * lim, y: y / d * lim } : { x, y };
     }
     const prev = this.marks[side];
@@ -223,8 +229,9 @@ export class Match {
 }
 
 // Build (or refresh) a renderable world-like view from a snapshot.
-export function viewFromSnapshot(snap, vessels, view) {
+export function viewFromSnapshot(snap, vessels, view, arena = null) {
   if (!view) {
+    const field = fieldFor(arena);
     view = {
       fighters: vessels.map((v, i) => ({
         side: i, team: v.team ?? i, name: v.name, look: v.look, loadout: v.loadout,
@@ -233,6 +240,7 @@ export function viewFromSnapshot(snap, vessels, view) {
         x: 0, y: 0, px: 0, py: 0,
       })),
       hazards: [], walls: [], shots: [], arcana: [], borderR: ARENA_R, time: 0, tick: 0,
+      arena: field ? arena : null, shape: field?.shape || null, pillars: field?.pillars || [], fieldTraps: field?.traps || [],
     };
   }
   view.tick = snap.k;

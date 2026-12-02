@@ -88,12 +88,12 @@ test('players bring up to two bots into a delve, and the circle still holds six'
   assert.equal(start.side, 1);
 });
 
-test('each bot keeps its own rating, is saved after five rated fights, and can be challenged once a day', { timeout: 90_000 }, async (t) => {
+test('each bot keeps its own rating, is saved after two rated fights, and can be challenged three times a day', { timeout: 90_000 }, async (t) => {
   const port = await startServer(t);
   const a = await connect(t, port, 'Ash', 1), b = await connect(t, port, 'Birch', 2);
   await Promise.all([waitFor(a, 'welcome'), waitFor(b, 'welcome')]);
-  // Five rated duels: both players leave at once so each finishes instantly.
-  for (let i = 0; i < 5; i++) {
+  // Two rated duels: both players leave at once so each finishes instantly.
+  for (let i = 0; i < 2; i++) {
     const ma = a.seen.length, mb = b.seen.length;
     a.send({ t: 'queue', mode: 'duel' });
     b.send({ t: 'queue', mode: 'duel' });
@@ -106,8 +106,8 @@ test('each bot keeps its own rating, is saved after five rated fights, and can b
   const mine = await waitFor(a, 'hall', () => true, ml);
   assert.equal(mine.mine.length, 1);
   assert.equal(mine.mine[0].name, 'Ash');
-  assert.equal(mine.mine[0].fights, 5);
-  assert.ok(mine.mine[0].saved, 'saved to the hall after five rated fights');
+  assert.equal(mine.mine[0].fights, 2);
+  assert.ok(mine.mine[0].saved, 'saved to the hall after two rated fights');
   assert.deepEqual(mine.others.map((o) => o.name), ['Birch']);
 
   // A third player challenges Ash's saved bot.
@@ -117,22 +117,28 @@ test('each bot keeps its own rating, is saved after five rated fights, and can b
   const hall = await waitFor(c, 'hall');
   const ash = hall.others.find((o) => o.name === 'Ash');
   assert.ok(ash.ready);
+  assert.equal(ash.left, 3, 'three duels a day');
   const before = ash.rating;
-  c.send({ t: 'challenge', key: ash.key });
-  const start = await waitFor(c, 'start');
-  assert.equal(start.mode, 'challenge');
-  assert.ok(start.rated && !start.vsBots, 'a challenge is rated');
-  assert.ok(start.vessels.some((v) => v.ghost && v.name === 'Ash' && v.botRating === before));
-  c.send({ t: 'leave' });
-  await waitFor(c, 'online', (m) => m.fights === 0, c.seen.indexOf(start));
-  // Once a day.
+  let start;
+  for (let i = 0; i < 3; i++) {
+    const mc = c.seen.length;
+    c.send({ t: 'challenge', key: ash.key });
+    start = await waitFor(c, 'start', () => true, mc);
+    assert.equal(start.mode, 'challenge');
+    assert.ok(start.rated && !start.vsBots, 'a challenge is rated');
+    if (i === 0) assert.ok(start.vessels.some((v) => v.ghost && v.name === 'Ash' && v.botRating === before));
+    c.send({ t: 'leave' });
+    await waitFor(c, 'online', (m) => m.fights === 0, c.seen.indexOf(start));
+  }
+  // Three times a day.
   c.send({ t: 'challenge', key: ash.key });
   await waitFor(c, 'error', (m) => /already dueled/.test(m.text));
   const mc = c.seen.length;
   c.send({ t: 'hall' });
   const after = (await waitFor(c, 'hall', () => true, mc)).others.find((o) => o.name === 'Ash');
   assert.equal(after.ready, false);
-  assert.equal(after.fights, 6);
+  assert.equal(after.left, 0);
+  assert.equal(after.fights, 5);
   assert.notEqual(after.rating, before, 'the defending bot\'s rating moved');
   c.send({ t: 'ladder' });
   const me = (await waitFor(c, 'ladder')).me;

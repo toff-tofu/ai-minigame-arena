@@ -10,6 +10,7 @@
 // has a different parameter count, so saves and the network need no header.
 
 import { BODY_R, ARENA_R, SPIRIT_MAX, MAX_CARDS, WEAPONS, SPELLS } from './constants.js';
+import { fieldNorm } from './field.js';
 import { closestOnSegment, foeOf, spellCost, swingReaches, angleDiff, rad } from './sim.js';
 import { applyRules } from './rules.js';
 import { makeRng } from './rng.js';
@@ -716,6 +717,8 @@ const SPEED = {
   hush: SPELLS.hush?.speed ?? 500,
   spark: SPELLS.ricochet?.speed ?? 520,
   bolt: SPELLS.totem?.speed ?? 430,
+  harpoon: WEAPONS.harpoon?.harpoon?.speed ?? 980,
+  crescent: WEAPONS.crescent?.wave?.speed ?? 560,
 };
 const SEEKER_SPEED = SPELLS.seeker.speed, SEEKER_R = SPELLS.seeker.radius;
 const HORIZON = 1.4; // seconds ahead a shot is worth worrying about
@@ -900,10 +903,11 @@ export function sense(world, side, mem, out, tokens = null) {
   out[20] = o.hp / o.maxHp;
 
   const cd = Math.hypot(f.x, f.y);
-  const off = clamp(cd / ARENA_R, 0, 1);
+  const cn = world.room ? cd : fieldNorm(world, f.x, f.y); // distance in the arena's own shape
+  const off = clamp(cn / ARENA_R, 0, 1);
   out[21] = cd > 1 ? fwd(-f.x, -f.y) / cd * off : 0;
   out[22] = cd > 1 ? rgt(-f.x, -f.y) / cd * off : 0;
-  out[23] = clamp((world.borderR - cd) / 150, -1, 1);
+  out[23] = clamp((world.borderR - cn) / 150, -1, 1);
 
   let wb = 0, wx = 0, wy = 0;
   for (const w of world.walls) {
@@ -1158,7 +1162,7 @@ export function resolve(world, side, act, view) {
   if (sf) {
     const cd = Math.hypot(f.x, f.y) || 1;
     const R = world.room ? Math.min(world.room.hw, world.room.hh) : Math.min(ARENA_R, world.borderR);
-    const k = clamp(cd / (R * 0.75), 0, 1.2) * sf;
+    const k = clamp((world.room ? cd : fieldNorm(world, f.x, f.y)) / (R * 0.75), 0, 1.2) * sf;
     mx -= f.x / cd * k; my -= f.y / cd * k;
   }
   const tm = pos(act.toMark);

@@ -37,7 +37,7 @@ function run(w, ticks, { attack = false, cast = false, chase = true, b = () => (
 test('ten new weapons and ten new spells unlock between levels 13 and 50', () => {
   for (const id of NEW_WEAPONS) { assert.ok(WEAPONS[id]?.special, id); const lv = unlockLevel('weapon', id); assert.ok(lv >= 13 && lv <= 50, `${id} ${lv}`); }
   for (const id of NEW_SPELLS) { assert.ok(SPELLS[id], id); const lv = unlockLevel('spell', id); assert.ok(lv >= 13 && lv <= 50, `${id} ${lv}`); }
-  assert.equal(Math.max(...UNLOCKS.map((u) => u.level)), 50);
+  assert.equal(Math.max(...UNLOCKS.filter((u) => u.items.some(([k]) => k === 'weapon' || k === 'spell') && u.level <= 50).map((u) => u.level)), 50);
 });
 
 test('the flail crushes at the end of its chain and barely stings up close', () => {

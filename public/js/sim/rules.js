@@ -5,6 +5,7 @@
 import { BODY_R, DT, DECIDE_EVERY, TURN_RATE, EDGE_R, MAX_CARDS, cleanRules, hasRules } from './constants.js';
 import { angleDiff, isThreatening, foeOf, closestOnSegment, clampToBounds, swingReaches } from './sim.js';
 import { arcanaCastWouldLand } from './arcana.js';
+import { fieldNorm } from './field.js';
 
 const seg = { x: 0, y: 0, t: 0 };
 function dangerDist(h, x, y) {
@@ -32,7 +33,7 @@ export function castWouldLand(world, f, o) {
     }
     case 'wall': return d < 260 && off < 0.7;
     case 'seeker': return d < 560 && off < 0.9;
-    case 'mend': return f.hp < f.maxHp - sp.heal * 0.6;
+    case 'mend': return f.hp < f.maxHp - 30 || world.fighters.some((a) => a !== f && a.team === f.team && a.st !== 'dead' && !a.mon && a.hp < a.maxHp - 40 && Math.hypot(a.x - f.x, a.y - f.y) < sp.r);
     default: return arcanaCastWouldLand(world, f, o, kind) ?? true;
   }
 }
@@ -89,9 +90,9 @@ export function applyRules(world, side, act, r) {
     if (md > 150) { const k = Math.min(1, (md - 150) / 100); mx += vx / md * k; my += vy / md * k; }
   }
   if (ring) {
-    const cd = Math.hypot(f.x, f.y) || 1, edge = world.borderR;
-    if (cd > edge - 40) remove(f.x / cd, f.y / cd, -1);
-    if (cd > edge - 12) { mx -= f.x / cd * 0.9; my -= f.y / cd * 0.9; }
+    const cd = Math.hypot(f.x, f.y) || 1, cn = world.room ? cd : fieldNorm(world, f.x, f.y), edge = world.borderR;
+    if (cn > edge - 40) remove(f.x / cd, f.y / cd, -1);
+    if (cn > edge - 12) { mx -= f.x / cd * 0.9; my -= f.y / cd * 0.9; }
   }
   act.mx = mx;
   act.my = my;
@@ -103,7 +104,7 @@ export function applyRules(world, side, act, r) {
 export function markPoint(world, side, target, spot, anchor) {
   const f = world.fighters[side], o = foeOf(world, f);
   const lim = EDGE_R - 10;
-  const fit = (x, y) => { if (world.room) return clampToBounds(world, x, y, 30); const d = Math.hypot(x, y); return d > lim ? { x: x / d * lim, y: y / d * lim } : { x, y }; };
+  const fit = (x, y) => clampToBounds(world, x, y, world.room ? 30 : 10);
   switch (target) {
     case 'spot': return spot ? fit(spot.x, spot.y) : null;
     case 'here': return anchor ? { x: anchor.x, y: anchor.y } : { x: f.x, y: f.y };
@@ -118,7 +119,8 @@ export function markPoint(world, side, target, spot, anchor) {
       let dx = o.x, dy = o.y, d = Math.hypot(dx, dy);
       if (d < 20) { dx = o.x - f.x; dy = o.y - f.y; d = Math.hypot(dx, dy) || 1; }
       const r = world.room ? Math.min(world.room.hw, world.room.hh) - 30 : Math.min(lim, world.borderR + 30);
-      return { x: dx / d * r, y: dy / d * r };
+      const n = world.room ? 1 : fieldNorm(world, dx / d, dy / d) || 1;
+      return { x: dx / d * r / n, y: dy / d * r / n };
     }
     default: return null;
   }

@@ -26,7 +26,7 @@ function controllerFor(v) {
 function rebuild(src, vessels, ring, seed) {
   const w = createWorld({
     fighters: src.fighters.map((f, i) => ({ name: f.name, look: f.look, loadout: vessels[i].loadout, team: f.team, hp: f.maxHp, x: f.x, y: f.y, aim: f.aim })),
-    seed, ring, hitstop: false,
+    seed, ring, hitstop: false, arena: src.arena || null,
   });
   w.fighters.forEach((f, i) => {
     const s = src.fighters[i];

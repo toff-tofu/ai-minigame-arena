@@ -253,7 +253,7 @@ export class FightScreen {
         { name: vessel.name, look: vessel.look, loadout: vessel.loadout, x: -90, y: 30, aim: -0.2 },
         { ...foe, x: 90, y: -20, aim: Math.PI + 0.2 },
       ],
-      seed: 1, hitstop: false,
+      seed: 1, hitstop: false, arena: this.myArena(),
     });
     this.arena.opts.mine = 0;
     this.arena.opts.viewShift = 0;
@@ -589,8 +589,8 @@ export class FightScreen {
     if (!mine) return;
     mine.innerHTML = '';
     list.innerHTML = '';
-    const after = h?.after ?? 5;
-    $('#hall-line').textContent = `Each bot keeps its own rating. After ${after} rated fights it is saved here, where others may duel it once a day: its rating, and some of yours, ride on it.`;
+    const after = h?.after ?? 2, daily = h?.daily ?? 3;
+    $('#hall-line').textContent = `Each bot keeps its own rating. After ${after} rated fights it is saved here, where others may duel it ${daily} times a day: its rating, and some of yours, ride on it.`;
     const rows = h?.mine || [];
     const owner = this.app.username;
     if (!rows.length) mine.append(el('li', { class: 'empty', text: 'Your bots have no rated fights yet.' }));
@@ -604,10 +604,13 @@ export class FightScreen {
     }
     const others = h?.others || [];
     $('#hall-note').textContent = others.length ? `${others.length} saved` : '';
+    const tab = $('#tab-hall');
+    if (tab) tab.textContent = others.length ? `${others.length} to duel` : '';
     if (!others.length) list.append(el('li', { class: 'empty', text: 'No one else has a saved bot yet.' }));
     const busy = (this.match && !this.match.result) || this.net.state === 'searching';
     for (const b of others) {
-      const go = el('button', { type: 'button', class: 'btn', text: b.ready ? 'Duel' : 'Tomorrow', title: b.ready ? `Duel ${b.name}, ${b.owner}'s bot. Rated.` : 'You dueled this bot today. Challenges reset at midnight UTC.' });
+      const left = b.left ?? (b.ready ? 1 : 0);
+      const go = el('button', { type: 'button', class: 'btn', text: b.ready ? `Duel (${left} left)` : 'Tomorrow', title: b.ready ? `Duel ${b.name}, ${b.owner}'s bot. Rated. ${left} of ${h?.daily ?? 3} duels left today.` : 'You dueled this bot as often as you can today. Challenges reset at midnight UTC.' });
       go.disabled = !b.ready || busy;
       go.addEventListener('click', () => this.challenge(b));
       list.append(el('li', {},
@@ -914,7 +917,7 @@ export class FightScreen {
     this.planVessels = this.vessels;
     this.rated = false;
     this.combatContext = combatContext(slot);
-    this.match = new Match({ vessels, seed: (Math.random() * 1e9) | 0, playerAction, learn: [playerAction ? 1 : 0] });
+    this.match = new Match({ vessels, seed: (Math.random() * 1e9) | 0, playerAction, learn: [playerAction ? 1 : 0], arena: this.myArena() });
     this.view = this.match.world;
     this.coach = playerAction ? null : { t: 2 + Math.random() * 2 };
     this.arena.opts.mine = 0;
@@ -942,7 +945,7 @@ export class FightScreen {
     this.rated = m.rated !== false && m.mode !== 'friendly';
     this.vsBots = !!m.vsBots;
     this.rematchGone = false;
-    this.view = viewFromSnapshot(m.snap, m.vessels);
+    this.view = viewFromSnapshot(m.snap, m.vessels, null, m.arena || 'grove');
     this.view.fighters.forEach((f) => { f.tx = f.x; f.ty = f.y; f.taim = f.aim; });
     this.match = { online: true, phase: m.snap.ph, result: null };
     this.combatContext = this.combatRoster.get(m.study);
@@ -1380,7 +1383,7 @@ export class FightScreen {
         ? el('p', { class: `delta ${extra.delta >= 0 ? 'up' : 'down'}`, html: `Rating <b>${extra.delta >= 0 ? '+' : '−'}${Math.abs(extra.delta)}</b> to ${this.net.profile?.rating ?? ''}, ${tierOf(this.net.profile?.rating ?? 1000).name}${extra.repeat ? `<br><small>Worth ${Math.round(Math.max(0.1, 0.6 ** extra.repeat) * 100)}%: fight ${extra.repeat + 1} against them in a day. Repeat fights count for less.</small>` : ''}` })
         : null,
       // Each of your bots in the fight moves its own rating.
-      ...(this.mode === 'online' && this.rated ? (extra.bots || []).map((b) => el('p', { class: `delta ${b.delta >= 0 ? 'up' : 'down'}`, html: `${b.name}: <b>${b.delta >= 0 ? '+' : '−'}${Math.abs(b.delta)}</b> to ${b.rating}${b.savedNow ? '<br><small>Saved to the hall. Other players can now duel it once a day.</small>' : b.toGo ? `<br><small>${b.toGo} more rated ${b.toGo === 1 ? 'fight' : 'fights'} until it is saved to the hall.</small>` : ''}` })) : []),
+      ...(this.mode === 'online' && this.rated ? (extra.bots || []).map((b) => el('p', { class: `delta ${b.delta >= 0 ? 'up' : 'down'}`, html: `${b.name}: <b>${b.delta >= 0 ? '+' : '−'}${Math.abs(b.delta)}</b> to ${b.rating}${b.savedNow ? '<br><small>Saved to the hall. Other players can now duel it three times a day.</small>' : b.toGo ? `<br><small>${b.toGo} more rated ${b.toGo === 1 ? 'fight' : 'fights'} until it is saved to the hall.</small>` : ''}` })) : []),
       self ? null
         : el('p', { class: 'xp-gain', html: `<b>+${this.lastXp || 0} XP</b> toward level ${this.app.level + 1}${this.lastStreakXp ? `, ${Math.round(this.lastStreakXp * XP_MULT)} of it for your win streak` : ''}` }),
       (extra.learned ?? this.combatLearned) ? el('p', { class: 'xp-gain', text: 'Your vessel learned from this fight.' }) : null,

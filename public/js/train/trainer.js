@@ -114,6 +114,8 @@ export class Trainer {
       rules: headRules(s.rules, s.cards),
       duration: s.training.settings.duration,
       ring: s.training.settings.ring,
+      team: s.training.settings.team || 1,
+      arena: this.app.unlocked('arena', s.training.arena) ? s.training.arena : 'grove',
       rivals: this.rivals(),
       dungeon: drillDungeon(s.training.arena),
     };
