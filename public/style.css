@@ -545,14 +545,6 @@ details > * + * { margin-top: 10px; }
 }
 .advice .btn { min-height: 34px; padding: 0 14px; font-size: 14px; }
 
-.goals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.goal {
-  display: grid; justify-items: center; gap: 2px; padding: 7px 4px 6px; cursor: pointer; color: var(--bone-dim);
-  background: rgba(234, 215, 178, 0.04); border: 0; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line);
-  font: 700 15px/1 var(--display); letter-spacing: 0.02em;
-}
-.goal:hover { color: var(--bone); box-shadow: inset 0 0 0 1px var(--bone-dim); }
-.goal[aria-pressed='true'] { color: var(--candle); background: rgba(240, 178, 58, 0.1); box-shadow: inset 0 0 0 1.5px var(--candle); }
 .balance { display: grid; gap: 4px; }
 .balance-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: #140d18; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.8); gap: 1px; }
 .balance-bar i { display: block; background: var(--c); min-width: 2px; transition: flex 200ms; }
@@ -848,7 +840,6 @@ details > * + * { margin-top: 10px; }
   .path a { padding: 3px 10px 3px 4px; }
   .lobby { grid-template-columns: 1fr; }
   .lobby-left, .lobby-right { grid-column: 1; }
-  .goals { grid-template-columns: repeat(2, 1fr); }
   .fight-banner { width: calc(100% - 24px); flex-wrap: wrap; }
   .medal { width: 28px; height: 28px; }
   .path-step { font-size: 16px; }

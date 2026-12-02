@@ -29,7 +29,7 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 
 **Train.** A fresh mind knows nothing. Press **Start training** and it begins to experiment: each round it tries dozens of slightly different copies of itself against sparring partners, and the copies that earn more praise pull the mind toward them.
 
-- **Goals and praise.** One-click goals (Brawl, Close in, Run, Kite, Duel, Hold ground), then fine-tune grouped sliders. Weapon hits and spell hits are separate, so you can switch either off. A ribbon shows what the mind chases most.
+- **Goals and praise.** Use the grouped sliders to set what the mind learns. Weapon hits and spell hits are separate, so you can switch either off. A ribbon shows what the mind chases most.
 - **Strict rules.** Hard limits the mind can never break, in training or fights: never swing, swing only in reach, cast only on target, lock on the foe, never back off, never close in, stay by the marker, never enter the dark.
 - **Playbook.** Up to four strategy cards, each with its own goals, rules and output head in the network. A card's marker can go to a spot you pick, where the vessel stands, the center, behind the foe, or the dark behind the foe.
 - **Cards to train.** Choose **Cycle all** to mix your Playbook cards, including **Usual**, or select one or more cards to train exclusively. Usual is the default card and has its own goals and rules.
