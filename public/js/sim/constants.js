@@ -449,12 +449,14 @@ export const XP_MULT = 1.3;
 // RESET_LEVEL (unlocks past the cap wait for a later season).
 export const MAX_LEVEL = 75;
 export const RESET_LEVEL = 65;
+// A brand-new save starts at this level.
+export const START_LEVEL = 25;
 export const levelXp = (l) => 50 * (l - 1) * l; // total XP needed to reach level l
 export const levelFor = (xp) => { let l = 1; while (l < MAX_LEVEL && xp >= levelXp(l + 1)) l++; return l; };
-// The XP a save may hold: above the cap it drops back to RESET_LEVEL, and it
-// never climbs past the start of MAX_LEVEL.
+// The XP a save may hold: never below the start of START_LEVEL, above the cap
+// it drops back to RESET_LEVEL, and it never climbs past the start of MAX_LEVEL.
 export function cappedXp(xp) {
-  xp = Math.max(0, Number(xp) || 0);
+  xp = Math.max(levelXp(START_LEVEL), Number(xp) || 0);
   if (xp > levelXp(MAX_LEVEL + 1) - 1) return levelXp(RESET_LEVEL);
   return Math.min(xp, levelXp(MAX_LEVEL));
 }
