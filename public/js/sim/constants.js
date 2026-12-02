@@ -299,6 +299,8 @@ export const ARENAS = [
 // Rated (ranked) fights pay far more than practice, more again for a win, and a
 // win streak adds a bonus for each win in a row (up to five).
 export const XP = { round: 1, practice: 25, practiceWin: 25, online: 50, onlineWin: 50, ranked: 90, rankedWin: 160, rankedStreak: 30, rankedStreakMax: 5 };
+// Every XP gain is multiplied by this before it is added.
+export const XP_MULT = 100;
 export const levelXp = (l) => 50 * (l - 1) * l; // total XP needed to reach level l
 export const levelFor = (xp) => { let l = 1; while (xp >= levelXp(l + 1)) l++; return l; };
 export const STARTER = {

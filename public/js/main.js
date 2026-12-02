@@ -6,7 +6,7 @@ import { freshVessel, learnFromCombat, loadState, MAX_VESSELS, saveState } from 
 import { initAudio, setSound } from './audio.js';
 import { portrait } from './render/art.js';
 import { Trainer } from './train/trainer.js';
-import { XP, UNLOCKS, levelFor, levelXp, unlockLevel } from './sim/constants.js';
+import { XP, XP_MULT, UNLOCKS, levelFor, levelXp, unlockLevel } from './sim/constants.js';
 import { unlockName } from './ui/names.js';
 
 import { DraftScreen } from './ui/draft.js';
@@ -68,6 +68,7 @@ const app = {
   gainXp(amount, source) {
     const p = state.progress;
     if (!amount) return 0;
+    amount = Math.round(amount * XP_MULT);
     const before = levelFor(p.xp);
     p.xp += amount;
     const after = levelFor(p.xp);
