@@ -2,7 +2,7 @@
 // drives the shared animation loop.
 
 import { initAccount, initUsernameForm } from './account.js';
-import { freshVessel, learnFromCombat, loadState, MAX_VESSELS, saveState } from './store.js';
+import { freshVessel, learnFromCombat, loadState, MAX_VESSELS, newBotId, saveState } from './store.js';
 import { initAudio, setSound } from './audio.js';
 import { portrait } from './render/art.js';
 import { Trainer } from './train/trainer.js';
@@ -58,6 +58,21 @@ const app = {
     if (state.slots.length >= MAX_VESSELS) return;
     state.slots.push(freshVessel(state.slots));
     app.selectSlot(state.slots.length - 1);
+  },
+  // Copies the active vessel (look, loadout, mind, cards, training) into a new
+  // slot. It gets its own bot id so the server rates the copy separately.
+  duplicateSlot() {
+    if (state.slots.length >= MAX_VESSELS) return;
+    app.trainer.stop();
+    const copy = structuredClone(app.character);
+    copy.vessel.id = newBotId();
+    const base = copy.vessel.name.replace(/ \d+$/, '').slice(0, 15);
+    const taken = new Set(state.slots.map((slot) => slot.vessel.name));
+    let n = 2;
+    while (taken.has(`${base} ${n}`)) n++;
+    copy.vessel.name = `${base} ${n}`;
+    state.slots.splice(state.activeSlot + 1, 0, copy);
+    app.selectSlot(state.activeSlot + 1);
   },
   deleteSlot() {
     if (state.slots.length <= 1) return;
