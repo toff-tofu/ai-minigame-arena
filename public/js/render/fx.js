@@ -3,6 +3,7 @@
 
 import { INK, BLOOD, BONE, WISP, CANDLE, alpha, mix } from './art.js';
 
+const MAX_SHAKE_OFFSET = 12; // CSS pixels from the camera center
 const rand = (a, b) => a + Math.random() * (b - a);
 
 export class Fx {
@@ -21,6 +22,8 @@ export class Fx {
     this.parts.length = 0;
     this.effects.length = 0;
     this.trauma = 0;
+    this.kickX = 0;
+    this.kickY = 0;
     this.pendingDecals.length = 0;
   }
 
@@ -151,7 +154,11 @@ export class Fx {
     const t = this.time * 38;
     // Smooth pseudo-noise so the shake reads as a jolt, not static.
     const n = (o) => Math.sin(t + o) * 0.6 + Math.sin(t * 1.7 + o * 2.3) * 0.4;
-    return { x: n(1) * 16 * s + this.kickX * scale, y: n(5) * 12 * s + this.kickY * scale, rot: n(9) * 0.018 * s };
+    const x = n(1) * 16 * s + this.kickX * scale;
+    const y = n(5) * 12 * s + this.kickY * scale;
+    const distance = Math.hypot(x, y);
+    const limit = distance > MAX_SHAKE_OFFSET ? MAX_SHAKE_OFFSET / distance : 1;
+    return { x: x * limit, y: y * limit, rot: n(9) * 0.018 * s };
   }
 
   // Draw the particles. project(x, y, z) -> [sx, sy]; zoom scales sizes.
