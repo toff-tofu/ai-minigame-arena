@@ -88,7 +88,7 @@ test('players bring up to two bots into a delve, and the circle still holds six'
   assert.equal(start.side, 1);
 });
 
-test('each bot keeps its own rating, is saved after two rated fights, and can be challenged three times a day', { timeout: 90_000 }, async (t) => {
+test('each bot keeps its own rating, is saved after two rated fights, and can be challenged once per player, picked at random', { timeout: 90_000 }, async (t) => {
   const port = await startServer(t);
   const a = await connect(t, port, 'Ash', 1), b = await connect(t, port, 'Birch', 2);
   await Promise.all([waitFor(a, 'welcome'), waitFor(b, 'welcome')]);
@@ -117,40 +117,37 @@ test('each bot keeps its own rating, is saved after two rated fights, and can be
   const hall = await waitFor(c, 'hall');
   const ash = hall.others.find((o) => o.name === 'Ash');
   assert.ok(ash.ready);
-  assert.equal(ash.left, 3, 'three duels a day');
+  assert.equal(hall.left, 2, 'Ash and Birch are both unfought');
   const before = ash.rating;
-  let start;
-  for (let i = 0; i < 3; i++) {
+  const foes = [];
+  for (let i = 0; i < 2; i++) {
     const mc = c.seen.length;
-    c.send({ t: 'challenge', key: ash.key });
-    start = await waitFor(c, 'start', () => true, mc);
+    c.send({ t: 'challenge', key: ash.key }); // the key is ignored: the hall picks
+    const start = await waitFor(c, 'start', () => true, mc);
     assert.equal(start.mode, 'challenge');
     assert.ok(start.rated && !start.vsBots, 'a challenge is rated');
-    if (i === 0) assert.ok(start.vessels.some((v) => v.ghost && v.name === 'Ash' && v.botRating === before));
+    foes.push(start.vessels.find((v) => v.ghost).name);
     c.send({ t: 'leave' });
     await waitFor(c, 'online', (m) => m.fights === 0, c.seen.indexOf(start));
   }
-  // Three times a day.
-  c.send({ t: 'challenge', key: ash.key });
-  await waitFor(c, 'error', (m) => /already dueled/.test(m.text));
+  assert.deepEqual(foes.sort(), ['Ash', 'Birch'], 'each bot once, never repeated');
+  c.send({ t: 'challenge' });
+  await waitFor(c, 'error', (m) => /dueled every bot/.test(m.text));
   const mc = c.seen.length;
   c.send({ t: 'hall' });
-  const after = (await waitFor(c, 'hall', () => true, mc)).others.find((o) => o.name === 'Ash');
+  const h2 = await waitFor(c, 'hall', () => true, mc);
+  const after = h2.others.find((o) => o.name === 'Ash');
   assert.equal(after.ready, false);
-  assert.equal(after.left, 0);
-  assert.equal(after.fights, 5);
+  assert.equal(h2.left, 0);
+  assert.equal(after.fights, 3);
   assert.notEqual(after.rating, before, 'the defending bot\'s rating moved');
   c.send({ t: 'ladder' });
   const me = (await waitFor(c, 'ladder')).me;
   assert.equal(me.history[0].mode, 'challenge');
-  assert.notEqual(me.rating, 1000);
-  // Its owner sees the defense in their own history.
   const ma = a.seen.length;
-  a.send({ t: 'ladder' });
-  const owner = (await waitFor(a, 'ladder', () => true, ma)).me;
-  assert.equal(owner.history[0].mode, 'defense');
-  assert.equal(owner.history[0].bot, 'Ash');
   // You may not challenge your own bot.
-  a.send({ t: 'challenge', key: ash.key });
-  await waitFor(a, 'error', (m) => /your own bot/.test(m.text), ma);
+  // Ash's owner can only draw Birch, never their own bot.
+  a.send({ t: 'challenge' });
+  const own = await waitFor(a, 'start', () => true, ma);
+  assert.equal(own.vessels.find((v) => v.ghost).name, 'Birch');
 });

@@ -210,10 +210,9 @@ function ladderTop(n = 25) {
 // Each vessel slot (a "bot") keeps its own rating inside its owner's profile:
 // profile.bots[botId] = { name, look, loadout, rating, best, fights, wins, losses, draws }.
 // After HALL_AFTER rated fights a bot is saved to the hall, where other players
-// may challenge it up to HALL_DAILY times a day. Its rating, and its owner's,
-// rides on those duels.
+// may duel it once each. The hall picks the foe at random; players do not choose.
+// Its rating, and its owner's, rides on those duels.
 const HALL_AFTER = 2;
-const HALL_DAILY = 3;
 const DEFENSE_SHARE = 0.5; // an owner's own rating moves half as much while their bot defends
 
 const hall = store.loadHall(); // `${profileId}.${botId}` -> { pid, botId, vessel, savedAt }
@@ -226,13 +225,8 @@ function saveHall(entries) {
 const botRecord = (profile, botId) => (botId && profile?.bots?.[botId]) || null;
 const freshBot = (v) => ({ name: v.name, look: v.look, loadout: v.loadout, rating: START_RATING, best: START_RATING, fights: 0, wins: 0, losses: 0, draws: 0 });
 const hallKey = (pid, botId) => `${pid}.${botId}`;
-const today = () => new Date().toISOString().slice(0, 10); // challenges reset at midnight UTC
-// profile.challenged[key] is 'YYYY-MM-DD' (one duel that day) or 'YYYY-MM-DD#n'.
-function duelsToday(profile, key) {
-  const v = profile?.challenged?.[key];
-  if (typeof v !== 'string' || !v.startsWith(today())) return 0;
-  return Number(v.split('#')[1]) || 1;
-}
+// profile.challenged[key] marks a hall bot this player has already dueled (once, ever).
+const dueled = (profile, key) => !!profile?.challenged?.[key];
 
 // What the hall keeps of a vessel: enough to field it again.
 const hallVessel = (v) => ({ name: v.name, look: v.look, loadout: v.loadout, cards: v.cards, rules: v.rules, rounds: v.rounds, params: v.paramsB64 });
@@ -244,7 +238,7 @@ function hallEntryView(key, e, viewer) {
   return {
     key, name: b.name, owner: profileName(owner), look: b.look, loadout: b.loadout, rounds: e.vessel.rounds,
     rating: b.rating, wins: b.wins, losses: b.losses, draws: b.draws, fights: b.fights,
-    mine: viewer?.id === e.pid, left: Math.max(0, HALL_DAILY - duelsToday(viewer, key)), ready: duelsToday(viewer, key) < HALL_DAILY,
+    mine: viewer?.id === e.pid, ready: !dueled(viewer, key),
   };
 }
 
@@ -256,7 +250,8 @@ function hallList(viewer) {
     botId, name: b.name, look: b.look, loadout: b.loadout, rating: b.rating, wins: b.wins, losses: b.losses, draws: b.draws, fights: b.fights,
     saved: !!hall[hallKey(viewer.id, botId)], toGo: Math.max(0, HALL_AFTER - b.fights),
   })).sort((a, b) => b.rating - a.rating);
-  return { t: 'hall', others, mine, after: HALL_AFTER, daily: HALL_DAILY, day: today() };
+  const left = all.filter((e) => !e.mine && e.ready).length;
+  return { t: 'hall', others, mine, after: HALL_AFTER, left };
 }
 
 function botLadder(n = 25) {
@@ -895,19 +890,16 @@ function onMessage(c, raw) {
       break;
     case 'challenge': {
       if (!c.vessel || c.match || !c.profile) return;
-      const key = String(msg.key || '');
-      const e = hall[key];
-      if (!e) { send(c, { t: 'error', text: 'That bot is no longer in the hall.' }); return; }
-      if (e.pid === c.profile.id) { send(c, { t: 'error', text: 'You cannot challenge your own bot.' }); return; }
-      const done = duelsToday(c.profile, key);
-      if (done >= HALL_DAILY) { send(c, { t: 'error', text: `You already dueled that bot ${HALL_DAILY} times today. Try again tomorrow.` }); return; }
+      // The hall picks a random bot you have not dueled yet; you cannot choose.
+      const open = Object.entries(hall).filter(([k, e]) => e.pid !== c.profile.id && !dueled(c.profile, k) && hallEntryView(k, e, c.profile));
+      if (!open.length) { send(c, { t: 'error', text: 'You have dueled every bot in the hall. Wait for new ones to be saved.' }); return; }
+      const key = open[Math.floor(Math.random() * open.length)][0];
       const ghost = ghostSeat(key);
       if (!ghost) { send(c, { t: 'error', text: 'That bot could not be fielded.' }); return; }
       leaveLastMatches(c);
       leaveQueue(c);
-      // Up to HALL_DAILY duels a day per bot: only today's entries are kept.
-      const day = today();
-      c.profile.challenged = Object.fromEntries([...Object.entries(c.profile.challenged || {}).filter(([, d]) => typeof d === 'string' && d.startsWith(day)), [key, `${day}#${done + 1}`]]);
+      // Once per bot, ever. Older date-stamped entries still count as dueled.
+      c.profile.challenged = { ...(c.profile.challenged || {}), [key]: 1 };
       saveLadder();
       startMatch([[c], [ghost]], 'challenge');
       send(c, hallList(c.profile));
