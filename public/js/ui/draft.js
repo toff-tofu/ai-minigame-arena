@@ -160,7 +160,7 @@ export class DraftScreen {
     host.append(
       el('div', { class: 'path-head' }, el('h2', { text: `Level ${lv}` }), el('span', { text: capped ? `The highest level for now` : `${fmt(xp - cur)} of ${fmt(next - cur)} XP to level ${lv + 1}` })),
       el('div', { class: 'path-bar' }, el('i', { style: `width:${capped ? 100 : Math.round(((xp - cur) / (next - cur)) * 100)}%` })),
-      el('p', { class: 'fine', text: capped ? `Levels stop at ${MAX_LEVEL} for now. Unlocks past it open in a later season.` : 'Earn XP by training, fighting, and winning fights. Online fights are worth double.' }),
+      capped ? null : el('p', { class: 'fine', text: 'Earn XP by training, fighting, and winning fights. Online fights are worth double.' }),
     );
     const list = el('ol', { class: 'path-steps' });
     for (const u of UNLOCKS) {

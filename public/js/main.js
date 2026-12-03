@@ -27,7 +27,7 @@ function applyLevel40() {
   return true;
 }
 if (progress?.level40GrantAvailable) applyLevel40();
-// Levels stop at MAX_LEVEL for now; a save above it goes back to level 65.
+// Normalize saved XP to the supported range.
 {
   const xp = cappedXp(state.progress.xp);
   if (xp !== state.progress.xp) {
@@ -125,7 +125,8 @@ const app = {
     const after = levelFor(p.xp);
     if (after > before) {
       const items = UNLOCKS.filter((u) => u.level > before && u.level <= after).flatMap((u) => u.items.map(([k, v]) => unlockName(k, v)));
-      toast(`Level ${after}! Unlocked: ${[...new Set(items)].join(', ')}.`, 6500);
+      const unlocked = items.length ? ` You unlocked ${[...new Set(items)].join(', ')}.` : '';
+      toast(`Level ${after}!${unlocked}`, 6500);
       screens.draft?.build?.();
       screens.fight?.renderLobby?.();
     }

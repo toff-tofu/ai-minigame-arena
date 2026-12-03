@@ -1,6 +1,6 @@
 // Fight: matchmaking, invite codes, house rivals, and direct play against your bot.
 
-import { MAX_HP, HEARTS, SPIRIT_MAX, FIGHT, FFA_MIN, FFA_MAX, MAX_CARDS, USUAL_CARD, ARENA_R, CARD_TARGETS, ARENAS, XP, XP_MULT, cardTarget, unlockLevel } from '../sim/constants.js';
+import { MAX_HP, HEARTS, SPIRIT_MAX, FIGHT, FFA_MIN, FFA_MAX, MAX_CARDS, USUAL_CARD, ARENA_R, CARD_TARGETS, ARENAS, XP, XP_MULT, MAX_LEVEL, cardTarget, unlockLevel } from '../sim/constants.js';
 import { Match, viewFromSnapshot } from '../sim/match.js';
 import { captureBattle, restoreBattle } from '../sim/battle-checkpoint.js';
 import { createWorld, spellCost, step } from '../sim/sim.js';
@@ -1496,6 +1496,7 @@ export class FightScreen {
       : `Time ran out. ${won ? 'Your side' : 'Their side'} had more health left.`;
     const st = result.stats;
     const cols = order.length;
+    const xpProgress = this.app.level >= MAX_LEVEL ? ` · Level ${MAX_LEVEL} cap reached` : ` toward level ${this.app.level + 1}`;
     const row = (label, f) => [el('span', { text: label }), ...order.map((i) => el('b', { text: String(f(st[i])) }))];
     const box = el('div', { class: 'result-box frame' },
       el('h2', { class: draw ? '' : won ? 'win' : 'lose', text: draw ? 'Draw' : won ? (ffa ? 'Last one standing' : 'Victory') : 'Defeat' }),
@@ -1508,7 +1509,7 @@ export class FightScreen {
       // Each of your bots in the fight moves its own rating.
       ...(this.mode === 'online' && this.rated ? (extra.bots || []).map((b) => el('p', { class: `delta ${b.delta >= 0 ? 'up' : 'down'}`, html: `${b.name}: <b>${b.delta >= 0 ? '+' : '−'}${Math.abs(b.delta)}</b> to ${b.rating}${b.savedNow ? '<br><small>Saved to the hall. Other players can now duel it once each.</small>' : b.toGo ? `<br><small>${b.toGo} more rated ${b.toGo === 1 ? 'fight' : 'fights'} until it is saved to the hall.</small>` : ''}` })) : []),
       self ? null
-        : el('p', { class: 'xp-gain', html: `<b>+${this.lastXp || 0} XP</b> toward level ${this.app.level + 1}${this.lastStreakXp ? `, ${Math.round(this.lastStreakXp * XP_MULT)} of it for your win streak` : ''}` }),
+        : el('p', { class: 'xp-gain', html: `<b>+${this.lastXp || 0} XP</b>${xpProgress}${this.lastStreakXp ? `, ${Math.round(this.lastStreakXp * XP_MULT)} of it for your win streak` : ''}` }),
       (extra.learned ?? this.combatLearned) ? el('p', { class: 'xp-gain', text: 'Your vessel learned from this fight.' }) : null,
       el('div', { class: 'result-table', style: `grid-template-columns: 1fr repeat(${cols}, auto)` },
         el('span', { class: 'h' }), ...order.map((i) => el('b', { class: `h${team(i) === myTeam ? ' ally' : ' foe'}`, text: v[i].name, title: v[i].owner ? `${v[i].name}, ${v[i].owner}'s bot` : v[i].name })),

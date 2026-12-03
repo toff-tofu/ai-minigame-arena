@@ -445,9 +445,8 @@ export const ARENAS = [
 export const XP = { round: 1, practice: 25, practiceWin: 25, online: 50, onlineWin: 50, ranked: 90, rankedWin: 160, rankedStreak: 30, rankedStreakMax: 5 };
 // Every XP gain is multiplied by this before it is added.
 export const XP_MULT = 1.3;
-// Levels stop at MAX_LEVEL for now. A save found above it is set back to
-// RESET_LEVEL (unlocks past the cap wait for a later season).
-export const MAX_LEVEL = 75;
+// Levels stop at MAX_LEVEL. A save found above it is set back to RESET_LEVEL.
+export const MAX_LEVEL = 99;
 export const RESET_LEVEL = 65;
 // A brand-new save starts at this level.
 export const START_LEVEL = 25;

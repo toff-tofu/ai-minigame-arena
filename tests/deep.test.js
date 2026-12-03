@@ -46,13 +46,16 @@ test('ten deep weapons, five deep spells and twenty deep cloaks unlock between l
   assert.equal(Math.max(...UNLOCKS.map((u) => u.level)), 90);
 });
 
-test('levels stop at 75, and a save above it is set back to 65', () => {
-  assert.equal(levelFor(levelXp(MAX_LEVEL)), MAX_LEVEL);
-  assert.equal(levelFor(levelXp(90)), MAX_LEVEL, 'XP past the cap never shows a higher level');
-  assert.equal(levelFor(cappedXp(levelXp(80))), RESET_LEVEL);
-  assert.equal(levelFor(cappedXp(levelXp(76))), RESET_LEVEL);
-  assert.equal(cappedXp(levelXp(50) + 7), levelXp(50) + 7, 'saves under the cap are untouched');
-  assert.equal(levelFor(cappedXp(levelXp(75) + 100)), 75);
+test('XP advances past the old cap and stops at level 99', () => {
+  assert.equal(MAX_LEVEL, 99);
+  assert.equal(cappedXp(levelXp(75) + 100), levelXp(75) + 100);
+  for (const id of ['fangs', 'crescent', 'coffin', 'kusari']) {
+    const level = unlockLevel('weapon', id);
+    assert.equal(levelFor(cappedXp(levelXp(level))), level, `${id} can be unlocked`);
+  }
+  assert.equal(levelFor(levelXp(100)), 99);
+  assert.equal(cappedXp(levelXp(100) - 1), levelXp(99));
+  assert.equal(cappedXp(levelXp(100)), levelXp(RESET_LEVEL));
 });
 
 test('mend heals far more and heals allies close by', () => {
