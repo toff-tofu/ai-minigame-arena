@@ -11,5 +11,8 @@
     "start": "node server/server.js",
     "test": "node --test tests/*.test.js",
     "pretrain": "node tools/pretrain.js"
+  },
+  "dependencies": {
+    "pg": "8.23.1"
   }
 }

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://railway.com/railway.schema.json",
+  "environments": {
+    "production": {
+      "deploy": {
+        "healthcheckPath": "/health",
+        "healthcheckTimeout": 1500,
+        "ipv6EgressEnabled": true
+      }
+    }
+  }
+}

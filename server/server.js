@@ -1,5 +1,5 @@
 // Skirry server: serves the game, pairs players, and referees online fights.
-// Zero dependencies. Run with `npm start`, then open http://localhost:4173.
+// Run with `npm start`, then open http://localhost:4173.
 
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
@@ -8,10 +8,12 @@ import { randomBytes } from 'node:crypto';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { accountId, handleAccount, onlineAccount, railwayOrigin } from './accounts.js';
-import { handleProgress, openLevel40Grant } from './progress.js';
+import { fileProgressStore, handleProgress, openLevel40Grant } from './progress.js';
 import { handleUpgrade } from './ws.js';
 import { createDelve } from './delve.js';
 import { openStore } from './db.js';
+import { openSupabaseStore, supabasePool } from './postgres.js';
+import { startRailwayBackup } from './railway-backup.js';
 import { Match } from '../public/js/sim/match.js';
 import { combatPraise } from '../public/js/sim/combat-experience.js';
 import { decodeParams, encodeParams } from '../public/js/sim/brain.js';
@@ -48,7 +50,7 @@ const server = createServer(async (req, res) => {
     }
     if (await handleAccount(req, res, url, accountUsername, (id) => typeof ladder[id]?.username === 'string')) return;
     if (url.pathname === '/api/account/username') return await updateUsername(req, res);
-    if (url.pathname === '/api/account/progress') return await handleProgress(req, res, DATA_DIR, level40Grant);
+    if (url.pathname === '/api/account/progress') return await handleProgress(req, res, progressStore, level40Grant);
     if (url.pathname === '/health') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ ok: true, online: clients.size, matches: matches.size, waiting: waitingCounts() }));
@@ -97,24 +99,48 @@ function dataDirectory() {
   return directory;
 }
 
-const DATA_DIR = dataDirectory();
 const START_RATING = 1000;
-
-// Profiles, usernames and the hall live in a SQLite database (server/db.js).
-// The in-memory `ladder` mirrors the profiles table.
-const store = openStore(DATA_DIR);
-const ladder = store.loadProfiles();
-const level40Grant = openLevel40Grant(DATA_DIR, Object.keys(ladder));
+if (railwayOrigin && process.env.RAILWAY_PROJECT_ID && !process.env.SKIRRY_DATABASE_URL) {
+  throw new Error('Production requires SKIRRY_DATABASE_URL.');
+}
+const database = process.env.SKIRRY_DATABASE_URL ? supabasePool() : null;
+const dataDir = database ? null : dataDirectory();
+const store = database ? await openSupabaseStore(database) : openStore(dataDir);
+const ladder = database ? store.profiles : store.loadProfiles();
+const hall = database ? store.hall : store.loadHall();
+const level40Grant = database ? store.level40Grant : openLevel40Grant(dataDir, Object.keys(ladder));
+const progressStore = database ? store : fileProgressStore(dataDir);
+const stopBackup = database && process.env.DATABASE_URL ? startRailwayBackup(database, process.env.DATABASE_URL) : null;
+const dirtyProfiles = new Set();
+let pendingWrites = Promise.resolve();
 let ladderTimer = 0;
-function flushLadder() {
-  clearTimeout(ladderTimer);
-  ladderTimer = 0;
-  try {
-    store.saveProfiles(Object.values(ladder));
-  } catch (err) { console.warn('Could not save the ladder', err.message); }
+let shuttingDown = false;
+
+function writeLadder(work) {
+  const write = pendingWrites.then(work);
+  pendingWrites = write.catch(() => {});
+  return write;
 }
 
-function saveLadder() {
+async function flushLadder() {
+  clearTimeout(ladderTimer);
+  ladderTimer = 0;
+  await writeLadder(async () => {
+    const ids = [...dirtyProfiles];
+    dirtyProfiles.clear();
+    if (!ids.length) return;
+    try {
+      await store.saveProfiles(ids.map((id) => ladder[id]));
+    } catch (err) {
+      for (const id of ids) dirtyProfiles.add(id);
+      console.warn('Could not save the ladder:', err.code ?? err.name);
+      if (!shuttingDown && !ladderTimer) ladderTimer = setTimeout(flushLadder, 1000);
+    }
+  });
+}
+
+function saveLadder(id) {
+  dirtyProfiles.add(id);
   if (ladderTimer) return;
   ladderTimer = setTimeout(flushLadder, 1000);
 }
@@ -129,7 +155,7 @@ function profileFor(id, key) {
 function createProfile(id, key) {
   const fresh = { id, key, name: 'Vessel', look: null, rating: START_RATING, best: START_RATING, wins: 0, losses: 0, draws: 0, kos: 0, dealt: 0, taken: 0, fights: 0, streak: 0, history: [], joined: Date.now() };
   ladder[fresh.id] = fresh;
-  saveLadder();
+  saveLadder(fresh.id);
   return fresh;
 }
 
@@ -173,12 +199,14 @@ async function updateUsername(req, res) {
 
   const p = ladder[id] ?? createProfile(id);
   try {
-    store.saveUsername(p, username);
+    await writeLadder(async () => {
+      await store.saveUsername(p, username);
+      p.username = username;
+    });
   } catch (err) {
     console.error('Could not save a username:', err.message);
     return res.writeHead(503).end();
   }
-  p.username = username;
   for (const c of clients.values()) {
     if (c.account !== id || !c.vessel) continue;
     c.vessel = { ...c.vessel, owner: username };
@@ -214,13 +242,6 @@ function ladderTop(n = 25) {
 // Its rating, and its owner's, rides on those duels.
 const HALL_AFTER = 2;
 const DEFENSE_SHARE = 0.5; // an owner's own rating moves half as much while their bot defends
-
-const hall = store.loadHall(); // `${profileId}.${botId}` -> { pid, botId, vessel, savedAt }
-function saveHall(entries) {
-  try {
-    store.saveHall(entries);
-  } catch (err) { console.warn('Could not save the hall', err.message); }
-}
 
 const botRecord = (profile, botId) => (botId && profile?.bots?.[botId]) || null;
 const freshBot = (v) => ({ name: v.name, look: v.look, loadout: v.loadout, rating: START_RATING, best: START_RATING, fights: 0, wins: 0, losses: 0, draws: 0 });
@@ -668,7 +689,16 @@ function settle(m, tickTime) {
     m.settled = true;
     return true;
   }
-  if (tickTime < (m.saveRetryAt ?? 0)) return false;
+  if (shuttingDown || m.saving || tickTime < (m.saveRetryAt ?? 0)) return false;
+  m.saving = true;
+  writeLadder(() => saveMatchResult(m, r)).catch((err) => {
+    console.error(`Could not save ranked match ${m.id}:`, err.code ?? err.name);
+    m.saveRetryAt = performance.now() + 1000;
+  }).finally(() => { m.saving = false; });
+  return false;
+}
+
+async function saveMatchResult(m, r) {
   const { teamIds, teams, vessels } = m.match;
   // A seat's owner: itself, or the player a squad puppet belongs to.
   const ownerOf = (side) => m.players[side].owner || m.players[side];
@@ -762,26 +792,23 @@ function settle(m, tickTime) {
   });
   // Puppets' owners may already have a copy; make sure every copy is written.
   for (const [profile, updated] of copies) if (!results.some((x) => x.profile === profile)) results.push({ side: -1, profile, updated, delta: 0, repeat: 0 });
-  try {
-    store.saveProfiles(results.map((x) => x.updated));
-  } catch (err) {
-    console.error(`Could not save ranked match ${m.id}: ${err.message}`);
-    m.saveRetryAt = tickTime + 1000;
-    return false;
-  }
-  for (const { profile, updated } of results) Object.assign(profile, updated);
   // Bots that have proven themselves are saved (or refreshed) in the hall.
   const hallChanges = {};
   for (const e of saved) {
     const fresh = !hall[e.key];
-    hall[e.key] = hallChanges[e.key] = { pid: e.pid, botId: e.botId, vessel: e.vessel, savedAt: now };
+    hallChanges[e.key] = { pid: e.pid, botId: e.botId, vessel: e.vessel, savedAt: now };
     if (fresh) botChanges[e.side].savedNow = true;
   }
-  if (saved.length) saveHall(hallChanges);
+  await store.saveProfiles(results.map((x) => x.updated), hallChanges);
+  for (const { profile, updated } of results) {
+    // A hall challenge can be queued while the ratings are being written.
+    const { challenged, ...ratingChanges } = updated;
+    Object.assign(profile, ratingChanges);
+  }
+  Object.assign(hall, hallChanges);
   m.ratingChanges = Object.fromEntries(results.filter((x) => x.side >= 0).map(({ side, delta, repeat }) => [side, { delta, repeat }]));
   m.botChanges = botChanges;
   m.settled = true;
-  return true;
 }
 
 function endMatch(m) {
@@ -895,6 +922,7 @@ function leaveLastMatches(...group) {
 const delve = createDelve({ send, makeCode, cleanVessel });
 
 function onMessage(c, raw) {
+  if (shuttingDown) return;
   let msg;
   try { msg = JSON.parse(raw); } catch { return; }
   if (typeof msg?.t === 'string' && msg.t[0] === 'd' && delve.onMessage(c, msg)) return;
@@ -911,6 +939,7 @@ function onMessage(c, raw) {
       }
       c.vessel = v;
       c.profile.look = v.look;
+      saveLadder(c.profile.id);
       send(c, { t: 'welcome', id: c.profile.id, key: c.profile.key, profile: publicProfile(c.profile) });
       if (c.party) partyState(c.party);
       delve.refresh(c);
@@ -938,7 +967,7 @@ function onMessage(c, raw) {
       leaveQueue(c);
       // Once per bot, ever. Older date-stamped entries still count as dueled.
       c.profile.challenged = { ...(c.profile.challenged || {}), [key]: 1 };
-      saveLadder();
+      saveLadder(c.profile.id);
       startMatch([[c], [ghost]], 'challenge');
       send(c, hallList(c.profile));
       break;
@@ -1060,7 +1089,7 @@ function onMessage(c, raw) {
 }
 
 server.on('upgrade', (req, socket) => {
-  if (!req.url.startsWith('/ws')) { socket.destroy(); return; }
+  if (shuttingDown || !req.url.startsWith('/ws')) { socket.destroy(); return; }
   handleUpgrade(req, socket, (ws) => {
     const c = { id: nextId++, ws, vessel: null, account: onlineAccount(req), profile: null, match: null, side: 0, team: 0, room: null, party: null, lastMatch: null };
     clients.set(c.id, c);
@@ -1083,13 +1112,16 @@ server.on('upgrade', (req, socket) => {
 
 // Write anything still pending before a redeploy or Ctrl-C stops the server.
 for (const signal of ['SIGTERM', 'SIGINT']) {
-  process.once(signal, () => {
-    flushLadder();
-    store.close();
+  process.once(signal, async () => {
+    shuttingDown = true;
+    server.close();
+    await flushLadder();
+    await stopBackup?.();
+    await store.close();
     process.exit(0);
   });
 }
 
 server.listen(PORT, HOST, () => {
-  console.log(`Skirry is running. Open http://localhost:${PORT}`);
+  console.log(`Skirry is running on port ${PORT} with ${database ? 'Supabase' : 'local'} data storage.`);
 });

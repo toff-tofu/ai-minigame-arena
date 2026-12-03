@@ -107,32 +107,31 @@ save dialog. Earlier minigame accounts and replays used a separate database.
 
 The level 40 grant applies once to accounts with an existing save, ladder
 profile, or Google session at rollout. It preserves any XP beyond the start of
-level 40. The rollout record, `level-40-accounts.json`, lives in the data directory.
+level 40.
 
-## Keep leaderboard data across deployments
+## Persistent data
 
-The server stores Elo (players' and each bot's), profiles, account usernames,
-match history and the saved bots in a SQLite database, `skirry.db`, using Node's
-built-in `node:sqlite` (Node 22.13 or newer). Account saves stay in the `progress/`
-directory beside it. Every write is a transaction, and pending changes are written
-when the server is stopped, so a crash or redeploy never leaves a half-written
-leaderboard. On first start, an existing `ladder.json` and `hall.json` are imported
-into the database and kept as `*.imported` backups. Local development defaults to
-`server/data`. Set `SKIRRY_DATA` to use a different directory on persistent
-storage. The older variable `RELAY_DATA` also works.
+Production uses the `SKIRRY_DATABASE_URL` Supabase Postgres connection for
+account saves, usernames, profiles, Elo, match history, the Hall of Bots, and
+rollout metadata. The Railway service handles Google sign-in, WebSockets,
+matchmaking, active fights and Delve. Keep the Google callback and credentials
+on the Railway service.
 
 Signed-in players' browsers also keep a copy of their username. If the server
 ever has no username for that account, the page restores it automatically.
 
-On Railway, the server uses the attached volume by default. An explicit
-`SKIRRY_DATA` or `RELAY_DATA` keeps using its configured directory. The game
-starts even if that directory is outside the volume or if there is no volume.
-In either case, Railway logs a warning because files outside the volume can be
-lost on redeploy. [Railway volume setup](https://docs.railway.com/volumes)
+Railway's private `DATABASE_URL` keeps a copy in `skirry_backup.records`. The
+server refreshes that copy at startup and every five minutes. Check Railway's
+application logs for backup errors. Supabase is the source of truth, so the copy
+can catch up after a failed refresh.
 
-A database file outside a volume is lost on every redeploy, which resets the
-leaderboard and usernames. If the current data is outside a volume, back up
-`skirry.db` (or `ladder.json` and `hall.json` from older versions) and `progress/`
-from the running service before redeploying. Restore them to the
-directory the updated service will use. If the current data is already on a
-volume, keep the same volume and data path.
+Local development without `SKIRRY_DATABASE_URL` uses SQLite and files in
+`server/data`. Override the directory with `SKIRRY_DATA` or `RELAY_DATA`.
+
+For a production migration, save a private snapshot from the running legacy
+deployment with `tools/export-railway-data.js` and stage it using
+`tools/import-railway-data.js stage`. Stop writes to the legacy storage for the
+final export. Run the importer in `final` mode with the fresh snapshot and
+`SKIRRY_RAILWAY_BACKUP_URL` set to the private Railway Postgres connection
+or an SSH tunnel. The importer verifies every row in both databases before
+releasing the new deployment's health check. Keep export files out of Git.

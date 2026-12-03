@@ -37,7 +37,7 @@ function writeJson(file, record) {
   renameSync(file + '.tmp', file);
 }
 
-function grantLevel40(file, current) {
+function grantLevel40(current) {
   if (!current.save?.progress || current.level40Granted) return current;
   const { save } = current;
   const record = { ...current, level40Granted: true };
@@ -45,8 +45,25 @@ function grantLevel40(file, current) {
     record.revision = randomUUID();
     record.save = { ...save, progress: { ...save.progress, xp: LEVEL_40_XP } };
   }
-  writeJson(file, record);
   return record;
+}
+
+export function fileProgressStore(dataDir) {
+  const dir = join(dataDir, 'progress');
+  const path = (id) => join(dir, id + '.json');
+  const version = ({ revision, level40Granted }) => revision + ':' + Boolean(level40Granted);
+  return {
+    readProgress(id) {
+      const state = readProgress(path(id));
+      return { state, version: version(state) };
+    },
+    saveProgress(id, expected, state) {
+      if (version(readProgress(path(id))) !== expected) return false;
+      mkdirSync(dir, { recursive: true });
+      writeJson(path(id), state);
+      return true;
+    },
+  };
 }
 
 export function openLevel40Grant(dataDir, ladderAccounts) {
@@ -67,7 +84,11 @@ export function openLevel40Grant(dataDir, ladderAccounts) {
     if (!accountIdPattern.test(id)) continue;
     accounts.add(id);
     const path = join(progressDir, file.name);
-    try { grantLevel40(path, readProgress(path)); }
+    try {
+      const current = readProgress(path);
+      const granted = grantLevel40(current);
+      if (granted !== current) writeJson(path, granted);
+    }
     catch (err) { console.warn('Could not apply the level 40 grant to an account save.', err.message); }
   }
 
@@ -76,7 +97,7 @@ export function openLevel40Grant(dataDir, ladderAccounts) {
   return { startedAt, accounts };
 }
 
-export async function handleProgress(req, res, dataDir, level40Grant) {
+export async function handleProgress(req, res, store, level40Grant) {
   res.setHeader('Cache-Control', 'no-store');
   const session = accountSession(req);
   if (!session) return res.writeHead(401).end();
@@ -85,19 +106,22 @@ export async function handleProgress(req, res, dataDir, level40Grant) {
   const eligible = level40Grant.accounts.has(id) || signedInAt < level40Grant.startedAt;
   const expected = req.headers['x-relay-save-account'];
   if ((expected || req.method === 'PUT') && expected !== id) return res.writeHead(412).end();
-  const dir = join(dataDir, 'progress');
-  const file = join(dir, id + '.json');
   if (req.method === 'HEAD') {
-    const { revision } = readProgress(file);
+    const { state: { revision } } = await store.readProgress(id);
     if (revision) res.setHeader('X-Relay-Save-Revision', revision);
     return res.writeHead(200).end();
   }
   if (req.method === 'GET') {
-    const current = readProgress(file);
-    const { revision, save, level40Granted } = eligible ? grantLevel40(file, current) : current;
-    const level40GrantAvailable = eligible && !level40Granted;
-    return res.writeHead(200, { 'Content-Type': 'application/json' })
-      .end(JSON.stringify({ revision, save, ...(level40GrantAvailable && { level40GrantAvailable }) }));
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { state, version } = await store.readProgress(id);
+      const next = eligible ? grantLevel40(state) : state;
+      if (next !== state && !await store.saveProgress(id, version, next)) continue;
+      const { revision, save, level40Granted } = next;
+      const level40GrantAvailable = eligible && !level40Granted;
+      return res.writeHead(200, { 'Content-Type': 'application/json' })
+        .end(JSON.stringify({ revision, save, ...(level40GrantAvailable && { level40GrantAvailable }) }));
+    }
+    return res.writeHead(503).end();
   }
   if (req.method !== 'PUT') return res.writeHead(405, { Allow: 'GET, HEAD, PUT' }).end();
   if (!onlineAccount(req)) return res.writeHead(403).end();
@@ -121,13 +145,14 @@ export async function handleProgress(req, res, dataDir, level40Grant) {
     return res.writeHead(400).end();
   }
 
-  const current = readProgress(file);
+  const { state: current, version } = await store.readProgress(id);
   if ((req.headers['x-relay-save-revision'] || null) !== current.revision || wouldLoseProgress(save, current.save)) {
     return res.writeHead(409).end();
   }
-  mkdirSync(dir, { recursive: true });
   const revision = randomUUID();
   const level40Granted = current.level40Granted || (eligible && Number(save.progress.xp) >= LEVEL_40_XP);
-  writeJson(file, { revision, save, ...(level40Granted && { level40Granted }) });
+  if (!await store.saveProgress(id, version, { revision, save, ...(level40Granted && { level40Granted }) })) {
+    return res.writeHead(409).end();
+  }
   return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ revision }));
 }

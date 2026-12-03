@@ -94,9 +94,12 @@ export function openStore(dir) {
     username(account) {
       return db.prepare('SELECT username FROM usernames WHERE account = ?').get(account)?.username ?? null;
     },
-    saveProfiles(profiles) {
+    saveProfiles(profiles, hall = {}) {
       const now = Date.now();
-      transaction(() => { for (const p of profiles) putProfile.run(p.id, JSON.stringify(p), now); });
+      transaction(() => {
+        for (const p of profiles) putProfile.run(p.id, JSON.stringify(p), now);
+        for (const [key, entry] of Object.entries(hall)) putHall.run(key, JSON.stringify(entry), now);
+      });
     },
     saveUsername(profile, username) {
       const now = Date.now();
@@ -104,11 +107,6 @@ export function openStore(dir) {
         putUsername.run(profile.id, username, now);
         putProfile.run(profile.id, JSON.stringify({ ...profile, username }), now);
       });
-    },
-    // Upserts only the given entries ({ key: entry }).
-    saveHall(entries) {
-      const now = Date.now();
-      transaction(() => { for (const [key, e] of Object.entries(entries)) putHall.run(key, JSON.stringify(e), now); });
     },
     close() { db.close(); },
   };
