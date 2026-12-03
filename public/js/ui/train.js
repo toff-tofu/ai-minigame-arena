@@ -1163,6 +1163,18 @@ export class TrainScreen {
     $('#sandbox-hint').hidden = this.s.mind.rounds > 0 || this.trainer.running;
   }
 
+  captureActivity() {
+    return { slot: this.s.vessel.id, running: this.trainer.running || !!this.resumeOnShow, tab: this.tab, speed: this.speed };
+  }
+
+  restoreActivity(saved) {
+    $$('.tabs [role=tab]').find((button) => button.dataset.tab === saved.tab)?.click();
+    $$('[data-speed]').find((button) => +button.dataset.speed === saved.speed)?.click();
+    if (!saved.running || saved.slot !== this.s.vessel.id) return;
+    if (document.hidden) this.resumeOnShow = true;
+    else this.trainer.start();
+  }
+
   // Training only runs while you are on this screen.
   leave() {
     this.active = false;

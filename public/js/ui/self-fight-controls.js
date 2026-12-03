@@ -77,10 +77,10 @@ export class SelfFightControls {
     });
   }
 
-  start(loadout) {
+  start(loadout, dialog = true) {
     this.active = true;
     $('#self-loadout').textContent = [WEAPONS[loadout.weapon], SPELLS[loadout.spell], CLOAKS[loadout.cloak]].map((item) => item.name).join(' · ');
-    this.open(true);
+    if (dialog !== null) this.open(dialog);
   }
 
   open(preFight) {

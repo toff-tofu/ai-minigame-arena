@@ -10,6 +10,7 @@
 import { MAX_HP, HEARTS, MAX_CARDS, USUAL_CARD, CARD_TARGETS, XP_MULT, cardTarget } from '../sim/constants.js';
 import { createWorld } from '../sim/sim.js';
 import { Dungeon, dungeonView, dungeonCardPick, MAX_PARTY, planRun, delveRewards } from '../sim/dungeon.js';
+import { captureBattle, restoreBattle } from '../sim/battle-checkpoint.js';
 import { MODIFIERS_BY_ID } from '../sim/delve-modifiers.js';
 import { initDungeonWorld, spawnMonster } from '../sim/monsters.js';
 import { DUNGEONS, DUNGEON_BY_ID, ALL } from '../sim/bestiary.js';
@@ -18,8 +19,9 @@ import { drawDelveGlyph } from '../render/delve-glyphs.js';
 import { drawCreature, idleCreaturePose } from '../render/creatures.js';
 import { portrait, drawSigil, tarotCanvas, WISP, BLOOD, CANDLE, BONE } from '../render/art.js';
 import { $, el, heartsHTML, tarotButton, toast, fmt } from './widgets.js';
-import { CombatRoster, combatContext, vesselForFight } from '../store.js';
+import { CombatRoster, captureCombatContext, combatContext, restoreCombatContext, vesselForFight } from '../store.js';
 import { play } from '../audio.js';
+import { newActivityId } from '../activity-checkpoint.js';
 
 const ID_KEY = 'relay.id.v1';
 const loadId = () => { try { return JSON.parse(localStorage.getItem(ID_KEY) || 'null') || {}; } catch { return {}; } };
@@ -106,7 +108,7 @@ export class DelveScreen {
   enter() {
     this.connect();
     this.arena.resize();
-    if (this.run && !this.result) { $('#dv-lobby').hidden = true; $('#dv-run').hidden = false; this.arena.resize(); return; }
+    if (this.run) { $('#dv-lobby').hidden = true; $('#dv-run').hidden = false; this.arena.resize(); return; }
     this.renderLobby();
   }
 
@@ -337,16 +339,43 @@ export class DelveScreen {
     const me = { ...vesselForFight(s), owner: this.app.username, params: s.mind.params.slice() };
     const bots = this.botSlots().map((slot) => ({ ...vesselForFight(slot), owner: this.app.username, params: slot.mind.params.slice(), bot: true }));
     const vessels = [me, ...bots];
-    this.vessels = vessels;
+    const seed = (Math.random() * 1e9) | 0;
+    this.battleId = newActivityId();
+    this.openLocalRun(new Dungeon({ vessels, dungeon: dungeonId, seed, learn: [0] }), combatContext(s));
+    this.app.checkpoint('delve');
+  }
+
+  openLocalRun(run, context) {
+    this.vessels = run.vessels;
     this.side = 0;
     this.mode = 'local';
-    this.dungeonId = dungeonId;
-    this.seed = (Math.random() * 1e9) | 0;
-    this.combatContext = combatContext(s);
-    this.run = new Dungeon({ vessels, dungeon: dungeonId, seed: this.seed, learn: [0] });
-    this.botPilots = vessels.map(() => ({ t: Math.random() * 1.5 }));
+    this.dungeonId = run.plan.dungeon;
+    this.seed = run.seed;
+    this.combatContext = context;
+    this.run = run;
     this.beginRunView();
-    this.enterRoomView(this.run.world, this.run.layout());
+    this.enterRoomView(run.world, run.layout());
+  }
+
+  captureActivity() {
+    if (this.mode !== 'local' || !this.run) return null;
+    return {
+      battle: captureBattle(this.run), id: this.battleId, study: captureCombatContext(this.combatContext),
+      pilotT: this.pilotT, manualFor: Math.max(0, this.manualUntil - performance.now()),
+    };
+  }
+
+  restoreActivity(saved) {
+    if (this.run) return;
+    if (!saved.id) throw new Error('Invalid delve checkpoint');
+    const run = restoreBattle('delve', saved.battle);
+    this.battleId = saved.id;
+    this.openLocalRun(run, restoreCombatContext(this.s, saved.study));
+    this.arena.fade = 0;
+    this.pilotT = saved.pilotT;
+    this.manualUntil = performance.now() + saved.manualFor;
+    if (run.boss) this.bossIntro({ who: run.boss.side, boss: run.plan.boss }, false);
+    if (run.result) this.finishRun(run.result, run.experience.lessonsFor(this.side), 0);
   }
 
   startOnline(m) {
@@ -451,10 +480,16 @@ export class DelveScreen {
   finishRun(result, lessons, delay) {
     const run = this.run;
     this.result = result;
-    this.combatLearned = this.app.learnCombat(this.combatContext, lessons);
-    this.lastXp = this.app.gainXp(result.xp || 0, 'delve');
+    const award = () => ({
+      learned: this.app.learnCombat(this.combatContext, lessons),
+      xp: this.app.gainXp(result.xp || 0, 'delve'),
+    });
+    const receipt = this.mode === 'local' ? this.app.settleLocalBattle(this.battleId, award) : award();
+    this.combatLearned = receipt.learned;
+    this.lastXp = receipt.xp;
     if (delay) setTimeout(() => { if (this.run === run) this.showResult(result); }, delay);
     else this.showResult(result);
+    if (this.mode === 'local') this.app.checkpoint('delve');
   }
 
   // ---------------------------------------------------------------- events
@@ -477,16 +512,18 @@ export class DelveScreen {
 
   isBossRoom() { return this.layoutNow?.kind === 'boss'; }
 
-  bossIntro(e) {
+  bossIntro(e, announce = true) {
     const def = ALL[e.boss];
     this.bossSide = e.who;
-    const card = $('#dv-title');
-    card.innerHTML = '';
-    card.append(el('small', { text: def.title }), el('h2', { text: def.name }), el('p', { text: def.line }));
-    card.hidden = false;
-    card.classList.remove('show'); void card.offsetWidth; card.classList.add('show');
-    clearTimeout(this.titleTimer);
-    this.titleTimer = setTimeout(() => { card.hidden = true; }, 3600);
+    if (announce) {
+      const card = $('#dv-title');
+      card.innerHTML = '';
+      card.append(el('small', { text: def.title }), el('h2', { text: def.name }), el('p', { text: def.line }));
+      card.hidden = false;
+      card.classList.remove('show'); void card.offsetWidth; card.classList.add('show');
+      clearTimeout(this.titleTimer);
+      this.titleTimer = setTimeout(() => { card.hidden = true; }, 3600);
+    }
     const bar = $('#dv-boss');
     bar.querySelector('b').textContent = def.name;
     bar.querySelector('small').textContent = def.title;
@@ -860,6 +897,7 @@ export class DelveScreen {
     $('#dv-modifiers').hidden = true;
     $('#dv-run .dv-mod-flight')?.remove();
     this.renderLobby();
+    this.app.checkpoint('delve');
   }
 
   // ---------------------------------------------------------------- frame

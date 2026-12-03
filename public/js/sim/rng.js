@@ -5,7 +5,7 @@ export function makeRng(seed = 1) {
   return rngFromState((seed >>> 0) || 0x9e3779b9);
 }
 
-function rngFromState(s, spare = null) {
+export function rngFromState(s, spare = null) {
   const next = () => {
     s = (s + 0x6d2b79f5) >>> 0;
     let t = s;
@@ -15,6 +15,7 @@ function rngFromState(s, spare = null) {
   };
   const rng = {
     next,
+    state: () => [s, spare],
     fork: () => rngFromState(s, spare),
     range: (a, b) => a + (b - a) * next(),
     int: (n) => Math.floor(next() * n),

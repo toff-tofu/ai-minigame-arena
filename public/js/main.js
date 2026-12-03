@@ -2,7 +2,8 @@
 // drives the shared animation loop.
 
 import { initAccount, initUsernameForm } from './account.js';
-import { freshVessel, learnFromCombat, loadState, MAX_VESSELS, newBotId, saveState } from './store.js';
+import { freshVessel, learnFromCombat, loadState, localBattleReceipt, MAX_VESSELS, newBotId, saveState } from './store.js';
+import { loadActivity, saveActivity } from './activity-checkpoint.js';
 import { initAudio, setSound } from './audio.js';
 import { portrait } from './render/art.js';
 import { Trainer } from './train/trainer.js';
@@ -37,12 +38,25 @@ if (progress?.level40GrantAvailable) applyLevel40();
   }
 }
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const activityAccount = account?.account ?? null;
+let awardingLocalBattle = false;
 
 const app = {
   state,
   active: null,
   toast,
-  save(soon = false) { saveState(state, soon); },
+  save(soon = false) { if (!awardingLocalBattle) saveState(state, soon); },
+  checkpoint(name = app.active) {
+    const screen = screens[name];
+    if (!screen?.captureActivity) return;
+    try { saveActivity(activityAccount, name, screen.captureActivity()); }
+    catch (err) { console.warn('Could not capture the current activity.', err); }
+  },
+  settleLocalBattle(id, award) {
+    awardingLocalBattle = true;
+    try { return localBattleReceipt(state, id, award); }
+    finally { awardingLocalBattle = false; app.save(); }
+  },
   get character() { return state.slots[state.activeSlot]; },
   get username() { return account?.username; },
   selectSlot(index) {
@@ -169,6 +183,7 @@ for (const s of Object.values(screens)) {
 }
 initFolios();
 
+const openedScreens = new Set();
 function route() {
   const name = (location.hash || '#draft').slice(1);
   const next = Object.hasOwn(screens, name) ? name : 'draft';
@@ -177,6 +192,7 @@ function route() {
   }
   if (app.active === next) return;
   screens[app.active]?.leave?.();
+  app.checkpoint();
   app.active = next;
   app.refreshChip();
   for (const sec of $$('.screen')) sec.hidden = sec.dataset.screen !== next;
@@ -185,6 +201,19 @@ function route() {
     else a.removeAttribute('aria-current');
   }
   screens[next].enter?.();
+  if (!openedScreens.has(next)) {
+    openedScreens.add(next);
+    if (screens[next].restoreActivity) {
+      const activity = loadActivity(activityAccount, next);
+      if (activity) {
+        try { screens[next].restoreActivity(activity); }
+        catch (err) {
+          console.warn('Could not resume the saved activity.', err);
+          saveActivity(activityAccount, next, null);
+        }
+      }
+    }
+  }
   window.scrollTo(0, 0);
   void progress?.refresh();
 }
@@ -210,8 +239,13 @@ soundBtn.addEventListener('click', () => {
 });
 
 document.getElementById('google-signin').addEventListener('click', () => app.save());
-window.addEventListener('beforeunload', () => saveState(state));
-document.addEventListener('visibilitychange', () => { if (document.hidden) saveState(state); });
+function saveBeforeLeaving() {
+  app.save();
+  app.checkpoint();
+}
+window.addEventListener('beforeunload', saveBeforeLeaving);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveBeforeLeaving(); });
+setInterval(() => app.checkpoint(), 5000);
 
 route();
 // Handy for poking at the game from the browser console.

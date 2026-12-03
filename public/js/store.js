@@ -327,6 +327,18 @@ export function combatContext(slot) {
   };
 }
 
+export function captureCombatContext(context) {
+  if (!context) return null;
+  const { slot, mind, loadout, profiles } = context;
+  return { id: slot.vessel.id, size: mind.params.length, loadout, profiles };
+}
+
+export function restoreCombatContext(state, saved) {
+  const slot = saved && state.slots.find((item) => item.vessel.id === saved.id);
+  if (!slot || slot.mind.params.length !== saved.size) return null;
+  return { ...combatContext(slot), loadout: saved.loadout, profiles: saved.profiles };
+}
+
 // The server echoes the version it started with, even if another vessel was
 // selected or uploaded before its start message arrived.
 export class CombatRoster {
@@ -354,4 +366,16 @@ export function learnFromCombat(state, context, lessons) {
   mind.combat += 1;
   mind.trainedWith = { weapon: loadout.weapon, spell: loadout.spell };
   return true;
+}
+
+// Keep the award and its receipt in the same progress save so restoring a
+// completed local battle can never count it again against that save.
+export function localBattleReceipt(state, id, award) {
+  const saved = state.progress.localBattleReceipts;
+  const receipts = Array.isArray(saved) ? saved : [];
+  const existing = receipts.find((receipt) => receipt?.id === id);
+  if (existing) return existing;
+  const receipt = { id, ...award() };
+  state.progress.localBattleReceipts = [...receipts, receipt];
+  return receipt;
 }

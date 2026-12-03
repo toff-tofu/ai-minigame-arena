@@ -2,6 +2,7 @@
 
 import { MAX_HP, HEARTS, SPIRIT_MAX, FIGHT, FFA_MIN, FFA_MAX, MAX_CARDS, USUAL_CARD, ARENA_R, CARD_TARGETS, ARENAS, XP, XP_MULT, cardTarget, unlockLevel } from '../sim/constants.js';
 import { Match, viewFromSnapshot } from '../sim/match.js';
+import { captureBattle, restoreBattle } from '../sim/battle-checkpoint.js';
 import { createWorld, spellCost, step } from '../sim/sim.js';
 import { decodeParams } from '../sim/brain.js';
 import { Autopilot } from '../sim/planner.js';
@@ -9,8 +10,9 @@ import { Arena } from '../render/arena.js';
 import { portrait, drawSigil, tarotCanvas, iconCanvas, idlePose, drawVessel, WISP, BLOOD, CANDLE, BONE } from '../render/art.js';
 import { $, el, heartsHTML, tarotButton, toast, fmt } from './widgets.js';
 import { SelfFightControls } from './self-fight-controls.js';
-import { CombatRoster, combatContext, vesselForFight, addSparring } from '../store.js';
+import { CombatRoster, captureCombatContext, combatContext, restoreCombatContext, vesselForFight, addSparring } from '../store.js';
 import { play } from '../audio.js';
+import { newActivityId } from '../activity-checkpoint.js';
 
 const needsSpot = (c) => cardTarget(c) === 'spot';
 const TARGET_BADGE = { spot: 'Choose a place', here: 'Marks where it stands', center: 'Marks the center', flank: 'Marks behind the foe', edge: 'Marks the dark' };
@@ -902,6 +904,7 @@ export class FightScreen {
     this.send({ t: 'ladder' });
     this.send({ t: 'hall' });
     if (self) $('#seal-core').focus({ preventScroll: true });
+    this.app.checkpoint('fight');
   }
 
   startSelf() {
@@ -915,6 +918,7 @@ export class FightScreen {
     this.matchMode = 'self';
     this.startPractice([player, bot], s, (fighter, time) => this.selfControls.action(fighter, time));
     this.selfControls.start(bot.loadout);
+    this.app.checkpoint('fight');
   }
 
   startLocal(rival) {
@@ -927,6 +931,7 @@ export class FightScreen {
     this.rival = rival;
     this.ownFoe = null;
     this.startPractice([me, foe], s);
+    this.app.checkpoint('fight');
   }
 
   // Your active vessel against another of your own vessel slots, both minds fighting.
@@ -940,26 +945,63 @@ export class FightScreen {
     this.rival = null;
     this.ownFoe = slot;
     this.startPractice([me, foe], s);
+    this.app.checkpoint('fight');
   }
 
   startPractice(vessels, slot, playerAction = null) {
+    this.battleId = newActivityId();
+    const match = new Match({ vessels, seed: (Math.random() * 1e9) | 0, playerAction, learn: [playerAction ? 1 : 0], arena: this.myArena() });
+    this.openPractice(match, combatContext(slot));
+  }
+
+  openPractice(match, context) {
     this.mode = 'local';
     this.side = 0;
     this.cmdSide = 0;
     this.own = [0];
-    this.vessels = vessels;
+    this.vessels = match.vessels;
     this.planVessels = this.vessels;
     this.rated = false;
-    this.combatContext = combatContext(slot);
-    this.match = new Match({ vessels, seed: (Math.random() * 1e9) | 0, playerAction, learn: [playerAction ? 1 : 0], arena: this.myArena() });
-    this.view = this.match.world;
-    this.coach = playerAction ? null : { t: 2 + Math.random() * 2 };
+    this.combatContext = context;
+    this.match = match;
+    this.view = match.world;
+    this.coach = match.playerAction ? null : { t: 2 + Math.random() * 2 };
     this.arena.opts.mine = 0;
-    this.arena.setArena(this.myArena());
+    this.arena.setArena(match.arena);
     this.setCardArt();
     this.arena.setWorld(this.view);
     this.arena.reset(true);
     this.showMatch();
+  }
+
+  captureActivity() {
+    if (this.mode !== 'local' || !this.match) return null;
+    return {
+      battle: captureBattle(this.match), id: this.battleId, mode: this.matchMode,
+      study: captureCombatContext(this.combatContext),
+      ownFoe: this.ownFoe?.vessel.id, rival: this.rival?.id,
+      controls: this.controlsPaused ? this.selfControls.preFight : null,
+      coach: this.coach, pilotT: this.pilot.t,
+      manualFor: Math.max(0, this.manualUntil - performance.now()),
+    };
+  }
+
+  restoreActivity(saved) {
+    if (this.match) return;
+    if (!saved.id || !['duel', 'self'].includes(saved.mode)) throw new Error('Invalid practice checkpoint');
+    const self = saved.mode === 'self';
+    const action = self ? (fighter, time) => this.selfControls.action(fighter, time) : null;
+    const match = restoreBattle('fight', saved.battle, action);
+    this.battleId = saved.id;
+    this.matchMode = saved.mode;
+    this.ownFoe = saved.ownFoe ? this.s.slots.find((item) => item.vessel.id === saved.ownFoe) : null;
+    this.rival = self || this.ownFoe ? null : { ...saved.battle.vessels[1], id: saved.rival };
+    this.openPractice(match, restoreCombatContext(this.s, saved.study));
+    this.coach = saved.coach;
+    this.pilot.t = saved.pilotT;
+    this.manualUntil = performance.now() + saved.manualFor;
+    if (self && !match.result) this.selfControls.start(this.vessels[1].loadout, saved.controls);
+    if (match.result) this.showResult(match.result);
   }
 
 
@@ -1252,10 +1294,7 @@ export class FightScreen {
       else if (present && e.type === 'ringMoves') { this.callout('The ring closes', true); }
       else if (present && e.type === 'sudden') this.callout('Sudden death', true);
       else if (e.type === 'end' && this.mode === 'local') {
-        // Queue the result first so nothing in the learning step can keep it from showing.
         this.pendingEnd = { result: e, at: 2.4 };
-        const lessons = this.match.experience.lessonsFor(this.matchMode === 'self' ? 1 : 0);
-        this.combatLearned = this.app.learnCombat(this.combatContext, lessons);
       }
     }
   }
@@ -1390,10 +1429,20 @@ export class FightScreen {
     const self = this.matchMode === 'self';
     const myTeam = extra.team ?? v[this.side].team ?? this.side;
     const won = result.winner === myTeam, draw = result.winner < 0;
+    if (this.mode === 'local') {
+      const receipt = this.app.settleLocalBattle(this.battleId, () => {
+        const lessons = this.match.experience.lessonsFor(self ? 1 : 0);
+        const learned = this.app.learnCombat(this.combatContext, lessons);
+        if (!self) this.recordResult(result, myTeam);
+        return { learned, xp: self ? 0 : this.lastXp };
+      });
+      this.lastXp = receipt.xp;
+      this.combatLearned = receipt.learned;
+    } else if (!this.pendingRecorded) this.recordResult(result, myTeam);
     if (self) {
       this.selfControls.stop();
       $('#self-controls-open').hidden = true;
-    } else if (!this.pendingRecorded) this.recordResult(result, myTeam);
+    }
     play(draw ? 'tick' : won ? 'win' : 'lose');
     const team = (i) => v[i].team ?? i;
     const order = v.map((_, i) => i).sort((a, b) => (team(a) === myTeam ? 0 : 1) - (team(b) === myTeam ? 0 : 1) || a - b);
@@ -1481,6 +1530,7 @@ export class FightScreen {
     r.innerHTML = '';
     r.append(box);
     r.hidden = false;
+    if (this.mode === 'local') this.app.checkpoint('fight');
   }
 
 
