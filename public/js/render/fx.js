@@ -3,7 +3,7 @@
 
 import { INK, BLOOD, BONE, WISP, CANDLE, alpha, mix } from './art.js';
 
-const MAX_SHAKE_OFFSET = 12; // CSS pixels from the camera center
+const MAX_SHAKE_OFFSET = 3; // CSS pixels from the camera center
 const rand = (a, b) => a + Math.random() * (b - a);
 
 export class Fx {
@@ -158,7 +158,7 @@ export class Fx {
     const y = n(5) * 12 * s + this.kickY * scale;
     const distance = Math.hypot(x, y);
     const limit = distance > MAX_SHAKE_OFFSET ? MAX_SHAKE_OFFSET / distance : 1;
-    return { x: x * limit, y: y * limit, rot: n(9) * 0.018 * s };
+    return { x: x * limit, y: y * limit, rot: n(9) * 0.0045 * s };
   }
 
   // Draw the particles. project(x, y, z) -> [sx, sy]; zoom scales sizes.
