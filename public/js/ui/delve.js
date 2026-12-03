@@ -453,12 +453,13 @@ export class DelveScreen {
     this.result = result;
     this.combatLearned = this.app.learnCombat(this.combatContext, lessons);
     this.lastXp = this.app.gainXp(result.xp || 0, 'delve');
-    setTimeout(() => { if (this.run === run) this.showResult(result); }, delay);
+    if (delay) setTimeout(() => { if (this.run === run) this.showResult(result); }, delay);
+    else this.showResult(result);
   }
 
   // ---------------------------------------------------------------- events
 
-  handleEvents(events) {
+  handleEvents(events, present = true) {
     for (const e of events) {
       switch (e.type) {
         case 'bossIntro': this.bossIntro(e); break;
@@ -468,7 +469,7 @@ export class DelveScreen {
         case 'dark': this.callout('The candles gutter', true); break;
         case 'bossPhase': this.flashBossBar(); break;
         case 'end':
-          if (this.mode === 'local' && !this.result) this.finishRun(e, this.run.experience.lessonsFor(this.side), 1800);
+          if (this.mode === 'local' && !this.result) this.finishRun(e, this.run.experience.lessonsFor(this.side), present ? 1800 : 0);
           break;
       }
     }
@@ -753,7 +754,7 @@ export class DelveScreen {
   }
 
   // Auto cards (yours, if on) and the house rivals' cards in a local run.
-  autoTick(dt) {
+  autoTick(dt, now = performance.now()) {
     if (!this.run || this.result) return;
     const w = this.mode === 'local' ? this.run.world : this.view;
     const phase = this.mode === 'local' ? this.run.phase : this.view.phase;
@@ -761,7 +762,7 @@ export class DelveScreen {
     this.pilotT -= dt;
     if (this.pilotT > 0) return;
     this.pilotT = 1.5;
-    if (this.s.settings.autoPlay !== false && performance.now() > (this.manualUntil || 0)) {
+    if (this.s.settings.autoPlay !== false && now > (this.manualUntil || 0)) {
       const d = dungeonCardPick(w, this.side, this.vessels[this.side]);
       if (d) { this.command(d.card); this.paintAuto(`Called ${this.vessels[this.side].cards[d.card]?.name ?? USUAL_CARD.name}`); }
     }
@@ -865,6 +866,17 @@ export class DelveScreen {
 
   get fps() { return this.run && !$('#dv-run').hidden ? 60 : 30; }
 
+  get backgroundBattle() { return this.mode === 'local' && this.run && !this.result; }
+
+  stepBattle(dt, present = true, now) {
+    const before = this.run.roomIndex;
+    const events = this.run.update(dt, []);
+    if (this.run.roomIndex !== before) this.enterRoomView(this.run.world, this.run.layout());
+    if (present) this.arena.onEvents(events);
+    this.handleEvents(events, present);
+    this.autoTick(dt, now);
+  }
+
   frame(dt) {
     if (!this.run) {
       if (this.previewWorld) {
@@ -874,12 +886,7 @@ export class DelveScreen {
       return;
     }
     if (this.mode === 'local') {
-      const before = this.run.roomIndex;
-      const events = this.run.update(dt, []);
-      if (this.run.roomIndex !== before) this.enterRoomView(this.run.world, this.run.layout());
-      this.arena.onEvents(events);
-      this.handleEvents(events);
-      this.autoTick(dt);
+      this.stepBattle(dt);
     } else if (this.view) {
       const k = Math.min(1, dt * 18);
       for (const f of this.view.fighters) {

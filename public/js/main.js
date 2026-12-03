@@ -6,6 +6,7 @@ import { freshVessel, learnFromCombat, loadState, MAX_VESSELS, newBotId, saveSta
 import { initAudio, setSound } from './audio.js';
 import { portrait } from './render/art.js';
 import { Trainer } from './train/trainer.js';
+import { startScreenLoop } from './screen-loop.js';
 import { XP, XP_MULT, UNLOCKS, MAX_LEVEL, levelFor, levelXp, unlockLevel, cappedXp } from './sim/constants.js';
 import { unlockName } from './ui/names.js';
 
@@ -216,22 +217,7 @@ route();
 // Handy for poking at the game from the browser console.
 globalThis.skirry = { app, screens };
 
-// Each screen says how often it needs drawing; frames in between are skipped.
-let last = performance.now();
-function loop(now) {
-  requestAnimationFrame(loop);
-  const screen = screens[app.active];
-  const fps = screen?.fps ?? 30;
-  if (now - last < 1000 / fps - 2) return;
-  const dt = Math.min(0.1, (now - last) / 1000);
-  last = now;
-  try {
-    screen?.frame?.(dt);
-  } catch (err) {
-    console.error(err);
-  }
-}
-requestAnimationFrame(loop);
+startScreenLoop(() => screens[app.active]);
 
 if (!state.seenIntro) {
   state.seenIntro = true;

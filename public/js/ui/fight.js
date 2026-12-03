@@ -192,10 +192,10 @@ export class FightScreen {
   }
 
   // Lets the vessel's own mind imagine each card a few seconds ahead and call the best one.
-  autoplayTick(dt) {
+  autoplayTick(dt, now = performance.now()) {
     if (this.s.settings.autoPlay === false || !this.match || this.match.result || !this.pilot) return;
     if (this.match.phase !== 'fight' && this.match.phase !== 'sudden') return;
-    if (performance.now() < (this.manualUntil || 0)) return;
+    if (now < (this.manualUntil || 0)) return;
     let src, ring = null;
     if (this.mode === 'local') { src = this.match.world; ring = src.ring; }
     else {
@@ -1246,11 +1246,11 @@ export class FightScreen {
     c.classList.toggle('red', red);
   }
 
-  handleEvents(events) {
+  handleEvents(events, present = true) {
     for (const e of events) {
-      if (e.type === 'begin') this.callout('Begin');
-      else if (e.type === 'ringMoves') { this.callout('The ring closes', true); }
-      else if (e.type === 'sudden') this.callout('Sudden death', true);
+      if (present && e.type === 'begin') this.callout('Begin');
+      else if (present && e.type === 'ringMoves') { this.callout('The ring closes', true); }
+      else if (present && e.type === 'sudden') this.callout('Sudden death', true);
       else if (e.type === 'end' && this.mode === 'local') {
         // Queue the result first so nothing in the learning step can keep it from showing.
         this.pendingEnd = { result: e, at: 2.4 };
@@ -1489,6 +1489,25 @@ export class FightScreen {
   // The ring needs every frame; the lobby's little preview does not.
   get fps() { return this.match && !$('#match').hidden ? 60 : 30; }
 
+  get controlsPaused() { return this.matchMode === 'self' && this.selfControls.dialog.open; }
+
+  get backgroundBattle() {
+    return this.mode === 'local' && this.match && !this.resultShown && !this.controlsPaused;
+  }
+
+  stepBattle(dt, present = true, now) {
+    const events = this.match.update(dt, []);
+    if (present) this.arena.onEvents(events);
+    this.handleEvents(events, present);
+    this.coachRival(dt);
+    this.autoplayTick(dt, now);
+    if (this.pendingEnd && (!present || (this.pendingEnd.at -= dt) <= 0)) {
+      const { result } = this.pendingEnd;
+      this.pendingEnd = null;
+      this.showResult(result);
+    }
+  }
+
   frame(dt) {
     if (!this.match || $('#match').hidden) {
       if (this.previewWorld) {
@@ -1498,21 +1517,13 @@ export class FightScreen {
       }
       return;
     }
-    if (this.matchMode === 'self' && this.selfControls.dialog.open) {
+    if (this.controlsPaused) {
       this.updateHud(dt);
       this.arena.frame(dt);
       return;
     }
     if (this.mode === 'local') {
-      const events = this.match.update(dt, []);
-      this.arena.onEvents(events);
-      this.handleEvents(events);
-      this.coachRival(dt);
-      this.autoplayTick(dt);
-      if (this.pendingEnd) {
-        this.pendingEnd.at -= dt;
-        if (this.pendingEnd.at <= 0) { const r = this.pendingEnd.result; this.pendingEnd = null; this.showResult(r); }
-      }
+      this.stepBattle(dt);
     } else if (this.view) {
       const k = Math.min(1, dt * 18);
       for (const f of this.view.fighters) {
