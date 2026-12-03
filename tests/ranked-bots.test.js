@@ -110,7 +110,7 @@ test('each bot keeps its own rating, is saved after two rated fights, and can be
   assert.ok(mine.mine[0].saved, 'saved to the hall after two rated fights');
   assert.deepEqual(mine.others.map((o) => o.name), ['Birch']);
 
-  // A third player challenges Ash's saved bot.
+  // A third player challenges both saved bots.
   const c = await connect(t, port, 'Cedar', 3);
   await waitFor(c, 'welcome');
   c.send({ t: 'hall' });
@@ -141,13 +141,14 @@ test('each bot keeps its own rating, is saved after two rated fights, and can be
   assert.equal(h2.left, 0);
   assert.equal(after.fights, 3);
   assert.notEqual(after.rating, before, 'the defending bot\'s rating moved');
+  assert.equal(h2.mine.find((o) => o.name === 'Cedar')?.saved, true, 'Cedar joins the hall after two rated challenges');
   c.send({ t: 'ladder' });
   const me = (await waitFor(c, 'ladder')).me;
   assert.equal(me.history[0].mode, 'challenge');
   const ma = a.seen.length;
-  // You may not challenge your own bot.
-  // Ash's owner can only draw Birch, never their own bot.
+  // Ash can draw either of the other players' saved bots.
   a.send({ t: 'challenge' });
   const own = await waitFor(a, 'start', () => true, ma);
-  assert.equal(own.vessels.find((v) => v.ghost).name, 'Birch');
+  const opponent = own.vessels.find((v) => v.ghost)?.name;
+  assert.ok(['Birch', 'Cedar'].includes(opponent), `expected Birch or Cedar, got ${opponent}`);
 });
