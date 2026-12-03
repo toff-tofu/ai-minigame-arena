@@ -559,6 +559,23 @@ test('the one-time level 40 grant preserves higher XP and excludes new accounts 
   assert.equal((await put(newId, lowSave, null)).status, 200);
   assert.equal((await fetch(url)).status, 401);
 
+  // Even an older client holding the current revision cannot replace a
+  // trained save with a new device's untrained vessel.
+  const starter = { vessel: { name: 'New vessel' }, mind: { params }, progress: { xp: levelXp(40) } };
+  assert.equal((await put(lowId, starter, boosted.revision)).status, 409);
+  assert.deepEqual(await read(lowId), boosted);
+
+  const originalRoster = {
+    slots: Array.from({ length: 8 }, (_, index) => saveAt(levelXp(69))),
+    activeSlot: 0, progress: { xp: levelXp(69) },
+  };
+  const originalWrite = await put(highId, originalRoster, 'original');
+  assert.equal(originalWrite.status, 200);
+  const { revision: rosterRevision } = await originalWrite.json();
+  const olderRoster = { ...originalRoster, slots: originalRoster.slots.slice(0, 2), progress: { xp: levelXp(40) } };
+  assert.equal((await put(highId, olderRoster, rosterRevision)).status, 409);
+  assert.deepEqual(await read(highId), { revision: rosterRevision, save: originalRoster });
+
   // Selecting an older save after the grant does not trigger another award.
   assert.equal((await put(lowId, lowSave, boosted.revision)).status, 200);
   await stopServer();

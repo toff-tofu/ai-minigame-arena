@@ -5,6 +5,7 @@ import { accountSession, onlineAccount } from './accounts.js';
 import { decodeParams } from '../public/js/sim/brain.js';
 import { levelXp } from '../public/js/sim/constants.js';
 import { MAX_VESSELS } from '../public/js/store.js';
+import { wouldLoseProgress } from '../public/js/save-progress.js';
 
 // Big minds (up to about 90k weights each, twelve vessels and eight rivals) fit with room to spare.
 const MAX_SAVE_BYTES = 24 * 1024 * 1024;
@@ -121,7 +122,9 @@ export async function handleProgress(req, res, dataDir, level40Grant) {
   }
 
   const current = readProgress(file);
-  if ((req.headers['x-relay-save-revision'] || null) !== current.revision) return res.writeHead(409).end();
+  if ((req.headers['x-relay-save-revision'] || null) !== current.revision || wouldLoseProgress(save, current.save)) {
+    return res.writeHead(409).end();
+  }
   mkdirSync(dir, { recursive: true });
   const revision = randomUUID();
   const level40Granted = current.level40Granted || (eligible && Number(save.progress.xp) >= LEVEL_40_XP);

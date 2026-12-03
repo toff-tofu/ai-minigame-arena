@@ -1,5 +1,6 @@
 import { readSave, SAVE_KEY, setAccountSave, suspendSaves } from './store.js';
 import { openAccountCache } from './account-cache.js';
+import { saveSlots, wouldLoseProgress } from './save-progress.js';
 
 const signIn = document.getElementById('google-signin');
 const signOut = document.getElementById('google-signout');
@@ -17,7 +18,7 @@ function showStatus(message) {
 }
 
 function describeSave(save) {
-  const slots = Array.isArray(save.slots) ? save.slots : [save];
+  const slots = saveSlots(save);
   const vessel = slots[save.activeSlot ?? 0]?.vessel?.name || 'Vessel';
   const xp = Number(save.progress?.xp) || 0;
   const rounds = slots.reduce((total, slot) => total + (Number(slot?.mind?.rounds) || 0), 0);
@@ -72,11 +73,15 @@ async function restoreProgress(account) {
 
   let device;
   try { device = JSON.parse(await cache.read(key)); } catch { /* unreadable copy */ }
+  let hasAccountCopy = Boolean(device);
   device ??= readSave();
   let startingSave = device;
   if (device && !device.pristine) {
     pending = JSON.stringify(device);
-    void cacheSave(pending);
+    cached = pending;
+    localWrite = hasAccountCopy
+      ? Promise.resolve(true)
+      : cache.write(key, pending, { ifMissing: true }).then(() => true, () => false);
   }
 
   async function readRemote() {
@@ -94,6 +99,7 @@ async function restoreProgress(account) {
   async function remember(save, nextRevision) {
     revision = nextRevision;
     synced = save;
+    hasAccountCopy = true;
     const hash = await fingerprint(save);
     try { await cache.write(baselineKey, hash); } catch { /* storage unavailable */ }
   }
@@ -140,16 +146,23 @@ async function restoreProgress(account) {
         await remember(cloud, remote.revision);
         return true;
       }
-      const changed = deviceSave && await fingerprint(deviceSave) !== previous;
+      const local = deviceSave && JSON.parse(deviceSave);
+      // Recover progress still on the original device if a less advanced
+      // copy was already synced to the account.
+      if (hasAccountCopy && wouldLoseProgress(remote.save, local)) {
+        revision = remote.revision;
+        return true;
+      }
+      const changed = local && !wouldLoseProgress(local, remote.save) && await fingerprint(deviceSave) !== previous;
       if (deviceSave !== pending) continue;
       if (changed) {
-        const choice = await chooseSave(JSON.parse(deviceSave), remote.save);
+        const choice = await chooseSave(local, remote.save);
+        if (choice !== 'device' && choice !== 'account') return false;
+        if (deviceSave !== pending) continue;
         if (choice === 'device') {
           revision = remote.revision;
           return true;
         }
-        if (choice !== 'account') return false;
-        if (deviceSave !== pending) continue;
       }
       const stored = await cacheSave(cloud);
       if (deviceSave !== pending) continue;
@@ -227,8 +240,13 @@ async function restoreProgress(account) {
   }
 
   setAccountSave((save, pristine) => {
+    if (pristine) {
+      // A tab with a starter must leave another tab's progress cache intact.
+      void cache.write(key, save, { ifMissing: true }).catch(() => {});
+      return;
+    }
     void cacheSave(save);
-    if (!pristine && save !== pending) {
+    if (save !== pending) {
       pending = save;
       void sync();
     }

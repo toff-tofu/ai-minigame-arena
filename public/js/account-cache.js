@@ -1,6 +1,10 @@
 // Signed-in rosters can exceed the localStorage quota. Keep their saves in
 // IndexedDB and read the old keys until each save has been copied over.
 export async function openAccountCache() {
+  function readLegacy(key) {
+    try { return localStorage.getItem(key); } catch { return null; }
+  }
+
   const db = await new Promise((resolve, reject) => {
     const request = indexedDB.open('skirry', 1);
     request.onupgradeneeded = () => request.result.createObjectStore('progress');
@@ -19,9 +23,10 @@ export async function openAccountCache() {
         }).catch(() => undefined);
         if (value !== undefined) return value;
       }
-      try { return localStorage.getItem(key); } catch { return null; }
+      return readLegacy(key);
     },
-    async write(key, value) {
+    async write(key, value, { ifMissing = false } = {}) {
+      if (ifMissing && readLegacy(key) !== null) return;
       if (!db) {
         localStorage.setItem(key, value);
         return;
@@ -30,7 +35,15 @@ export async function openAccountCache() {
         const transaction = db.transaction('progress', 'readwrite');
         transaction.oncomplete = () => resolve();
         transaction.onabort = () => reject(transaction.error);
-        transaction.objectStore('progress').put(value, key);
+        const store = transaction.objectStore('progress');
+        if (ifMissing) {
+          const request = store.get(key);
+          request.onsuccess = () => {
+            if (request.result === undefined) store.put(value, key);
+          };
+        } else {
+          store.put(value, key);
+        }
       });
     },
   };
