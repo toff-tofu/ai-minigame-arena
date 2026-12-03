@@ -369,8 +369,8 @@ export function learnFromCombat(state, context, lessons) {
 }
 
 // Keep the award and its receipt in the same progress save so restoring a
-// completed local battle can never count it again against that save.
-export function localBattleReceipt(state, id, award) {
+// completed battle can never count it again against that save.
+export function battleReceipt(state, id, award) {
   const saved = state.progress.localBattleReceipts;
   const receipts = Array.isArray(saved) ? saved : [];
   const existing = receipts.find((receipt) => receipt?.id === id);

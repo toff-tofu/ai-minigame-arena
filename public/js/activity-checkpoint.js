@@ -1,3 +1,5 @@
+import { openAccountCache } from './account-cache.js';
+
 const KEY = 'skirry.activity.v1';
 const SPECIAL = [undefined, Infinity, -Infinity, NaN, -0];
 
@@ -41,21 +43,47 @@ function decode({ root, records }) {
 }
 
 export function saveActivity(account, screen, data, host = globalThis) {
+  const saved = JSON.stringify({ account, at: Date.now(), data: data ? encode(data) : null });
   try {
-    const key = `${KEY}.${screen}`;
-    if (data) host.sessionStorage.setItem(key, JSON.stringify({ account, data: encode(data) }));
-    else host.sessionStorage.removeItem(key);
+    host.sessionStorage.setItem(`${KEY}.${screen}`, saved);
   } catch (err) {
     console.warn('Could not save the current activity.', err);
   }
+  return saved;
 }
 
-export function loadActivity(account, screen, host = globalThis) {
+function readSaved(account, read) {
   try {
-    const saved = JSON.parse(host.sessionStorage.getItem(`${KEY}.${screen}`));
-    if (saved?.account === account) return decode(saved.data);
+    const saved = JSON.parse(read());
+    if (saved?.account === account) return { at: saved.at ?? 0, data: saved.data ? decode(saved.data) : null };
   } catch (err) {
     console.warn('Could not read the saved activity.', err);
   }
   return null;
 }
+
+export function loadActivity(account, screen, host = globalThis) {
+  return readSaved(account, () => host.sessionStorage.getItem(`${KEY}.${screen}`))?.data ?? null;
+}
+
+export async function openActivityStore(account, screens) {
+  const cache = await openAccountCache();
+  const key = (screen) => `${KEY}.${account}.${screen}`;
+  const entries = await Promise.all(screens.map(async (screen) => {
+    const durable = await cache.read(key(screen));
+    const fromDisk = readSaved(account, () => durable);
+    const fromTab = readSaved(account, () => sessionStorage.getItem(`${KEY}.${screen}`));
+    return [screen, fromTab && (!fromDisk || fromTab.at >= fromDisk.at) ? fromTab : fromDisk];
+  }));
+  return {
+    entries: entries.filter(([, saved]) => saved?.data).sort((a, b) => b[1].at - a[1].at),
+    save(screen, data) {
+      // Session storage handles immediate reloads and IndexedDB survives closing the tab.
+      const saved = saveActivity(account, screen, data);
+      void cache.write(key(screen), saved).catch((err) => console.warn('Could not save the activity across visits.', err));
+    },
+  };
+}
+
+export const battleTimestamp = (time) => Date.now() - Math.max(0, performance.now() - time);
+export const restoreBattleTime = (timestamp) => performance.now() - Math.max(0, Date.now() - (timestamp ?? Date.now()));

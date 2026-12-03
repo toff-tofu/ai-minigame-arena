@@ -21,7 +21,7 @@ import { portrait, drawSigil, tarotCanvas, WISP, BLOOD, CANDLE, BONE } from '../
 import { $, el, heartsHTML, tarotButton, toast, fmt } from './widgets.js';
 import { CombatRoster, captureCombatContext, combatContext, restoreCombatContext, vesselForFight } from '../store.js';
 import { play } from '../audio.js';
-import { newActivityId } from '../activity-checkpoint.js';
+import { battleTimestamp, newActivityId, restoreBattleTime } from '../activity-checkpoint.js';
 
 const ID_KEY = 'relay.id.v1';
 const loadId = () => { try { return JSON.parse(localStorage.getItem(ID_KEY) || 'null') || {}; } catch { return {}; } };
@@ -39,7 +39,7 @@ export class DelveScreen {
     this.run = null;
     this.mode = null;
     this.combatRoster = new CombatRoster();
-    $('#dv-leave').addEventListener('click', () => this.leaveRun());
+    $('#dv-leave').addEventListener('click', () => { location.hash = '#draft'; });
     $('#dv-auto').addEventListener('click', () => this.setAuto(this.s.settings.autoPlay === false));
     const cv = $('#dv-canvas');
     cv.addEventListener('pointermove', (e) => this.onPointer(e));
@@ -110,6 +110,11 @@ export class DelveScreen {
     this.arena.resize();
     if (this.run) { $('#dv-lobby').hidden = true; $('#dv-run').hidden = false; this.arena.resize(); return; }
     this.renderLobby();
+  }
+
+  leave() {
+    this.stopTargeting();
+    this.pointer = null;
   }
 
   renderLobby() {
@@ -284,14 +289,16 @@ export class DelveScreen {
 
   connect() {
     if (this.ws && this.ws.readyState <= 1) return;
+    clearTimeout(this.retry);
     try { this.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`); } catch { return; }
     this.ws.onopen = () => this.hello();
     this.ws.onmessage = (e) => this.onNet(JSON.parse(e.data));
     this.ws.onclose = () => {
-      if (this.mode === 'online' && this.run) { toast('Lost the connection to the server.'); this.endRunView(); }
+      if (this.mode === 'online' && this.run && !this.result && this.app.active === 'delve') toast('Connection lost. Rejoining the delve…');
       this.party = null;
       this.ws = null;
       if (this.app.active === 'delve' && !this.run) this.renderCoven();
+      this.retry = setTimeout(() => this.connect(), 2000);
     };
   }
   withServer(fn) {
@@ -302,7 +309,8 @@ export class DelveScreen {
   send(msg) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(msg)); }
   hello() {
     if (this.ws?.readyState !== 1) return;
-    this.send({ t: 'hello', vessel: this.combatRoster.prepare(this.c), ...loadId(), delve: true });
+    this.send({ t: 'hello', vessel: this.combatRoster.prepare(this.c), ...loadId(), delve: true,
+      resume: this.mode !== 'local', activity: this.onlineActivity?.id, dismiss: this.dismissedActivity });
   }
   characterChanged() {
     if (this.mode !== 'online' || this.result) { this.hello(); this.sendBots(); }
@@ -320,6 +328,12 @@ export class DelveScreen {
       case 'note': if (this.app.active === 'delve') toast(m.text); break;
       case 'error': if (this.app.active === 'delve') toast(m.text); break;
       case 'dstart': this.startOnline(m); break;
+      case 'dresumeMissing':
+        if (m.activity === this.onlineActivity?.id && !this.result) {
+          if (this.app.active === 'delve') toast('This delve is no longer available.');
+          this.endRunView();
+        }
+        break;
       case 'dsnap': this.onSnap(m); break;
       case 'dover': this.onOver(m); break;
     }
@@ -353,48 +367,65 @@ export class DelveScreen {
     this.seed = run.seed;
     this.combatContext = context;
     this.run = run;
+    this.battleTime = performance.now();
     this.beginRunView();
     this.enterRoomView(run.world, run.layout());
   }
 
   captureActivity() {
-    if (this.mode !== 'local' || !this.run) return null;
+    const dismissed = this.dismissedActivity;
+    if (this.mode !== 'local' || !this.run) return this.onlineActivity
+      ? { ...this.onlineActivity, dismissed } : dismissed ? { dismissed } : null;
     return {
       battle: captureBattle(this.run), id: this.battleId, study: captureCombatContext(this.combatContext),
-      pilotT: this.pilotT, manualFor: Math.max(0, this.manualUntil - performance.now()),
+      pilotT: this.pilotT, simulatedAt: battleTimestamp(this.battleTime),
+      manualFor: Math.max(0, this.manualUntil - this.battleTime), dismissed,
     };
   }
 
   restoreActivity(saved) {
     if (this.run) return;
+    this.dismissedActivity = saved.dismissed;
+    if (saved.online) { this.onlineActivity = saved; return; }
+    if (!saved.id && saved.dismissed) return;
     if (!saved.id) throw new Error('Invalid delve checkpoint');
     const run = restoreBattle('delve', saved.battle);
     this.battleId = saved.id;
     this.openLocalRun(run, restoreCombatContext(this.s, saved.study));
     this.arena.fade = 0;
     this.pilotT = saved.pilotT;
-    this.manualUntil = performance.now() + saved.manualFor;
+    this.battleTime = restoreBattleTime(saved.simulatedAt);
+    this.manualUntil = this.battleTime + saved.manualFor;
     if (run.boss) this.bossIntro({ who: run.boss.side, boss: run.plan.boss }, false);
     if (run.result) this.finishRun(run.result, run.experience.lessonsFor(this.side), 0);
   }
 
   startOnline(m) {
-    if (this.run && this.mode === 'local') this.endRunView();
+    if (m.resumed && this.mode === 'local') return;
+    if (m.completed && this.result && this.onlineActivity?.id === m.activity) return;
+    if (m.resumed) {
+      if (this.onlineActivity?.id !== m.activity) this.combatContext = null;
+      else if (this.mode !== 'online') this.combatContext = restoreCombatContext(this.s, this.onlineActivity.study);
+    } else this.combatContext = this.combatRoster.get(m.study);
+    this.onlineActivity = { online: true, id: m.activity, study: captureCombatContext(this.combatContext) };
+    this.dismissedActivity = null;
     this.mode = 'online';
     this.side = m.side;
     this.dungeonId = m.dungeon;
     this.seed = m.seed;
+    this.lastK = m.snap.k;
+    this.replayingResult = !!m.completed;
     this.vessels = m.vessels;
     this.layoutNow = m.snap.L;
     this.view = dungeonView(m.snap, m.vessels, this.layoutNow, null);
     this.view.fighters.forEach((f) => { f.tx = f.x; f.ty = f.y; f.taim = f.aim; });
     this.run = { online: true, phase: m.snap.ph, roomIndex: m.snap.ri, roomCount: this.layoutNow.n };
-    this.combatContext = this.combatRoster.get(m.study);
     this.beginRunView();
     this.enterRoomView(this.view, this.layoutNow);
-    if (m.resumed) {
-      // After a reload, drop straight back into the descent.
-      if (this.app.active !== 'delve') location.hash = '#delve';
+    this.app.checkpoint('delve');
+    if (m.resumed && !location.hash) location.hash = '#delve';
+    if (m.completed) return;
+    if (m.resumed && this.app.active === 'delve') {
       toast('Back in the dungeon. Your vessel kept fighting while you were away.', 4000);
     } else if (this.app.active !== 'delve') toast('Your party has entered the dungeon. Open Delve to watch and call cards.', 5000);
   }
@@ -418,7 +449,7 @@ export class DelveScreen {
     this.paintAuto();
     this.arena.opts.cardNames = this.vessels.map((v) => (v.cards || []).map((c) => c.name));
     this.arena.opts.cardSigils = this.vessels.map((v) => (v.cards || []).map((c) => c.sigil));
-    play('begin');
+    if (this.app.active === 'delve' && !this.replayingResult) play('begin');
   }
 
   // A new room: point the renderer at it.
@@ -470,8 +501,8 @@ export class DelveScreen {
   }
 
   onOver(m) {
-    if (this.mode !== 'online' || !this.run || this.result) return;
-    this.finishRun(m.result, m.lessons, 1600);
+    if (this.mode !== 'online' || !this.run || this.result || m.activity !== this.onlineActivity?.id) return;
+    this.finishRun(m.result, m.lessons, this.run.phase === 'end' && !this.replayingResult && this.app.active === 'delve' ? 1600 : 0);
     if (this.app.active !== 'delve') {
       toast(m.result.won ? `Your party cleared ${DUNGEON_BY_ID[m.result.dungeon].name}.` : `Your party fell in room ${m.result.rooms + 1}.`, 5000);
     }
@@ -484,12 +515,12 @@ export class DelveScreen {
       learned: this.app.learnCombat(this.combatContext, lessons),
       xp: this.app.gainXp(result.xp || 0, 'delve'),
     });
-    const receipt = this.mode === 'local' ? this.app.settleLocalBattle(this.battleId, award) : award();
+    const receipt = this.app.settleBattle(this.mode === 'local' ? this.battleId : this.onlineActivity.id, award);
     this.combatLearned = receipt.learned;
     this.lastXp = receipt.xp;
     if (delay) setTimeout(() => { if (this.run === run) this.showResult(result); }, delay);
     else this.showResult(result);
-    if (this.mode === 'local') this.app.checkpoint('delve');
+    this.app.checkpoint('delve');
   }
 
   // ---------------------------------------------------------------- events
@@ -848,7 +879,7 @@ export class DelveScreen {
     this.resultShown = true;
     const D = DUNGEON_BY_ID[r.dungeon];
     const boss = ALL[r.boss];
-    play(r.won ? 'win' : 'lose');
+    if (this.app.active === 'delve') play(r.won ? 'win' : 'lose');
     const why = r.won
       ? `The party cleared all ${r.total - 1} rooms of ${D.name} and felled ${boss.name}.`
       : r.reachedBoss ? `${boss.name} broke the party in the final room.` : `The party fell in room ${r.rooms + 1} of ${r.total - 1}.`;
@@ -857,7 +888,7 @@ export class DelveScreen {
     const box = el('div', { class: 'result-box frame' },
       el('h2', { class: r.won ? 'win' : 'lose', text: r.won ? 'Cleansed' : 'Fallen' }),
       el('p', { class: 'why', text: why }),
-      el('p', { class: 'xp-gain', html: `<b>+${this.lastXp || r.xp || 0} XP</b>${(D.reward || 1) > 1 ? ` (${D.reward}x dungeon)` : ''}, ${r.rooms} ${r.rooms === 1 ? 'room' : 'rooms'} cleared in ${mmss(r.time)}` }),
+      el('p', { class: 'xp-gain', html: `<b>+${this.lastXp} XP</b>${(D.reward || 1) > 1 ? ` (${D.reward}x dungeon)` : ''}, ${r.rooms} ${r.rooms === 1 ? 'room' : 'rooms'} cleared in ${mmss(r.time)}` }),
       this.combatLearned ? el('p', { class: 'xp-gain', text: 'Your vessel learned from this delve.' }) : null,
       el('div', { class: 'result-table', style: `grid-template-columns: 1fr repeat(${order.length}, auto)` },
         el('span', { class: 'h' }), ...order.map((i) => el('b', { class: `h ally${i === this.side ? ' me' : ''}`, text: this.vessels[i].name })),
@@ -881,12 +912,12 @@ export class DelveScreen {
     host.hidden = false;
   }
 
-  leaveRun() {
-    if (this.mode === 'online') this.send({ t: 'dleave' });
-    this.endRunView();
-  }
-
   endRunView() {
+    if (this.onlineActivity) {
+      this.dismissedActivity = this.onlineActivity.id;
+      this.send({ t: 'dleave', activity: this.dismissedActivity });
+      this.onlineActivity = null;
+    }
     this.run = null;
     this.view = null;
     this.mode = null;
@@ -897,7 +928,7 @@ export class DelveScreen {
     $('#dv-modifiers').hidden = true;
     $('#dv-run .dv-mod-flight')?.remove();
     this.renderLobby();
-    this.app.checkpoint('delve');
+    this.app.checkpoint('delve', true);
   }
 
   // ---------------------------------------------------------------- frame
@@ -923,9 +954,7 @@ export class DelveScreen {
       }
       return;
     }
-    if (this.mode === 'local') {
-      this.stepBattle(dt);
-    } else if (this.view) {
+    if (this.mode === 'online' && this.view) {
       const k = Math.min(1, dt * 18);
       for (const f of this.view.fighters) {
         if (f.tx === undefined) continue;

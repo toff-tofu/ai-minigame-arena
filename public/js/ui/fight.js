@@ -12,7 +12,7 @@ import { $, el, heartsHTML, tarotButton, toast, fmt } from './widgets.js';
 import { SelfFightControls } from './self-fight-controls.js';
 import { CombatRoster, captureCombatContext, combatContext, restoreCombatContext, vesselForFight, addSparring } from '../store.js';
 import { play } from '../audio.js';
-import { newActivityId } from '../activity-checkpoint.js';
+import { battleTimestamp, newActivityId, restoreBattleTime } from '../activity-checkpoint.js';
 
 const needsSpot = (c) => cardTarget(c) === 'spot';
 const TARGET_BADGE = { spot: 'Choose a place', here: 'Marks where it stands', center: 'Marks the center', flank: 'Marks behind the foe', edge: 'Marks the dark' };
@@ -57,7 +57,7 @@ export class FightScreen {
     this.mode = null; // 'local' | 'online'
     this.combatRoster = new CombatRoster();
     this.selfControls = new SelfFightControls(app, this.arena,
-      () => this.match?.phase === 'fight' || this.match?.phase === 'sudden',
+      () => this.app.active === 'fight' && (this.match?.phase === 'fight' || this.match?.phase === 'sudden'),
       () => this.endMatchView());
     this.rivals = [];
     this.net = { state: 'idle', since: 0, waiting: { duel: 0, team: 0, ffa: 0, squad: 0, squad4: 0, squad5: 0 }, online: 0, fights: 0, party: null, profile: null, ladder: [], hall: null };
@@ -70,7 +70,7 @@ export class FightScreen {
     });
     $('#host-room').addEventListener('click', () => this.host());
     $('#join-form').addEventListener('submit', (e) => { e.preventDefault(); this.join($('#join-code').value); });
-    $('#leave-match').addEventListener('click', () => this.leave());
+    $('#leave-match').addEventListener('click', () => { location.hash = '#draft'; });
     for (const b of document.querySelectorAll('#mode-seg [data-mode]')) {
       b.addEventListener('click', () => {
         const mode = b.dataset.mode;
@@ -226,19 +226,14 @@ export class FightScreen {
     this.send({ t: 'hall' });
     this.arena.resize();
     $('#fight-banner').hidden = true;
-    if (this.mode === 'online' && this.match && !this.match.result) { $('#lobby').hidden = true; $('#match').hidden = false; this.arena.resize(); return; }
-    if (this.pendingResult && this.vessels) {
-      const r = this.pendingResult;
-      this.pendingResult = null;
-      this.mode = 'online';
-      $('#lobby').hidden = true; $('#match').hidden = false; $('#result').hidden = true;
-      this.resultShown = false;
-      this.pendingRecorded = true;
-      this.showResult(r.result, r);
-      this.pendingRecorded = false;
+    if (this.match) {
+      $('#lobby').hidden = true;
+      $('#match').hidden = false;
+      if (this.savedControls != null && !this.match.result) this.selfControls.open(this.savedControls);
+      this.savedControls = null;
       return;
     }
-    if (!this.match) this.preview(this.previewRival || this.rivals[0]);
+    this.preview(this.previewRival || this.rivals[0]);
   }
 
 
@@ -266,8 +261,9 @@ export class FightScreen {
 
 
   leave() {
-    if (this.mode === 'online' && this.ws?.readyState === 1) this.send({ t: 'leave' });
-    this.endMatchView();
+    this.selfControls.clearInput();
+    this.stopTargeting();
+    this.pointer = null;
   }
 
 
@@ -703,7 +699,7 @@ export class FightScreen {
     this.ws.onopen = () => { if (this.net.state === 'offline') this.net.state = 'idle'; this.hello(); this.send({ t: 'ladder' }); this.send({ t: 'hall' }); };
     this.ws.onmessage = (e) => this.onNet(JSON.parse(e.data));
     this.ws.onclose = () => {
-      if (this.mode === 'online' && this.match) { toast('Lost the connection to the server.'); this.endMatchView(); }
+      if (this.mode === 'online' && this.match && !this.match.result && this.app.active === 'fight') toast('Connection lost. Rejoining the fight…');
       this.net.state = 'offline';
       this.net.party = null;
       this.net.ffa = null;
@@ -713,7 +709,7 @@ export class FightScreen {
       if (this.app.active === 'fight') this.renderLobby();
       // Try again later; the server may simply have restarted.
       clearTimeout(this.retry);
-      this.retry = setTimeout(() => this.connect(), 8000);
+      this.retry = setTimeout(() => this.connect(), 2000);
     };
   }
 
@@ -729,7 +725,8 @@ export class FightScreen {
   hello() {
     if (this.ws?.readyState !== 1) return;
     this.sentCharacter = this.app.character;
-    this.send({ t: 'hello', vessel: this.combatRoster.prepare(this.sentCharacter), ...loadId() });
+    this.send({ t: 'hello', vessel: this.combatRoster.prepare(this.sentCharacter), ...loadId(),
+      resume: this.mode !== 'local', activity: this.onlineActivity?.id, dismiss: this.dismissedActivity });
   }
 
   characterChanged() {
@@ -838,7 +835,13 @@ export class FightScreen {
       case 'ladder': n.ladder = m.top; if (m.me) n.profile = m.me; lobby(); break;
       case 'hall': n.hall = m; if (this.app.active === 'fight') { this.renderHall(); this.renderSquad(); } break;
       case 'error': this.status(m.text, true); toast(m.text); break;
-      case 'start': this.roomCode = null; n.ffa = null; n.state = 'fighting'; this.startOnline(m); break;
+      case 'start': this.roomCode = null; n.ffa = null; n.state = m.completed ? 'idle' : 'fighting'; this.startOnline(m); break;
+      case 'resumeMissing':
+        if (m.activity === this.onlineActivity?.id && !this.match?.result) {
+          if (this.app.active === 'fight') toast('This fight is no longer available.');
+          this.endMatchView();
+        }
+        break;
       case 'snap': this.onSnap(m); break;
       case 'over': this.onOver(m); break;
       case 'opponentLeft': toast(m.ally ? `${m.name || 'Your partner'} left. Their vessel keeps fighting on its usual habits.` : `${m.name || 'Your opponent'} left. Their vessel keeps fighting on its usual habits.`); break;
@@ -883,7 +886,12 @@ export class FightScreen {
   }
 
   endMatchView() {
-    if (this.mode === 'online') this.send({ t: 'leave' });
+    if (this.mode === 'online' || this.onlineActivity) {
+      this.dismissedActivity = this.onlineActivity?.id;
+      this.send({ t: 'leave', activity: this.dismissedActivity });
+    }
+    this.onlineActivity = null;
+    this.savedControls = null;
     const self = this.matchMode === 'self';
     this.selfControls.stop();
     this.arena.opts.aimLines = false;
@@ -904,7 +912,7 @@ export class FightScreen {
     this.send({ t: 'ladder' });
     this.send({ t: 'hall' });
     if (self) $('#seal-core').focus({ preventScroll: true });
-    this.app.checkpoint('fight');
+    this.app.checkpoint('fight', true);
   }
 
   startSelf() {
@@ -964,6 +972,7 @@ export class FightScreen {
     this.rated = false;
     this.combatContext = context;
     this.match = match;
+    this.battleTime = performance.now();
     this.view = match.world;
     this.coach = match.playerAction ? null : { t: 2 + Math.random() * 2 };
     this.arena.opts.mine = 0;
@@ -975,19 +984,25 @@ export class FightScreen {
   }
 
   captureActivity() {
-    if (this.mode !== 'local' || !this.match) return null;
+    const dismissed = this.dismissedActivity;
+    if (this.mode !== 'local' || !this.match) return this.onlineActivity
+      ? { ...this.onlineActivity, dismissed } : dismissed ? { dismissed } : null;
     return {
       battle: captureBattle(this.match), id: this.battleId, mode: this.matchMode,
       study: captureCombatContext(this.combatContext),
       ownFoe: this.ownFoe?.vessel.id, rival: this.rival?.id,
-      controls: this.controlsPaused ? this.selfControls.preFight : null,
+      controls: this.selfControls.dialog.open ? this.selfControls.preFight : this.savedControls,
       coach: this.coach, pilotT: this.pilot.t,
-      manualFor: Math.max(0, this.manualUntil - performance.now()),
+      simulatedAt: battleTimestamp(this.battleTime),
+      manualFor: Math.max(0, this.manualUntil - this.battleTime), dismissed,
     };
   }
 
   restoreActivity(saved) {
     if (this.match) return;
+    this.dismissedActivity = saved.dismissed;
+    if (saved.online) { this.onlineActivity = saved; return; }
+    if (!saved.id && saved.dismissed) return;
     if (!saved.id || !['duel', 'self'].includes(saved.mode)) throw new Error('Invalid practice checkpoint');
     const self = saved.mode === 'self';
     const action = self ? (fighter, time) => this.selfControls.action(fighter, time) : null;
@@ -999,15 +1014,29 @@ export class FightScreen {
     this.openPractice(match, restoreCombatContext(this.s, saved.study));
     this.coach = saved.coach;
     this.pilot.t = saved.pilotT;
-    this.manualUntil = performance.now() + saved.manualFor;
-    if (self && !match.result) this.selfControls.start(this.vessels[1].loadout, saved.controls);
+    this.battleTime = restoreBattleTime(saved.controls == null ? saved.simulatedAt : null);
+    this.manualUntil = this.battleTime + saved.manualFor;
+    if (self && !match.result) {
+      const active = this.app.active === 'fight';
+      if (!active) this.savedControls = saved.controls;
+      this.selfControls.start(this.vessels[1].loadout, active ? saved.controls ?? null : null);
+    }
     if (match.result) this.showResult(match.result);
   }
 
 
   startOnline(m) {
-    if (this.mode === 'local' && this.match) this.endMatchView();
-    this.pendingResult = null;
+    if (m.resumed && this.mode === 'local') return;
+    if (m.completed && this.match?.result && this.onlineActivity?.id === m.activity) return;
+    const previous = this.onlineActivity?.id === m.activity ? this.onlineActivity : null;
+    const studyIds = (m.studies || [m.study]).filter(Boolean);
+    if (!previous || !this.onlineContexts) {
+      this.onlineContexts = new Map(studyIds.map((study) => [study, m.resumed
+        ? restoreCombatContext(this.s, previous?.studies?.[study]) : this.combatRoster.get(study)]));
+    }
+    const studies = Object.fromEntries(Array.from(this.onlineContexts, ([id, context]) => [id, captureCombatContext(context)]));
+    this.onlineActivity = { online: true, id: m.activity, studies };
+    this.dismissedActivity = null;
     this.gateOverride = m.mode === 'friendly' ? 'friendly' : null;
     if (m.mode === 'ffa') this.s.settings.queueMode = 'ffa';
     this.mode = 'online';
@@ -1024,7 +1053,8 @@ export class FightScreen {
     this.view = viewFromSnapshot(m.snap, m.vessels, null, m.arena || 'grove');
     this.view.fighters.forEach((f) => { f.tx = f.x; f.ty = f.y; f.taim = f.aim; });
     this.match = { online: true, phase: m.snap.ph, result: null };
-    this.combatContext = this.combatRoster.get(m.study);
+    this.combatContext = this.onlineStudy(m.study);
+    this.selfControls.stop();
     this.arena.opts.mine = m.side;
     // Six vessels are hard to tell apart without their names over them.
     this.arena.opts.labels = this.own.length > 1;
@@ -1034,13 +1064,14 @@ export class FightScreen {
     this.arena.reset(true);
     this.status('');
     this.showMatch();
-    play('pick');
-    if (m.resumed) {
-      // After a reload, drop straight back into the fight.
-      if (this.app.active !== 'fight') location.hash = '#fight';
+    this.app.checkpoint('fight');
+    if (m.resumed && !location.hash) location.hash = '#fight';
+    if (m.completed) return;
+    if (this.app.active === 'fight') play('pick');
+    if (m.resumed && this.app.active === 'fight') {
       toast('Back in the fight. Your vessel kept fighting while you were away.', 4000);
-    } else if (this.vsBots) toast('Nobody else was looking, so a house rival stepped in. This fight is unrated.', 5000);
-    if (m.mode === 'challenge') {
+    } else if (!m.resumed && this.vsBots) toast('Nobody else was looking, so a house rival stepped in. This fight is unrated.', 5000);
+    if (m.mode === 'challenge' && !m.resumed) {
       const foe = m.vessels.find((v) => v.team !== m.team);
       toast(`A rated duel against ${foe ? who(foe) : 'a saved bot'}${foe?.botRating ? `, rated ${foe.botRating}` : ''}.`, 5000);
     }
@@ -1053,7 +1084,7 @@ export class FightScreen {
 
 
   onSnap(m) {
-    if (!this.view) return;
+    if (this.mode !== 'online' || !this.view || this.match.result) return;
     const v = this.view;
     const prev = v.fighters.map((f) => ({ x: f.x, y: f.y, aim: f.aim }));
     viewFromSnapshot(m.s, this.vessels, v);
@@ -1079,30 +1110,20 @@ export class FightScreen {
   }
 
   onOver(m) {
-    if (this.mode !== 'online' || !this.match || this.match.result) return;
+    if (this.mode !== 'online' || !this.match || this.match.result || m.activity !== this.onlineActivity?.id) return;
     this.net.state = 'idle';
     if (m.profile) this.net.profile = m.profile;
-    if (Array.isArray(m.squadLessons)) {
-      // Each drafted vessel of yours learns from its own part of the fight.
-      this.combatLearned = false;
-      for (const { study, lessons } of m.squadLessons) {
-        const context = study ? this.combatRoster.get(study) : null;
-        if (context && this.app.learnCombat(context, lessons)) this.combatLearned = true;
-      }
-    } else this.combatLearned = this.app.learnCombat(this.combatContext, m.lessons);
+    this.showResult(m.result, m);
     if (this.sentCharacter !== this.app.character) this.hello();
     if (this.app.active !== 'fight') {
       // It fought while you were elsewhere: tell you, and keep the result for later.
       const won = m.result.winner === m.team, draw = m.result.winner < 0;
       toast(`${draw ? 'A draw' : won ? 'Victory' : 'Defeat'} in the ring${m.delta ? ` (${m.delta > 0 ? '+' : '−'}${Math.abs(m.delta)} rating)` : ''}.`, 5000);
-      this.pendingResult = { result: m.result, delta: m.delta, repeat: m.repeat, team: m.team, bots: m.bots, learned: this.combatLearned };
-      this.recordResult(m.result, m.team, true);
-      this.match = null; this.view = null; this.mode = null;
       $('#fight-banner').hidden = true;
-      return;
     }
-    this.showResult(m.result, { delta: m.delta, repeat: m.repeat, team: m.team, bots: m.bots });
   }
+
+  onlineStudy(study) { return this.onlineContexts.get(study); }
 
 
   setCardArt() {
@@ -1215,7 +1236,7 @@ export class FightScreen {
   }
 
   onKey(e) {
-    if (!this.match || $('#match').hidden || this.matchMode === 'self' || e.target.tagName === 'INPUT') return;
+    if (this.app.active !== 'fight' || !this.match || $('#match').hidden || this.matchMode === 'self' || e.target.tagName === 'INPUT') return;
     if (e.key === 'Escape' && this.targeting) { this.stopTargeting(); return; }
     if (e.key === 'Tab' && this.own?.length > 1 && !this.match.result) {
       e.preventDefault();
@@ -1430,20 +1451,35 @@ export class FightScreen {
     const myTeam = extra.team ?? v[this.side].team ?? this.side;
     const won = result.winner === myTeam, draw = result.winner < 0;
     if (this.mode === 'local') {
-      const receipt = this.app.settleLocalBattle(this.battleId, () => {
+      const receipt = this.app.settleBattle(this.battleId, () => {
         const lessons = this.match.experience.lessonsFor(self ? 1 : 0);
         const learned = this.app.learnCombat(this.combatContext, lessons);
         if (!self) this.recordResult(result, myTeam);
         return { learned, xp: self ? 0 : this.lastXp };
       });
       this.lastXp = receipt.xp;
+      this.lastStreakXp = 0;
       this.combatLearned = receipt.learned;
-    } else if (!this.pendingRecorded) this.recordResult(result, myTeam);
+    } else {
+      const receipt = this.app.settleBattle(this.onlineActivity.id, () => {
+        let learned = false;
+        if (Array.isArray(extra.squadLessons)) {
+          for (const { study, lessons } of extra.squadLessons) {
+            if (this.app.learnCombat(this.onlineStudy(study), lessons)) learned = true;
+          }
+        } else learned = this.app.learnCombat(this.combatContext, extra.lessons);
+        this.recordResult(result, myTeam);
+        return { learned, xp: this.lastXp, streakXp: this.lastStreakXp };
+      });
+      this.combatLearned = receipt.learned;
+      this.lastXp = receipt.xp;
+      this.lastStreakXp = receipt.streakXp;
+    }
     if (self) {
       this.selfControls.stop();
       $('#self-controls-open').hidden = true;
     }
-    play(draw ? 'tick' : won ? 'win' : 'lose');
+    if (this.app.active === 'fight') play(draw ? 'tick' : won ? 'win' : 'lose');
     const team = (i) => v[i].team ?? i;
     const order = v.map((_, i) => i).sort((a, b) => (team(a) === myTeam ? 0 : 1) - (team(b) === myTeam ? 0 : 1) || a - b);
     const foes = order.filter((i) => team(i) !== myTeam);
@@ -1530,7 +1566,7 @@ export class FightScreen {
     r.innerHTML = '';
     r.append(box);
     r.hidden = false;
-    if (this.mode === 'local') this.app.checkpoint('fight');
+    this.app.checkpoint('fight');
   }
 
 
@@ -1539,7 +1575,7 @@ export class FightScreen {
   // The ring needs every frame; the lobby's little preview does not.
   get fps() { return this.match && !$('#match').hidden ? 60 : 30; }
 
-  get controlsPaused() { return this.matchMode === 'self' && this.selfControls.dialog.open; }
+  get controlsPaused() { return this.matchMode === 'self' && (this.selfControls.dialog.open || this.savedControls != null); }
 
   get backgroundBattle() {
     return this.mode === 'local' && this.match && !this.resultShown && !this.controlsPaused;
@@ -1572,9 +1608,7 @@ export class FightScreen {
       this.arena.frame(dt);
       return;
     }
-    if (this.mode === 'local') {
-      this.stepBattle(dt);
-    } else if (this.view) {
+    if (this.mode === 'online' && this.view) {
       const k = Math.min(1, dt * 18);
       for (const f of this.view.fighters) {
         if (f.tx === undefined) continue;

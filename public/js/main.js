@@ -2,8 +2,8 @@
 // drives the shared animation loop.
 
 import { initAccount, initUsernameForm } from './account.js';
-import { freshVessel, learnFromCombat, loadState, localBattleReceipt, MAX_VESSELS, newBotId, saveState } from './store.js';
-import { loadActivity, saveActivity } from './activity-checkpoint.js';
+import { battleReceipt, freshVessel, learnFromCombat, loadState, MAX_VESSELS, newBotId, saveState } from './store.js';
+import { loadActivity, openActivityStore, saveActivity } from './activity-checkpoint.js';
 import { initAudio, setSound } from './audio.js';
 import { portrait } from './render/art.js';
 import { Trainer } from './train/trainer.js';
@@ -38,24 +38,28 @@ if (progress?.level40GrantAvailable) applyLevel40();
   }
 }
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const activityAccount = account?.account ?? null;
-let awardingLocalBattle = false;
+const activities = account ? await openActivityStore(account.account, ['fight', 'delve']) : null;
+let awardingBattle = false;
 
 const app = {
   state,
   active: null,
   toast,
-  save(soon = false) { if (!awardingLocalBattle) saveState(state, soon); },
-  checkpoint(name = app.active) {
+  save(soon = false) { if (!awardingBattle) saveState(state, soon); },
+  checkpoint(name = app.active, clear = false) {
     const screen = screens[name];
     if (!screen?.captureActivity) return;
-    try { saveActivity(activityAccount, name, screen.captureActivity()); }
+    try {
+      const data = screen.captureActivity();
+      if (name === 'train') saveActivity(account?.account ?? null, name, data);
+      else if (data || clear) activities?.save(name, data);
+    }
     catch (err) { console.warn('Could not capture the current activity.', err); }
   },
-  settleLocalBattle(id, award) {
-    awardingLocalBattle = true;
-    try { return localBattleReceipt(state, id, award); }
-    finally { awardingLocalBattle = false; app.save(); }
+  settleBattle(id, award) {
+    awardingBattle = true;
+    try { return battleReceipt(state, id, award); }
+    finally { awardingBattle = false; app.save(); }
   },
   get character() { return state.slots[state.activeSlot]; },
   get username() { return account?.username; },
@@ -159,7 +163,7 @@ const phaseLinks = $$('.path a');
 if (account) {
   screens.fight = new FightScreen(app);
   screens.delve = new DelveScreen(app);
-  progress.connect(() => app.save(), () => app.active === 'draft' && !screens.delve.run, () => {
+  progress.connect(() => app.save(), () => app.active === 'draft' && !screens.delve.run && !screens.fight.match, () => {
     if (!applyLevel40()) return;
     app.refreshChip();
     screens.draft.build();
@@ -183,7 +187,7 @@ for (const s of Object.values(screens)) {
 }
 initFolios();
 
-const openedScreens = new Set();
+let openedTraining = false;
 function route() {
   const name = (location.hash || '#draft').slice(1);
   const next = Object.hasOwn(screens, name) ? name : 'draft';
@@ -201,16 +205,14 @@ function route() {
     else a.removeAttribute('aria-current');
   }
   screens[next].enter?.();
-  if (!openedScreens.has(next)) {
-    openedScreens.add(next);
-    if (screens[next].restoreActivity) {
-      const activity = loadActivity(activityAccount, next);
-      if (activity) {
-        try { screens[next].restoreActivity(activity); }
-        catch (err) {
-          console.warn('Could not resume the saved activity.', err);
-          saveActivity(activityAccount, next, null);
-        }
+  if (next === 'train' && !openedTraining) {
+    openedTraining = true;
+    const saved = loadActivity(account?.account ?? null, 'train');
+    if (saved) {
+      try { screens.train.restoreActivity(saved); }
+      catch (err) {
+        console.warn('Could not resume training.', err);
+        saveActivity(account?.account ?? null, 'train', null);
       }
     }
   }
@@ -242,16 +244,30 @@ document.getElementById('google-signin').addEventListener('click', () => app.sav
 function saveBeforeLeaving() {
   app.save();
   app.checkpoint();
+  for (const name of ['fight', 'delve']) if (name !== app.active) app.checkpoint(name);
 }
-window.addEventListener('beforeunload', saveBeforeLeaving);
+window.addEventListener('pagehide', saveBeforeLeaving);
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveBeforeLeaving(); });
-setInterval(() => app.checkpoint(), 5000);
+setInterval(() => {
+  app.checkpoint('fight');
+  app.checkpoint('delve');
+  if (app.active === 'train') app.checkpoint('train');
+}, 5000);
 
+const returning = activities?.entries.find(([, saved]) => saved.data.id);
+if (!location.hash && returning) history.replaceState(history.state, '', `#${returning[0]}`);
 route();
+for (const [name, saved] of activities?.entries ?? []) {
+  try { screens[name].restoreActivity(saved.data); }
+  catch (err) {
+    console.warn('Could not resume the saved activity.', err);
+    activities.save(name, null);
+  }
+}
 // Handy for poking at the game from the browser console.
 globalThis.skirry = { app, screens };
 
-startScreenLoop(() => screens[app.active]);
+startScreenLoop(() => screens[app.active], globalThis, () => [screens.fight, screens.delve]);
 
 if (!state.seenIntro) {
   state.seenIntro = true;

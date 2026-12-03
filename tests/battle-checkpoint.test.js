@@ -7,7 +7,7 @@ import { DT } from '../public/js/sim/constants.js';
 import { Dungeon } from '../public/js/sim/dungeon.js';
 import { Match } from '../public/js/sim/match.js';
 import { makeRng } from '../public/js/sim/rng.js';
-import { captureCombatContext, combatContext, freshVessel, learnFromCombat, localBattleReceipt, restoreCombatContext } from '../public/js/store.js';
+import { battleReceipt, captureCombatContext, combatContext, freshVessel, learnFromCombat, restoreCombatContext } from '../public/js/store.js';
 
 const vessel = (name, seed) => ({
   name, loadout: { weapon: 'sword', spell: 'blast' },
@@ -71,9 +71,9 @@ test('a reloaded delve keeps its current room, boss and attack state and continu
 test('restoring a completed battle reads its receipt without granting the rewards again', () => {
   const state = { progress: { xp: 0 } };
   const award = () => { state.progress.xp += 25; return { xp: 25, learned: true }; };
-  const receipt = localBattleReceipt(state, 'completed', award);
+  const receipt = battleReceipt(state, 'completed', award);
   const reloaded = JSON.parse(JSON.stringify(state));
-  assert.deepEqual(localBattleReceipt(reloaded, 'completed', () => assert.fail('already awarded')), receipt);
+  assert.deepEqual(battleReceipt(reloaded, 'completed', () => assert.fail('already awarded')), receipt);
   assert.equal(reloaded.progress.xp, 25);
 });
 

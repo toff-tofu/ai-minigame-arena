@@ -4,7 +4,7 @@
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { accountId, handleAccount, onlineAccount, railwayOrigin } from './accounts.js';
@@ -595,13 +595,14 @@ function startMatch(sides, mode, entries = []) {
   const match = new Match({ vessels, seed, learn, arena });
   // A saved player bot (a challenge) is rated; house rivals are not.
   const vsBots = players.some((c) => c.bot && !c.ghost);
-  const m = { match, players, profiles: players.map((c) => c.profile), mode, vsBots, arena, seed, rated: mode !== 'friendly' && !vsBots, last: performance.now(), sendAcc: 0, events: [], doneAt: 0, rematch: players.map(() => false), id: nextId++ };
+  const m = { match, players, profiles: players.map((c) => c.profile), mode, vsBots, arena, seed, rated: mode !== 'friendly' && !vsBots, last: performance.now(), sendAcc: 0, events: [], doneAt: 0, rematch: players.map(() => false), id: nextId++, activity: randomUUID() };
   matches.add(m);
-  const pub = players.map((c) => publicVessel(c, c.team));
+  m.vessels = players.map((c) => publicVessel(c, c.team));
   players.forEach((c, side) => { c.match = m; c.side = side; });
-  players.forEach((c, side) => {
-    const own = ownSides(m, c);
-    send(c, { t: 'start', side, own, studies: own.map((s) => vessels[s].study), study: vessels[side].study, team: c.team, mode, rated: m.rated, vsBots, seed, arena, vessels: pub, snap: match.snapshot() });
+  const snap = match.snapshot();
+  players.forEach((c) => {
+    if (c.account) fightResults.delete(c.account);
+    send(c, matchStart(m, c, snap));
   });
   console.log(`[match ${m.id}] ${mode}: ${sides.map((u) => u.map((c) => c.squad && isSquad(mode) ? c.squad.map((v) => v.name).join(' + ') : c.vessel.name).join(' + ')).join(' vs ')}`);
   broadcastOnline();
@@ -610,17 +611,22 @@ function startMatch(sides, mode, entries = []) {
 // The seats a player controls: its own, plus its squad's puppets.
 const ownSides = (m, c) => m.players.flatMap((o, i) => (o === c || o.owner === c ? [i] : []));
 
-// A player who drops (a page reload, a blip) keeps their seat this long. Their vessel
-// fights on, and the reloaded page takes the seat back without anyone noticing.
+const fightResults = new Map();
+
+function matchStart(m, c, snap, resumed = false) {
+  const own = ownSides(m, c);
+  const studies = own.map((s) => m.match.vessels[s].study);
+  return { t: 'start', activity: m.activity, resumed, side: c.side, own, studies, study: studies[0], team: c.team, mode: m.mode, rated: m.rated, vsBots: m.vsBots, seed: m.seed, arena: m.arena, vessels: m.vessels, snap };
+}
+
+// Leave short disconnects unannounced. A signed-in player's seat lasts the whole fight.
 const REJOIN_GRACE_MS = Number(process.env.SKIRRY_REJOIN_GRACE ?? 20) * 1000;
 const holdingSeat = (c, now) => !c.ws.open && c.leftAt && now - c.leftAt < REJOIN_GRACE_MS;
 
-// A signed-in player's fresh connection takes back the seat a dropped one left.
-function resumeMatch(c) {
+function resumeMatch(c, activity) {
   if (!c.account || c.match) return false;
-  const now = performance.now();
   for (const m of matches) {
-    const side = m.players.findIndex((o) => o.match === m && !o.puppet && !o.bot && o.account === c.account && holdingSeat(o, now));
+    const side = m.players.findIndex((o) => o.match === m && o.account === c.account && (!o.ws.open || m.activity === activity));
     if (side < 0) continue;
     const old = m.players[side];
     leaveQueue(c);
@@ -630,11 +636,23 @@ function resumeMatch(c) {
     Object.assign(c, { match: m, side, team: old.team, fightVessel: old.fightVessel, squad: old.squad, lastMatch: null });
     old.match = null;
     if (old.leftNotified) for (const o of m.players) if (o !== c && o.match === m) send(o, { t: 'note', text: `${seatVessel(c).name} is back.` });
-    const own = ownSides(m, c);
-    const vessels = m.match.vessels;
-    send(c, { t: 'start', resumed: true, side, own, studies: own.map((s) => vessels[s].study), study: vessels[side].study, team: c.team, mode: m.mode, rated: m.rated, vsBots: m.vsBots, seed: m.seed, arena: m.arena, vessels: m.players.map((o) => publicVessel(o, o.team)), snap: m.match.snapshot() });
+    send(c, matchStart(m, c, m.match.snapshot(), true));
     console.log(`[match ${m.id}] ${seatVessel(c).name} rejoined`);
     broadcastOnline();
+    return true;
+  }
+  const completed = fightResults.get(c.account);
+  if (completed) {
+    send(c, completed.start);
+    send(c, completed.end);
+    // Reattach to the rematch only if the old connection has gone away.
+    const m = completed.match.deref();
+    const old = m?.players[completed.start.side];
+    if (old && !old.ws.open) {
+      m.players[old.side] = c;
+      Object.assign(c, { side: old.side, team: old.team, lastMatch: m });
+    }
+    if (!c.lastMatch || stillHere(m).length < (m.mode === 'ffa' ? FFA_MIN : 2)) send(c, { t: 'opponentGone' });
     return true;
   }
   return false;
@@ -813,6 +831,7 @@ async function saveMatchResult(m, r) {
 
 function endMatch(m) {
   matches.delete(m);
+  const snap = m.match.snapshot();
   for (const c of m.players) {
     if (c.match === m) {
       const lessons = m.match.experience?.lessonsFor(c.side);
@@ -820,7 +839,9 @@ function endMatch(m) {
       const squadLessons = own.length > 1 ? own.map((s) => ({ study: m.match.vessels[s].study, lessons: m.match.experience?.lessonsFor(s) || [] })) : undefined;
       const { delta = 0, repeat = 0 } = m.ratingChanges?.[c.side] || {};
       const bots = own.map((s) => m.botChanges?.[s]).filter(Boolean);
-      send(c, { t: 'over', result: m.match.result, lessons, squadLessons, side: c.side, team: c.team, rated: m.rated, delta, repeat, bots, profile: c.profile ? publicProfile(c.profile) : null });
+      const end = { t: 'over', activity: m.activity, result: m.match.result, lessons, squadLessons, side: c.side, team: c.team, rated: m.rated, delta, repeat, bots, profile: c.profile ? publicProfile(c.profile) : null };
+      if (c.account) fightResults.set(c.account, { start: { ...matchStart(m, c, snap, true), completed: true }, end, match: new WeakRef(m) });
+      send(c, end);
       c.match = null;
       c.lastMatch = m;
     }
@@ -870,7 +891,7 @@ setInterval(() => {
       for (const o of m.players) if (o !== c && o.match === m) send(o, { t: 'opponentLeft', name: c.vessel?.name, ally: o.team === c.team });
     }
     // Nobody is watching any more: finish the fight instantly so it still counts.
-    if (m.players.every((c) => c.match !== m || (!c.ws.open && !holdingSeat(c, now)))) {
+    if (m.players.every((c) => c.match !== m || (!c.ws.open && !c.account))) {
       m.match.experience = null;
       let guard = 0;
       while (!m.match.result && guard++ < 60 * 200) m.match.update(1 / 60);
@@ -943,8 +964,14 @@ function onMessage(c, raw) {
       send(c, { t: 'welcome', id: c.profile.id, key: c.profile.key, profile: publicProfile(c.profile) });
       if (c.party) partyState(c.party);
       delve.refresh(c);
-      // A reloaded page jumps back into the fight or dungeon it dropped out of.
-      if (msg.delve) delve.resume(c); else resumeMatch(c);
+      if (msg.delve) delve.dismiss(c, msg.dismiss);
+      else if (msg.dismiss && fightResults.get(c.account)?.end.activity === msg.dismiss) fightResults.delete(c.account);
+      // A connection checks for a returning player once. Later hellos update the roster.
+      if (!c.greeted && msg.resume !== false) {
+        const found = msg.delve ? delve.resume(c, msg.activity) : resumeMatch(c, msg.activity);
+        if (!found && msg.activity) send(c, { t: msg.delve ? 'dresumeMissing' : 'resumeMissing', activity: msg.activity });
+      }
+      c.greeted = true;
       broadcastOnline();
       break;
     }
@@ -1078,6 +1105,8 @@ function onMessage(c, raw) {
       break;
     }
     case 'leave':
+      if (msg.activity && fightResults.get(c.account)?.end.activity === msg.activity) fightResults.delete(c.account);
+      if (msg.activity && c.match?.activity !== msg.activity && c.lastMatch?.activity !== msg.activity) break;
       if (c.match) {
         const m = c.match;
         c.match = null;

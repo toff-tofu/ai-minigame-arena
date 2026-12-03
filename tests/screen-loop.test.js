@@ -11,7 +11,7 @@ globalThis.DOMMatrix ??= class DOMMatrix {};
 const { FightScreen } = await import('../public/js/ui/fight.js');
 const { DelveScreen } = await import('../public/js/ui/delve.js');
 
-function fakeTab(screen) {
+function fakeTab(screen, battles = [screen]) {
   const document = Object.assign(new EventTarget(), { hidden: false });
   let time = 0;
   let frame, timer;
@@ -22,7 +22,7 @@ function fakeTab(screen) {
     cancelAnimationFrame: () => { frame = undefined; },
     setTimeout: (callback) => { timer = callback; },
     clearTimeout: () => { timer = undefined; },
-  });
+  }, () => battles);
   return {
     get hasTimer() { return !!timer; },
     setHidden(hidden, now) {
@@ -92,7 +92,7 @@ test('a solo delve can change rooms and award its result while the tab is hidden
     mode: 'local', run, side: 0, vessels: [vessel], arena: hiddenArena, pilotT: 1,
     app: {
       state: { settings: { autoPlay: false } }, learnCombat: () => true, gainXp: (xp) => rewards.push(xp),
-      settleLocalBattle: (_id, award) => award(), checkpoint() {},
+      settleBattle: (_id, award) => award(), checkpoint() {},
     },
     frame: () => assert.fail('a hidden delve should skip drawing'),
     callout() {},
@@ -116,4 +116,23 @@ test('a solo delve can change rooms and award its result while the tab is hidden
   assert.deepEqual(rewards, [run.result.xp]);
   assert.deepEqual(results, [screen.result]);
   assert.equal(tab.hasTimer, false);
+});
+
+test('a restored practice fight catches up and finishes while another screen is open', () => {
+  const match = new Match({ vessels: [vessel, vessel], seed: 2 });
+  match.phase = 'fight';
+  match.world.time = FIGHT.intro + FIGHT.limit - 1;
+  match.world.fighters[1].hp = 20;
+  const results = [];
+  const battle = Object.assign(Object.create(FightScreen.prototype), {
+    mode: 'local', matchMode: 'duel', match, battleTime: -1500, arena: hiddenArena,
+    app: { state: { settings: { autoPlay: false } } },
+    showResult(result) { this.resultShown = true; results.push(result); },
+  });
+  const tab = fakeTab({}, [battle]);
+  tab.draw(20);
+  assert.equal(results.length, 1);
+  assert.equal(results[0].winner, 0);
+  tab.draw(100);
+  assert.equal(results.length, 1);
 });
