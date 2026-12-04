@@ -69,11 +69,11 @@ function drag(t, x, y, amount) {
 // A weapon hit that is not a plain swing (arrows, echoes, ring blades...) or
 // a plain swing on a special weapon. Applies the pact, gives spirit back.
 export function weaponHit(world, f, t, dmg, dx, dy, kb, stun, kind) {
-  if (f.pactN > 0 && kind !== 'flame' && kind !== 'bleed') dmg *= SPELLS.pact.mul;
+  if (f.pactN > 0 && kind !== 'flame' && kind !== 'bleed') dmg *= f.spell?.mul ?? SPELLS.pact.mul;
   if (!tryHit(world, f, t, dmg, dx, dy, kb, stun, kind)) return false;
   f.spirit = Math.min(SPIRIT_MAX, f.spirit + dmg * SPIRIT_PER_DMG * (f.cloak.spiritOnHit ?? 1) * (f.delve?.spiritOnHit ?? 1) * (kind === 'flame' || kind === 'bleed' ? 0.4 : 1));
   if (f.pactN > 0 && kind !== 'flame' && kind !== 'bleed') {
-    const heal = dmg * SPELLS.pact.drink;
+    const heal = dmg * (f.spell?.drink ?? SPELLS.pact.drink);
     f.hp = Math.min(f.maxHp, f.hp + heal);
     f.pactN -= 1;
     emit(world, { type: 'pactDrink', who: f.side, x: f.x, y: f.y, amount: heal, left: f.pactN });
@@ -289,7 +289,7 @@ export function weaponRelease(world, f, step) {
 
 // Returns true if it handled the spell.
 export function releaseArcanaSpell(world, f, kind) {
-  const sp = SPELLS[kind];
+  const sp = f.spell?.base === kind || f.spell === SPELLS[kind] ? f.spell : SPELLS[kind];
   const ax = Math.cos(f.aim), ay = Math.sin(f.aim);
   const foes = enemies(world, f).filter(alive);
   switch (kind) {
@@ -736,7 +736,7 @@ export function updateArcana(world) {
       case 'rewind': {
         if (!done || src.st === 'dead') break;
         const p = clampToBounds(world, a.x, a.y, rad(src));
-        const back = Math.max(0, a.hp - src.hp) * SPELLS.rewind.back;
+        const back = Math.max(0, a.hp - src.hp) * (src.spell?.back ?? SPELLS.rewind.back);
         emit(world, { type: 'rewind', who: a.owner, x1: src.x, y1: src.y, x2: p.x, y2: p.y, amount: back });
         src.x = p.x; src.y = p.y; src.px = p.x; src.py = p.y;
         src.vx = src.vy = src.kx = src.ky = 0;
@@ -960,7 +960,7 @@ export function arcanaDangers(world, f) {
 
 // Would casting one of the new spells right now plausibly do something?
 export function arcanaCastWouldLand(world, f, o, kind) {
-  const sp = SPELLS[kind];
+  const sp = f.spell?.base === kind || f.spell === SPELLS[kind] ? f.spell : SPELLS[kind];
   const dx = o.x - f.x, dy = o.y - f.y, d = Math.hypot(dx, dy) || 1;
   const off = Math.abs(angleDiff(Math.atan2(dy, dx), f.aim));
   const ahead = Math.cos(off) > 0, lateral = Math.sin(off) * d;

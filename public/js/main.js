@@ -116,7 +116,7 @@ const app = {
   gainXp(amount, source) {
     const p = state.progress;
     if (!amount) return 0;
-    amount = Math.round(amount * XP_MULT);
+    amount = Math.round(amount * XP_MULT * (account?.xpBoost > 1 ? account.xpBoost : 1));
     const before = levelFor(p.xp);
     const room = Math.max(0, levelXp(MAX_LEVEL) - p.xp);
     amount = Math.min(amount, room);

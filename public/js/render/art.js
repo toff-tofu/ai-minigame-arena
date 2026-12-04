@@ -12,6 +12,7 @@ export const MOSS = '#34483f';
 export const SIDE = [CANDLE, BLOOD];
 export const TILT = 0.62; // how flat the ground looks; 1 = straight down
 
+import { spellKind, weaponArt, cloakArt } from '../sim/constants.js';
 import { DEEP_WEAPONS, DEEP_FIT, DEEP_SPELL_ICONS, DEEP_HEMS, DEEP_SIGILS, DEEP_AURAS, DEEP_MATERIALS } from './deep-art.js';
 
 const SHADOW_TINT = '#2b1840';
@@ -738,6 +739,7 @@ const NEW_WEAPONS = {
 // ---------------------------------------------------------------- weapons
 
 export function drawWeapon(ctx, weapon, ol, flash) {
+  weapon = weaponArt(weapon);
   const F = (c) => (flash ? '#fff7ea' : c);
   const parts = [];
   if (weapon === 'sword') {
@@ -846,7 +848,7 @@ export const VESSEL_TOP = -58; // height of the head top above the feet
 export function drawVessel(ctx, pose, ol = 1.6) {
   const look = pose.look;
   const pal = palette(look);
-  const cloak = pose.loadout?.cloak || 'none';
+  const cloak = cloakArt(pose.loadout?.cloak || 'none');
   const flash = pose.flash;
   const W = (c) => (flash ? '#fff7ea' : c);
   ctx.save();
@@ -1153,6 +1155,7 @@ function rays(ctx, r0, r1, n, color, a = 0.5) {
 }
 
 export function drawWeaponIcon(ctx, weapon, s, color = CANDLE) {
+  weapon = weaponArt(weapon);
   ctx.save();
   ctx.scale(s / 64, s / 64);
   rays(ctx, 18, 30, 16, color, 0.45);
@@ -1307,6 +1310,7 @@ const NEW_SPELL_ICONS = {
 };
 
 export function drawSpellIcon(ctx, spell, s, color = WISP) {
+  spell = spellKind(spell);
   ctx.save();
   ctx.scale(s / 64, s / 64);
   ctx.lineCap = 'round';

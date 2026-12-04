@@ -14,6 +14,8 @@ const callback = origin && new URL('/auth/google/callback', origin).href;
 const oauthCookie = secure ? '__Host-relay_oauth' : 'relay_oauth';
 const sessionCookie = secure ? '__Host-relay_session' : 'relay_session';
 const lifetime = 30 * 24 * 60 * 60;
+// Accounts whose verified Google email earns boosted XP, and by how much.
+const XP_BOOSTS = { 'hfanggamedev@gmail.com': 20 };
 const token = () => randomBytes(32).toString('base64url');
 const digest = (value) => createHash('sha256').update(value).digest('base64url');
 const signature = (value) => createHmac('sha256', clientSecret).update('relay-session:' + value).digest('base64url');
@@ -38,11 +40,12 @@ function redirect(res, location, cookies) {
 
 export function accountSession(req) {
   if (!origin) return null;
-  const session = /^([\w-]{43})\.(\d{10,13})\.([\w-]{43})$/.exec(cookie(req, sessionCookie));
+  const session = /^([\w-]{43})\.(\d{10,13})(?:\.x(\d{1,3}))?\.([\w-]{43})$/.exec(cookie(req, sessionCookie));
   if (!session) return null;
-  const [, id, expires, mac] = session;
-  if (Number(expires) <= Date.now() || !equal(mac, signature(id + '.' + expires))) return null;
-  return { id: 'google-' + id, signedInAt: Number(expires) - lifetime * 1000 };
+  const [, id, expires, boost, mac] = session;
+  const signed = id + '.' + expires + (boost ? '.x' + boost : '');
+  if (Number(expires) <= Date.now() || !equal(mac, signature(signed))) return null;
+  return { id: 'google-' + id, signedInAt: Number(expires) - lifetime * 1000, xpBoost: boost ? Number(boost) : 1 };
 }
 
 export function accountId(req) {
@@ -56,12 +59,14 @@ export function onlineAccount(req) {
 export async function handleAccount(req, res, url, accountUsername, hasUsername = () => false) {
   const path = url.pathname;
   if (path === '/api/account' && req.method === 'GET') {
-    const account = accountId(req);
+    const session = accountSession(req);
+    const account = session?.id ?? null;
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
       .end(JSON.stringify({
         enabled: Boolean(origin), signedIn: Boolean(account), account,
         username: account ? accountUsername(account) : null,
         usernameSet: Boolean(account && hasUsername(account)),
+        xpBoost: session?.xpBoost ?? 1,
       }));
     return true;
   }
@@ -72,7 +77,7 @@ export async function handleAccount(req, res, url, accountUsername, hasUsername 
     const verifier = token();
     const google = new URL('https://accounts.google.com/o/oauth2/v2/auth');
     google.search = new URLSearchParams({
-      client_id: clientId, redirect_uri: callback, response_type: 'code', scope: 'openid',
+      client_id: clientId, redirect_uri: callback, response_type: 'code', scope: 'openid email',
       state, code_challenge: digest(verifier), code_challenge_method: 'S256',
     }).toString();
     redirect(res, google.href, [setCookie(oauthCookie, state + '.' + verifier, 600)]);
@@ -99,9 +104,10 @@ export async function handleAccount(req, res, url, accountUsername, hasUsername 
         headers: { Authorization: 'Bearer ' + accessToken }, signal: AbortSignal.timeout(8000),
       });
       if (!info.ok) throw new Error('Could not look up account');
-      const { sub } = await info.json();
+      const { sub, email, email_verified: verified } = await info.json();
       if (typeof sub !== 'string' || !sub) throw new Error('Missing account identifier');
-      const session = digest('relay-google:' + sub) + '.' + (Date.now() + lifetime * 1000);
+      const boost = verified === true && typeof email === 'string' ? XP_BOOSTS[email.toLowerCase()] : 0;
+      const session = digest('relay-google:' + sub) + '.' + (Date.now() + lifetime * 1000) + (boost ? '.x' + boost : '');
       redirect(res, new URL('/', origin).href, [expired, setCookie(sessionCookie, session + '.' + signature(session), lifetime)]);
     } catch {
       redirect(res, new URL('/?signin=failed', origin).href, [expired]);

@@ -3,7 +3,7 @@
 // telegraphs and their one-off events. Every function takes the Arena (`A`)
 // for its camera, particles, team colors and clock.
 
-import { SPELLS, WEAPONS } from '../sim/constants.js';
+import { SPELLS, WEAPONS, spellKind } from '../sim/constants.js';
 import { INK, BONE, BLOOD, CANDLE, WISP, TILT, alpha, mix } from './art.js';
 
 const TAU = Math.PI * 2;
@@ -256,7 +256,7 @@ export function drawArcanaGround(A, ctx, w) {
 
 // Telegraph for a new spell's windup. Returns true if it drew one.
 export function drawCastTelegraph(A, ctx, f, k, col) {
-  const kind = f.loadout.spell, sp = SPELLS[kind];
+  const sp = SPELLS[f.loadout.spell], kind = spellKind(f.loadout.spell);
   const ax = Math.cos(f.aim), ay = Math.sin(f.aim);
   ctx.lineCap = 'round';
   switch (kind) {

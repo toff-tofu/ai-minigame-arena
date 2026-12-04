@@ -43,19 +43,30 @@ test('ten deep weapons, five deep spells and twenty deep cloaks unlock between l
   for (const id of DEEP_SPELLS) { assert.ok(SPELLS[id], id); const lv = unlockLevel('spell', id); assert.ok(lv >= 51 && lv <= 90, `${id} ${lv}`); }
   for (const id of DEEP_CLOAKS) { assert.ok(CLOAKS[id]?.fx, id); const lv = unlockLevel('cloak', id); assert.ok(lv >= 51 && lv <= 90, `${id} ${lv}`); }
   assert.equal(new Set(DEEP_CLOAKS.map((id) => CLOAKS[id].fx)).size, 20, 'every cloak has its own effect');
-  assert.equal(Math.max(...UNLOCKS.map((u) => u.level)), 90);
+  assert.equal(Math.max(...UNLOCKS.filter((u) => u.items.some(([k, v]) => DEEP_WEAPONS.includes(v) || DEEP_SPELLS.includes(v) || DEEP_CLOAKS.includes(v))).map((u) => u.level)), 90);
 });
 
-test('XP advances past the old cap and stops at level 99', () => {
-  assert.equal(MAX_LEVEL, 99);
+test('twenty abyss weapons, spells and cloaks unlock between levels 92 and 200', () => {
+  const abyss = UNLOCKS.filter((u) => u.level > 90).flatMap((u) => u.items);
+  for (const kind of ['weapon', 'spell', 'cloak']) assert.equal(abyss.filter(([k]) => k === kind).length, 20, kind);
+  assert.equal(Math.max(...UNLOCKS.map((u) => u.level)), 200);
+  assert.equal(new Set(abyss.map(([k, v]) => k + v)).size, 60);
+  for (const [k, v] of abyss) {
+    const def = { weapon: WEAPONS, spell: SPELLS, cloak: CLOAKS }[k][v];
+    assert.ok(def?.name && def.blurb, v);
+  }
+});
+
+test('XP advances past the old caps and stops at level 200', () => {
+  assert.equal(MAX_LEVEL, 200);
   assert.equal(cappedXp(levelXp(75) + 100), levelXp(75) + 100);
   for (const id of ['fangs', 'crescent', 'coffin', 'kusari']) {
     const level = unlockLevel('weapon', id);
     assert.equal(levelFor(cappedXp(levelXp(level))), level, `${id} can be unlocked`);
   }
-  assert.equal(levelFor(levelXp(100)), 99);
-  assert.equal(cappedXp(levelXp(100) - 1), levelXp(99));
-  assert.equal(cappedXp(levelXp(100)), levelXp(RESET_LEVEL));
+  assert.equal(levelFor(levelXp(201)), 200);
+  assert.equal(cappedXp(levelXp(201) - 1), levelXp(200));
+  assert.equal(cappedXp(levelXp(201)), levelXp(RESET_LEVEL));
 });
 
 test('mend heals far more and heals allies close by', () => {
@@ -207,4 +218,17 @@ test('each deeper dungeon is much harder and pays more, up to five times', () =>
   const last = new Dungeon({ vessels: [{ name: 'A', look: null, loadout: { weapon: 'sword', spell: 'blast', cloak: 'moth' }, params: createMind(makeRng(2)) }], dungeon: ids[4], seed: 2 });
   assert.equal(last.rewards.win, delveRewards(ids[0]).win * 5);
   assert.ok(last.scale.dmg > partyScale(1).dmg * 2);
+});
+
+test('every abyss weapon hurts, every abyss spell casts and every abyss cloak fights without breaking', () => {
+  const abyss = UNLOCKS.filter((u) => u.level > 90).flatMap((u) => u.items);
+  for (const [k, id] of abyss) {
+    const loadout = { weapon: 'sword', spell: 'blast', cloak: 'moth', [k]: id };
+    const far = k === 'weapon' && WEAPONS[id].ranged;
+    const w = world([{ x: far ? -120 : -60, y: 0, loadout }, { x: far ? 120 : 60, y: 0, loadout }]);
+    const seen = run(w, 600, { attack: k !== 'spell', cast: k === 'spell', chase: !far });
+    for (const f of w.fighters) assert.ok(Number.isFinite(f.hp) && Number.isFinite(f.x), `${id} keeps numbers finite`);
+    if (k === 'weapon') assert.ok(w.fighters[1].hp < 2000, `${id} hurts`);
+    if (k === 'spell') assert.ok(seen.cast?.length, `${id} casts`);
+  }
 });

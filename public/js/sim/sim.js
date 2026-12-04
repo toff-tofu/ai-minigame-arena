@@ -4,8 +4,7 @@
 
 import {
   DT, ARENA_R, EDGE_R, BODY_R, MAX_HP, MOVE_SPEED, ACCEL, KNOCK_DECAY, TURN_RATE,
-  SPIRIT_MAX, SPIRIT_START, SPIRIT_REGEN, SPIRIT_PER_DMG, WEAPONS, SPELLS, CLOAKS,
-} from './constants.js';
+  SPIRIT_MAX, SPIRIT_START, SPIRIT_REGEN, SPIRIT_PER_DMG, WEAPONS, SPELLS, CLOAKS, spellKind, weaponArt } from './constants.js';
 import { makeRng } from './rng.js';
 import {
   freshStatus, weaponRelease, swingDamage, afterSwingHit, afterWhiff, weaponHit, releaseArcanaSpell, updateArcana, tickStatuses, TICK_KINDS, slow,
@@ -268,7 +267,7 @@ function startCast(world, f) {
   f.stT = 0;
   f.cast.phase = 0;
   f.cast.t = 0;
-  emit(world, { type: 'cast', who: f.side, spell: f.loadout.spell, x: f.x, y: f.y });
+  emit(world, { type: 'cast', who: f.side, spell: spellKind(f.loadout.spell), x: f.x, y: f.y });
 }
 
 function spellReady(f) {
@@ -276,7 +275,7 @@ function spellReady(f) {
 }
 
 function releaseSpell(world, f) {
-  const sp = f.spell, kind = f.loadout.spell;
+  const sp = f.spell, kind = spellKind(f.loadout.spell);
   const ax = Math.cos(f.aim), ay = Math.sin(f.aim);
   const foe = foeOf(world, f);
   const foes = enemies(world, f);
@@ -437,7 +436,7 @@ function control(world, f, act) {
         a.t = 0;
         f.kx += Math.cos(f.aim) * step.lunge;
         f.ky += Math.sin(f.aim) * step.lunge;
-        emit(world, { type: 'swing', who: f.side, weapon: f.loadout.weapon, combo: a.i, last: a.i === f.weapon.combo.length - 1, spin: !!step.spin, x: f.x, y: f.y, aim: f.aim, ranged: !!f.weapon.ranged });
+        emit(world, { type: 'swing', who: f.side, weapon: weaponArt(f.loadout.weapon), combo: a.i, last: a.i === f.weapon.combo.length - 1, spin: !!step.spin, x: f.x, y: f.y, aim: f.aim, ranged: !!f.weapon.ranged });
         if (f.weapon.special) weaponRelease(world, f, step);
       }
       if (a.phase === 1) {

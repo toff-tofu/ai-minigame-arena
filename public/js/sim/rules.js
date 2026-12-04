@@ -2,7 +2,7 @@
 // Rules only ever remove or redirect what the mind asked for, so the mind
 // still has to learn everything it is allowed to do.
 
-import { BODY_R, DT, DECIDE_EVERY, TURN_RATE, EDGE_R, MAX_CARDS, cleanRules, hasRules } from './constants.js';
+import { BODY_R, DT, DECIDE_EVERY, TURN_RATE, EDGE_R, MAX_CARDS, cleanRules, hasRules, spellKind } from './constants.js';
 import { angleDiff, isThreatening, foeOf, closestOnSegment, clampToBounds, swingReaches } from './sim.js';
 import { arcanaCastWouldLand } from './arcana.js';
 import { fieldNorm } from './field.js';
@@ -18,7 +18,7 @@ const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
 // Would a cast right now plausibly land? For Mend, "on target" means hurt enough to need it.
 export function castWouldLand(world, f, o) {
-  const sp = f.spell, kind = f.loadout.spell;
+  const sp = f.spell, kind = spellKind(f.loadout.spell);
   const dx = o.x - f.x, dy = o.y - f.y, d = Math.hypot(dx, dy) || 1;
   const off = Math.abs(angleDiff(Math.atan2(dy, dx), f.aim));
   const ahead = Math.cos(off) > 0;
@@ -42,7 +42,7 @@ export function castWouldLand(world, f, o) {
 export function underThreat(world, f, o) {
   const d = Math.hypot(o.x - f.x, o.y - f.y);
   if (isThreatening(o) && d < o.weapon.reach + BODY_R + 70) return true;
-  if (o.st === 'cast' && o.cast.phase === 0 && (o.loadout.spell === 'blast' || o.loadout.spell === 'grasp')) {
+  if (o.st === 'cast' && o.cast.phase === 0 && ['blast', 'grasp'].includes(spellKind(o.loadout.spell))) {
     const off = angleDiff(Math.atan2(f.y - o.y, f.x - o.x), o.aim);
     if (Math.cos(off) > 0 && Math.abs(Math.sin(off) * d) < 60) return true;
   }

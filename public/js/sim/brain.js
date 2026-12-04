@@ -9,7 +9,7 @@
 // A mind's shape is recognized from its length alone: every shape and size
 // has a different parameter count, so saves and the network need no header.
 
-import { BODY_R, ARENA_R, SPIRIT_MAX, MAX_CARDS, WEAPONS, SPELLS } from './constants.js';
+import { BODY_R, ARENA_R, SPIRIT_MAX, MAX_CARDS, WEAPONS, SPELLS, spellKind } from './constants.js';
 import { fieldNorm } from './field.js';
 import { closestOnSegment, foeOf, spellCost, swingReaches, angleDiff, rad } from './sim.js';
 import { applyRules } from './rules.js';
@@ -728,7 +728,7 @@ export function leadTime(f, d) {
   const w = f.weapon;
   if (w.arrow) return Math.min(0.9, d / w.arrow.speed);
   if (w.chakram) return Math.min(0.9, d / w.chakram.speed);
-  if (d > w.reach + 80 && f.spell?.speed && f.loadout.spell !== 'dash') return Math.min(0.9, d / f.spell.speed);
+  if (d > w.reach + 80 && f.spell?.speed && spellKind(f.loadout.spell) !== 'dash') return Math.min(0.9, d / f.spell.speed);
   return (w.combo[0]?.windup ?? 0.15) + 0.05;
 }
 
@@ -880,7 +880,7 @@ export function sense(world, side, mem, out, tokens = null) {
       n = shotRecord(mem, n, f, b.x, b.y, Math.cos(b.ang) * b.speed, Math.sin(b.ang) * b.speed, b.r);
     }
   }
-  if (o.st === 'cast' && o.cast.phase === 0 && (o.loadout.spell === 'blast' || o.loadout.spell === 'grasp')) {
+  if (o.st === 'cast' && o.cast.phase === 0 && ['blast', 'grasp'].includes(spellKind(o.loadout.spell))) {
     const ax = Math.cos(o.aim), ay = Math.sin(o.aim);
     const t = clamp((f.x - o.x) * ax + (f.y - o.y) * ay, 0, o.spell.length + 30);
     const px = o.x + ax * t, py = o.y + ay * t;

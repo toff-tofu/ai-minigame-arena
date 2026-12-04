@@ -3,7 +3,7 @@
 // hit flashes layered on top. Reads any world-like object (live sim or a
 // network snapshot view) and never changes it.
 
-import { ARENA_R, EDGE_R, BODY_R, WEAPONS, SPELLS, DEFAULT_LOOK } from '../sim/constants.js';
+import { ARENA_R, EDGE_R, BODY_R, WEAPONS, SPELLS, DEFAULT_LOOK, spellKind } from '../sim/constants.js';
 import { drawVessel, drawSigil, shade3, cloud, taper, bez, INK, BONE, BLOOD, CANDLE, WISP, SIDE, TILT, alpha, mix } from './art.js';
 import { Fx } from './fx.js';
 import { AIR_KINDS, drawArcanaGround, drawCastTelegraph, drawArcanaItem, drawArcanaOver, cageThorns, arcanaEvent, drawConeEffect } from './arcana-art.js';
@@ -961,7 +961,7 @@ export class Arena {
         const k = clamp(f.cast.t / sp.windup, 0, 1);
         const ax = Math.cos(f.aim), ay = Math.sin(f.aim);
         if (drawCastTelegraph(this, ctx, f, k, col)) { /* a higher-level spell */ }
-        else if (f.loadout.spell === 'blast') {
+        else if (spellKind(f.loadout.spell) === 'blast') {
           ctx.strokeStyle = alpha(col, 0.2 + 0.4 * k);
           ctx.lineWidth = 4 + 22 * k;
           ctx.lineCap = 'round';
@@ -969,22 +969,22 @@ export class Arena {
           ctx.strokeStyle = alpha('#ffffff', 0.35 + 0.4 * Math.abs(Math.sin(this.time * 40)) * k);
           ctx.lineWidth = 1.5;
           ctx.stroke();
-        } else if (f.loadout.spell === 'grasp') {
+        } else if (spellKind(f.loadout.spell) === 'grasp') {
           ctx.strokeStyle = alpha(col, 0.15 + 0.35 * k);
           ctx.lineWidth = 3 + 8 * k;
           ctx.setLineDash([4, 8]);
           ctx.beginPath(); ctx.moveTo(f.x + ax * 22, f.y + ay * 22); ctx.lineTo(f.x + ax * (22 + sp.length * k), f.y + ay * (22 + sp.length * k)); ctx.stroke();
           ctx.setLineDash([]);
-        } else if (f.loadout.spell === 'mend') {
+        } else if (spellKind(f.loadout.spell) === 'mend') {
           ctx.fillStyle = alpha('#9fe8a4', 0.12 + 0.2 * k);
           ctx.beginPath(); ctx.arc(f.x, f.y, 26 + 20 * k, 0, TAU); ctx.fill();
-        } else if (f.loadout.spell === 'bloom' || f.loadout.spell === 'wall') {
+        } else if (spellKind(f.loadout.spell) === 'bloom' || spellKind(f.loadout.spell) === 'wall') {
           const d = sp.range;
           ctx.strokeStyle = alpha(col, 0.5 * k + 0.2);
           ctx.lineWidth = 2;
           ctx.setLineDash([6, 6]);
           ctx.beginPath();
-          if (f.loadout.spell === 'bloom') ctx.arc(f.x + ax * d, f.y + ay * d, sp.radius, 0, TAU);
+          if (spellKind(f.loadout.spell) === 'bloom') ctx.arc(f.x + ax * d, f.y + ay * d, sp.radius, 0, TAU);
           else {
             const px = -ay * sp.length / 2, py = ax * sp.length / 2;
             ctx.moveTo(f.x + ax * d - px, f.y + ay * d - py); ctx.lineTo(f.x + ax * d + px, f.y + ay * d + py);

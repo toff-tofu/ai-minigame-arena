@@ -416,6 +416,93 @@ export const CLOAKS = {
   none: { name: 'No cloak', blurb: '', hidden: true },
 };
 
+// ---- The abyss kit (levels 91 to 200). Each item is drawn from an older one
+// (its `base`: the same art and the same machinery) but carries its own name,
+// numbers and, for cloaks, its own mix of rules.
+function variant(table, base, over, dmg = 1, speed = 1) {
+  const b = table[base];
+  const v = { ...JSON.parse(JSON.stringify(b)), ...over, base: b.base || base };
+  if (v.combo) v.combo = v.combo.map((s) => ({ ...s, dmg: Math.round(s.dmg * dmg), windup: +(s.windup * speed).toFixed(3), recover: +(s.recover * speed).toFixed(3) }));
+  if (v.dmg) v.dmg = Math.round(v.dmg * dmg);
+  return v;
+}
+const W = (base, name, blurb, over, dmg, speed) => variant(WEAPONS, base, { name, blurb, ...over }, dmg, speed);
+Object.assign(WEAPONS, {
+  bonesaw: W('cleaver', 'Bonesaw', 'A toothed saw that chews through crowds. Every extra body in its arc makes the bite much worse.', { cleave: { per: 0.55 }, stats: { damage: 3, speed: 2, reach: 2 } }, 1.1),
+  gaff: W('harpoon', 'Whalebone gaff', 'A hook carved from a whale\'s rib. Flies farther and holds longer, and the reel stabs deep.', { harpoon: { speed: 1100, range: 460, hold: 4.5, reelDmg: 20 }, reach: 440 }, 1.15),
+  thurible: W('censer', 'Ember thurible', 'Swings hot coals instead of incense. Its clouds are wider and last longer, and allies inside mend faster.', { incense: { r: 92, life: 4.6, slow: 0.55, heal: 9, max: 4 } }, 1.2),
+  starsling: W('sling', 'Star sling', 'Hurls a falling star instead of a stone. It lands faster, wider and harder.', { sling: { min: 120, max: 440, flight: 0.42, r: 62 }, reach: 440 }, 1.25),
+  wardrum: W('gong', 'War drum', 'A drum on a pole, beaten like a ram. Throws foes even farther and the crash into walls is brutal.', { crash: { dmg: 24, stun: 0.8, window: 0.6 } }, 1.15, 0.92),
+  trident: W('stormlance', 'Thunder trident', 'Three prongs, three storms. Lightning jumps to three more foes and every second hit strikes twice alone.', { chain: { jumps: 3, range: 260, mul: 0.65, charge: 2 } }, 1.1),
+  scorpion: W('fangs', 'Scorpion tail', 'A barbed tail strapped to the arm. Its venom stacks deeper and bites harder for longer.', { venom: { max: 7, slow: 0.07, amp: 0.08, dur: 5.5 }, reach: 64 }, 1.15),
+  sunglaive: W('crescent', 'Sun glaive', 'A glaive of beaten gold. Its crescent flies fast and wide, burning through everyone in its path.', { wave: { speed: 720, range: 560, w0: 44, w1: 150, mul: 0.75 } }, 1.15),
+  tombdoor: W('coffin', 'Tomb door', 'A slab of a crypt door. Almost nothing gets through its face, and the second bash flattens.', { guard: { mul: 0.25, arc: 1.35 }, moveMul: 0.88 }, 1.25, 1.08),
+  moonchain: W('kusari', 'Moon chain', 'A silver crescent on a long chain. It whirls longer and wider, cutting all the while.', { whirl: { dur: 1.3, every: 0.17, dmg: 7, r: 124 } }, 1.1),
+  nightmaul: W('maul', 'Night maul', 'Forged from the dark between stars. Its void is wider, pulls harder and implodes with a roar.', { void: { r: 190, pull: 320, life: 1.2, dmg: 26, core: 96 } }, 1.15),
+  hexlantern: W('lantern', 'Hex lantern', 'Burns a sickly green witchfire that lingers longer and bites harder.', {}, 1.35),
+  bonebow: W('bow', 'Bone longbow', 'Strung with sinew. Arrows fly farther and hit cruelly hard at the end of their flight.', {}, 1.3, 0.95),
+  twinmoon: W('chakram', 'Twin moon', 'A ring of two pale moons. It cuts harder on the way out and harder still on the way back.', {}, 1.35),
+  graveanchor: W('anchor', 'Grave anchor', 'Hauled up from a drowned churchyard. It roots foes where they stand and hits like a falling bell.', {}, 1.35, 1.05),
+  estoc: W('rapier', 'Duelist\'s estoc', 'A needle-thin blade for a patient hand. Each clean hit builds a flourish that pays off far harder.', {}, 1.3, 0.94),
+  widow: W('sickles', 'Widow sickles', 'Black-hooked sickles. Their wounds bleed deeper, and the fourth cut rips them wide.', {}, 1.3, 0.95),
+  briar: W('whip', 'Briar whip', 'A whip of living bramble. It yanks foes in and tears spirit from them with every crack.', {}, 1.3),
+  morningstar: W('flail', 'Morningstar', 'A spiked iron ball on a long chain. Only the head hurts, and it hurts a great deal.', {}, 1.35, 1.04),
+  prism: W('mirror', 'Prism blade', 'A blade of cut crystal. Its reflections strike again, brighter and harder.', {}, 1.3),
+});
+
+const S = (base, name, blurb, over, dmg) => variant(SPELLS, base, { name, blurb, ...over }, dmg);
+Object.assign(SPELLS, {
+  sunbeam: S('blast', 'Sunspear', 'A spear of noon light. Slower to charge, but it reaches the far edge and burns hard.', { length: 900, width: 32, windup: 0.46 }, 1.5),
+  rootburst: S('bloom', 'Rootburst', 'Old roots heave up under the mark, wider and harder than any bloom.', { radius: 110, delay: 0.6 }, 1.4),
+  bastion: S('wall', 'Bastion', 'Raises a long rampart of black stone that stands far longer.', { length: 260, thick: 30, life: 7, max: 3 }, 1.3),
+  comet: S('dash', 'Comet', 'Becomes a streak of light and slams through everything ahead.', { speed: 1800, dur: 0.22 }, 1.6),
+  swarm: S('seeker', 'Moth swarm', 'Looses five moths that hunt the foe down.', { count: 5, spread: 0.6, turn: 3.2 }, 1.2),
+  chainsnare: S('grasp', 'Chain snare', 'A chain of iron hooks lashes much farther and drags the foe in.', { length: 460, stun: 0.6 }, 1.5),
+  sanctuary: S('mend', 'Sanctuary', 'A long hymn that heals itself and every ally nearby almost to full. A hit still breaks it.', { heal: 120, allyHeal: 90, r: 300, windup: 0.75 }),
+  glacier: S('frost', 'Glacier', 'A wide cone of deep cold. Slows longer and freezes harder.', { range: 280, half: 0.7, slowFor: 3.4, freeze: 1.5 }, 1.5),
+  shadowswap: S('swap', 'Shadow step', 'Trades places with a foe far down the line and leaves them reeling.', { length: 700, daze: 0.8 }),
+  idol: S('totem', 'Idol', 'Plants a stone idol that fires faster and longer at the nearest foe.', { life: 10, every: 0.65, sight: 480 }, 1.5),
+  silence: S('hush', 'Dead silence', 'A grey moth that silences for longer and steals more spirit.', { silence: 5, steal: 40, speed: 440 }, 1.6),
+  blackhole: S('well', 'Black hole', 'A wider, hungrier well that collapses with crushing force.', { r: 210, pull: 240, life: 2.1 }, 1.6),
+  timeloop: S('rewind', 'Time loop', 'Snaps back after three seconds and recovers nearly all the health it lost.', { back: 0.85 }),
+  starburst: S('ricochet', 'Starburst', 'A star that bounces six times, hitting harder after each bounce.', { bounces: 6, per: 6 }, 1.25),
+  bloodtie: S('leech', 'Blood tie', 'A thick tether that drinks deep and stretches far before it snaps.', { range: 420, life: 5, dps: 12, snap: 560 }),
+  bramble: S('cage', 'Bramble ring', 'A wider, thicker ring of thorns that lasts and cuts deeper.', { r: 140, life: 5 }, 1.6),
+  oath: S('pact', 'Black oath', 'Pays a heart for six weapon hits that strike far harder and drink deep.', { hits: 6, mul: 1.9, drink: 0.6 }),
+  phase: S('blink', 'Phase', 'Steps far through the air and leaves an afterimage that bursts wide.', { range: 320, r: 110 }, 1.6),
+  starfall: S('meteor', 'Starfall', 'Pulls a whole star down on a spot ahead. Wider, harder, and it burns longer.', { r: 130, burn: { r: 96, life: 3.6, dps: 12 } }, 1.5),
+  tempest: S('gale', 'Tempest', 'A storm in a cone. It flings foes clear across the clearing and turns every shot around.', { range: 380, half: 0.85, kb: 1000, stun: 0.5 }, 1.6),
+});
+
+const C = (art, name, blurb, rules) => ({ name, blurb, art, fx: art, ...rules });
+Object.assign(CLOAKS, {
+  aurora: C('wisp', 'Aurora cloak', 'Ribbons of sky-light. Two wisps\' worth of light zap foes, and the cold of it chills whoever strikes.', { wisp: { r: 200, every: 0.75, dmg: 6 }, hoarfrost: { slow: 0.7, dur: 1.2 } }),
+  lich: C('void', 'Lich shroud', 'Spells cost health, not spirit, but it drinks back from every hurt it deals.', { bloodCast: 0.35, lifesteal: 0.1 }),
+  bloodmoon: C('wolf', 'Blood moon cloak', 'Wilder as it bleeds, and it drinks from every wound it opens.', { fury: { dmg: 0.4, speed: 0.12 }, lifesteal: 0.08 }),
+  tempestc: C('storm', 'Tempest cloak', 'Lightning every third hit, and it walks faster in the wind.', { storm: { every: 3, dmg: 16 }, speedMul: 1.06 }),
+  crypt: C('plague', 'Crypt cloak', 'Grave-damp and rotten. Foes close by sicken, and it shrugs off the closing dark.', { plague: { r: 110, dps: 3.6 }, burnMul: 0.5 }),
+  sphinx: C('hourglass', 'Sphinx cloak', 'Time thickens around it when it is hurt, and spells come back twice as fast.', { hourglass: { r: 300, slow: 0.5, dur: 3, cd: 11 }, spellCd: 0.5 }),
+  tortoise: C('shell', 'Tortoise cloak', 'A great shell. Standing still nearly stops all harm, and it is hard to shove.', { shell: { after: 0.6, mul: 0.4 }, kbMul: 0.6, speedMul: 0.93 }),
+  seraph: C('phoenix', 'Seraph cloak', 'Rises once when knocked out, and its allies nearby hit harder.', { phoenix: { hp: 75, r: 150, dmg: 22 }, banner: { r: 240, dmg: 0.12, spirit: 1.2 } }),
+  shard: C('mirror', 'Shard cloak', 'Turns a blow back every four seconds, and cuts anyone who cuts it.', { mirror: { cd: 4 }, thorns: 6 }),
+  magnet: C('lodestone', 'Magnet cloak', 'Drags foes in hard, and lightning strikes every fifth hit.', { lodestone: { r: 340, pull: 60 }, storm: { every: 5, dmg: 12 } }),
+  wraith: C('ghost', 'Wraith cloak', 'Passes through bodies and walls, moves fast, and drinks a little from every hit.', { ghost: true, speedMul: 1.08, lifesteal: 0.06 }),
+  gilded: C('dice', 'Gilded cloak', 'Lined with loaded dice: rolls high more often than low, and every hit gives back spirit.', { dice: { high: 2.5, low: 0.75 }, spiritOnHit: 1.6 }),
+  ironbark: C('oak', 'Ironbark cloak', 'Nothing staggers it, and standing still hardens its bark.', { oak: true, stunMul: 0.2, speedMul: 0.95, shell: { after: 0.9, mul: 0.6 } }),
+  beacon: C('candle', 'Beacon cloak', 'Burns brighter as the fight wears on, and refills spirit fast.', { candle: { per: 0.015, every: 1, max: 0.55 }, spiritRegen: 1.5 }),
+  saint: C('martyr', 'Saint\'s cloak', 'Mends whenever unhurt, and bursts like a sun when it falls.', { martyr: { r: 180, dmg: 52 }, regen: 3, regenAfter: 2.5 }),
+  rimeglass: C('glass', 'Rimeglass cloak', 'Hits much harder, breaks a little easier, and chills whoever strikes it.', { dealMul: 1.4, dmgMul: 1.25, hoarfrost: { slow: 0.6, dur: 1.4 } }),
+  echoveil: C('echo', 'Echo veil', 'Spells charge fast, cost less and come back in half the time.', { spellCd: 0.5, castMul: 0.7, spellCost: 0.8 }),
+  warlord: C('banner', 'Warlord\'s banner', 'Allies nearby hit much harder, and so does it as it bleeds.', { banner: { r: 320, dmg: 0.24, spirit: 1.5 }, fury: { dmg: 0.3, speed: 0.08 } }),
+  nocturne: C('vampire', 'Nocturne cloak', 'Drinks a fifth of every hurt it deals, but walks a little slower in the light.', { lifesteal: 0.2, speedMul: 0.96 }),
+  eclipse: C('void', 'Eclipse cloak', 'Spells cost health, cost a third less, return fast, and a wisp zaps foes.', { bloodCast: 0.4, spellCost: 0.67, spellCd: 0.6, wisp: { r: 170, every: 1.1, dmg: 6 } }),
+});
+// `none` must stay the last, hidden cloak.
+{ const none = CLOAKS.none; delete CLOAKS.none; CLOAKS.none = none; }
+export const spellKind = (id) => SPELLS[id]?.base || id;
+export const weaponArt = (id) => WEAPONS[id]?.base || id;
+export const cloakArt = (id) => CLOAKS[id]?.art || id;
+
 export const LOOK = {
   kind: ['lamb', 'fox', 'cat', 'hare', 'owl', 'frog', 'bat'],
   horns: ['curl', 'spike', 'antler', 'moth', 'halo', 'nub', 'none'],
@@ -446,7 +533,7 @@ export const XP = { round: 1, practice: 25, practiceWin: 25, online: 50, onlineW
 // Every XP gain is multiplied by this before it is added.
 export const XP_MULT = 1.3;
 // Levels stop at MAX_LEVEL. A save found above it is set back to RESET_LEVEL.
-export const MAX_LEVEL = 99;
+export const MAX_LEVEL = 200;
 export const RESET_LEVEL = 65;
 // A brand-new save starts at this level.
 export const START_LEVEL = 25;
@@ -530,6 +617,67 @@ export const UNLOCKS = [
   { level: 86, items: [['spell', 'gale']] },
   { level: 88, items: [['weapon', 'kusari']] },
   { level: 90, items: [['cloak', 'void']] },
+  // ---- The abyss kit (levels 92 to 200).
+  { level: 92, items: [['weapon', 'bonesaw']] },
+  { level: 94, items: [['cloak', 'aurora']] },
+  { level: 96, items: [['spell', 'sunbeam']] },
+  { level: 97, items: [['weapon', 'gaff']] },
+  { level: 99, items: [['cloak', 'lich']] },
+  { level: 101, items: [['spell', 'rootburst']] },
+  { level: 103, items: [['weapon', 'thurible']] },
+  { level: 105, items: [['cloak', 'bloodmoon']] },
+  { level: 107, items: [['spell', 'bastion']] },
+  { level: 108, items: [['weapon', 'starsling']] },
+  { level: 110, items: [['cloak', 'tempestc']] },
+  { level: 112, items: [['spell', 'comet']] },
+  { level: 114, items: [['weapon', 'wardrum']] },
+  { level: 116, items: [['cloak', 'crypt']] },
+  { level: 118, items: [['spell', 'swarm']] },
+  { level: 119, items: [['weapon', 'trident']] },
+  { level: 121, items: [['cloak', 'sphinx']] },
+  { level: 123, items: [['spell', 'chainsnare']] },
+  { level: 125, items: [['weapon', 'scorpion']] },
+  { level: 127, items: [['cloak', 'tortoise']] },
+  { level: 129, items: [['spell', 'sanctuary']] },
+  { level: 130, items: [['weapon', 'sunglaive']] },
+  { level: 132, items: [['cloak', 'seraph']] },
+  { level: 134, items: [['spell', 'glacier']] },
+  { level: 136, items: [['weapon', 'tombdoor']] },
+  { level: 138, items: [['cloak', 'shard']] },
+  { level: 140, items: [['spell', 'shadowswap']] },
+  { level: 141, items: [['weapon', 'moonchain']] },
+  { level: 143, items: [['cloak', 'magnet']] },
+  { level: 145, items: [['spell', 'idol']] },
+  { level: 147, items: [['weapon', 'nightmaul']] },
+  { level: 149, items: [['cloak', 'wraith']] },
+  { level: 151, items: [['spell', 'silence']] },
+  { level: 152, items: [['weapon', 'hexlantern']] },
+  { level: 154, items: [['cloak', 'gilded']] },
+  { level: 156, items: [['spell', 'blackhole']] },
+  { level: 158, items: [['weapon', 'bonebow']] },
+  { level: 160, items: [['cloak', 'ironbark']] },
+  { level: 162, items: [['spell', 'timeloop']] },
+  { level: 163, items: [['weapon', 'twinmoon']] },
+  { level: 165, items: [['cloak', 'beacon']] },
+  { level: 167, items: [['spell', 'starburst']] },
+  { level: 169, items: [['weapon', 'graveanchor']] },
+  { level: 171, items: [['cloak', 'saint']] },
+  { level: 173, items: [['spell', 'bloodtie']] },
+  { level: 174, items: [['weapon', 'estoc']] },
+  { level: 176, items: [['cloak', 'rimeglass']] },
+  { level: 178, items: [['spell', 'bramble']] },
+  { level: 180, items: [['weapon', 'widow']] },
+  { level: 182, items: [['cloak', 'echoveil']] },
+  { level: 184, items: [['spell', 'oath']] },
+  { level: 185, items: [['weapon', 'briar']] },
+  { level: 187, items: [['cloak', 'warlord']] },
+  { level: 189, items: [['spell', 'phase']] },
+  { level: 191, items: [['weapon', 'morningstar']] },
+  { level: 193, items: [['cloak', 'nocturne']] },
+  { level: 195, items: [['spell', 'starfall']] },
+  { level: 196, items: [['weapon', 'prism']] },
+  { level: 198, items: [['cloak', 'eclipse']] },
+  { level: 200, items: [['spell', 'tempest']] },
 ];
 // The level an item unlocks at (1 for starter items).
 export function unlockLevel(kind, id) {
