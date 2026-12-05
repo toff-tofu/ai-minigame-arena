@@ -624,7 +624,7 @@ details > * + * { margin-top: 10px; }
 
 .gate { justify-items: center; text-align: center; }
 .gate-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; width: 100%; gap: 12px; }
-.gate-head h2 { font: 700 28px/1 var(--display); }
+.gate-head h2, .coven .panel-head h2 { font: 700 28px/1 var(--display); }
 .seal { position: relative; width: clamp(230px, 24vw, 300px); aspect-ratio: 1; margin: 4px 0; }
 .seal-runes { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: var(--bone); stroke-opacity: 0.35; stroke-width: 1.2; transition: stroke 300ms; }
 .seal-runes line { stroke-width: 1.4; }
@@ -1027,7 +1027,7 @@ details > * + * { margin-top: 10px; }
   box-shadow: inset 0 0 0 3px #1b1321, 0 0 0 1.5px var(--line-strong), 0 6px 14px rgba(0, 0, 0, 0.55);
 }
 .seat b { font: 700 15px/1.05 var(--display); max-width: 76px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 2px 0 var(--ink); }
-.seat small { font-size: 11px; color: var(--muted); line-height: 1; }
+.seat small { min-height: 1em; font-size: 11px; color: var(--muted); line-height: 1; }
 .seat.ready small { color: var(--wisp); }
 .seat.you .seat-medal { box-shadow: inset 0 0 0 3px #1b1321, 0 0 0 2px var(--candle), 0 0 18px rgba(240, 178, 58, 0.45); }
 .seat.you b { color: var(--candle); }
