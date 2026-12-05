@@ -14,6 +14,7 @@ export const TILT = 0.62; // how flat the ground looks; 1 = straight down
 
 import { spellKind, weaponArt, cloakArt } from '../sim/constants.js';
 import { DEEP_WEAPONS, DEEP_FIT, DEEP_SPELL_ICONS, DEEP_HEMS, DEEP_SIGILS, DEEP_AURAS, DEEP_MATERIALS } from './deep-art.js';
+import { ABYSS_WEAPONS, ABYSS_FIT, ABYSS_SPELL_ICONS, ABYSS_HEMS, ABYSS_SIGILS, ABYSS_AURAS, ABYSS_MATERIALS } from './abyss-art.js';
 
 const SHADOW_TINT = '#2b1840';
 const LIGHT_TINT = '#fff1d8';
@@ -211,6 +212,8 @@ function robePath(cloak) {
     p.lineTo(18, -19);
   } else if (DEEP_HEMS[cloak]) {
     DEEP_HEMS[cloak](p);
+  } else if (ABYSS_HEMS[cloak]) {
+    ABYSS_HEMS[cloak](p);
   } else {
     p.lineTo(-18, -5);
     p.lineTo(-10, -3);
@@ -563,6 +566,8 @@ function drawCloakSigil(ctx, cloak, pal, t) {
     }
   } else if (DEEP_SIGILS[cloak]) {
     DEEP_SIGILS[cloak](ctx, pal, t);
+  } else if (ABYSS_SIGILS[cloak]) {
+    ABYSS_SIGILS[cloak](ctx, pal, t);
   } else {
     ctx.strokeStyle = alpha('#3a2a1c', 0.8);
     ctx.lineWidth = 1;
@@ -809,6 +814,8 @@ export function drawWeapon(ctx, weapon, ol, flash) {
     NEW_WEAPONS[weapon](ctx, ol, flash, F);
   } else if (DEEP_WEAPONS[weapon]) {
     DEEP_WEAPONS[weapon](ctx, ol, flash, F);
+  } else if (ABYSS_WEAPONS[weapon]) {
+    ABYSS_WEAPONS[weapon](ctx, ol, flash, F);
   } else {
     const blade = new Path2D();
     blade.moveTo(4, -2.4); blade.bezierCurveTo(12, -6, 19, -5, 24, 1); blade.bezierCurveTo(17, -1, 11, 1, 4, 2.6); blade.closePath();
@@ -866,7 +873,7 @@ export function drawVessel(ctx, pose, ol = 1.6) {
     ctx.translate(0, 24);
   }
   ctx.scale(pose.sx * pose.facing, pose.sy);
-  const aura = !flash && !pose.dead ? DEEP_AURAS[cloak] : null;
+  const aura = !flash && !pose.dead ? DEEP_AURAS[cloak] || ABYSS_AURAS[cloak] : null;
   if (aura?.back) { ctx.save(); aura.back(ctx, pose); ctx.restore(); }
 
   const [handX, handY] = B(12, pose.cast ? -30 : -18);
@@ -985,6 +992,7 @@ export function drawVessel(ctx, pose, ol = 1.6) {
     shade3(ctx, robe, pal.cloak, pal.cloakShade, pal.cloakLight, 4.5, 1.8);
     ctx.save(); ctx.clip(robe);
     if (DEEP_MATERIALS[cloak]) DEEP_MATERIALS[cloak](ctx, pal, pose.t);
+    else if (ABYSS_MATERIALS[cloak]) ABYSS_MATERIALS[cloak](ctx, pal, pose.t);
     ctx.strokeStyle = alpha(pal.cloakDeep, 0.85);
     ctx.lineWidth = 1.1;
     ctx.lineCap = 'round';
@@ -1162,7 +1170,7 @@ export function drawWeaponIcon(ctx, weapon, s, color = CANDLE) {
   ctx.strokeStyle = alpha(color, 0.6); ctx.lineWidth = 1;
   ctx.beginPath(); ctx.arc(0, 0, 17, 0, TAU); ctx.stroke();
   ctx.rotate(-Math.PI / 4 - (weapon === 'hammer' ? 0.1 : 0));
-  const fit = { dagger: [1.55, -9, 0], hammer: [1.05, -18, 0], scythe: [0.92, -16, 8], spear: [0.74, -23, 0], flail: [0.82, -19, 0], sickles: [1.45, -11, 12], whip: [0.92, -24, 0], bow: [1.0, -14, 0], chakram: [1.5, -14, 0], lantern: [1.0, -16, -14], rapier: [0.76, -22, 0], anchor: [0.95, -14, 0], mirror: [1.05, -17, 0], maul: [1.0, -17, 0], ...DEEP_FIT }[weapon] || [1.08, -16, 0];
+  const fit = { dagger: [1.55, -9, 0], hammer: [1.05, -18, 0], scythe: [0.92, -16, 8], spear: [0.74, -23, 0], flail: [0.82, -19, 0], sickles: [1.45, -11, 12], whip: [0.92, -24, 0], bow: [1.0, -14, 0], chakram: [1.5, -14, 0], lantern: [1.0, -16, -14], rapier: [0.76, -22, 0], anchor: [0.95, -14, 0], mirror: [1.05, -17, 0], maul: [1.0, -17, 0], ...DEEP_FIT, ...ABYSS_FIT }[weapon] || [1.08, -16, 0];
   ctx.scale(fit[0], fit[0]);
   ctx.translate(fit[1], fit[2]);
   drawWeapon(ctx, weapon, 1.6, false);
@@ -1420,6 +1428,8 @@ export function drawSpellIcon(ctx, spell, s, color = WISP) {
     NEW_SPELL_ICONS[spell](ctx, color);
   } else if (DEEP_SPELL_ICONS[spell]) {
     DEEP_SPELL_ICONS[spell](ctx, color);
+  } else if (ABYSS_SPELL_ICONS[spell]) {
+    ABYSS_SPELL_ICONS[spell](ctx, color);
   } else {
     // A comet with a feathered tail.
     for (let i = 0; i < 5; i++) {

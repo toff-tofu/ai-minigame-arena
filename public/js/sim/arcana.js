@@ -12,6 +12,10 @@ import {
 } from './sim.js';
 import { freshCloakState } from './cloaks.js';
 import { fieldNorm } from './field.js';
+import { ABYSS_WEAPON_KINDS, ABYSS_TICK_KINDS, ABYSS_SHOTS, ABYSS_LOBS } from './abyss-kinds.js';
+import {
+  ABYSS_WEAPON, ABYSS_SPELL, ABYSS_ARC, abyssArcDone, abyssCastWouldLand, freshAbyssState, abyssStatuses, packAbyss, unpackAbyss,
+} from './abyss.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -19,9 +23,9 @@ const emit = (world, e) => world.events.push(e);
 const alive = (t) => t && t.st !== 'dead' && !t.hidden;
 
 // Damage kinds that come from a weapon (for praise, stats and spirit).
-export const WEAPON_KINDS = new Set(['melee', 'thorn', 'arrow', 'chakram', 'echo', 'flame', 'bleed', 'void', 'rupture', 'harpoon', 'stone', 'crash', 'chainBolt', 'crescent', 'whirl']);
+export const WEAPON_KINDS = new Set(['melee', 'thorn', 'arrow', 'chakram', 'echo', 'flame', 'bleed', 'void', 'rupture', 'harpoon', 'stone', 'crash', 'chainBolt', 'crescent', 'whirl', ...ABYSS_WEAPON_KINDS]);
 // Damage over time: no hitstop, no heavy hit effects.
-export const TICK_KINDS = new Set(['burn', 'bleed', 'flame', 'leech', 'plague', 'pyre', 'ward', 'link', 'trap']);
+export const TICK_KINDS = new Set(['burn', 'bleed', 'flame', 'leech', 'plague', 'pyre', 'ward', 'link', 'trap', ...ABYSS_TICK_KINDS]);
 export const isWeaponKind = (k) => WEAPON_KINDS.has(k);
 
 // Fresh condition fields for a fighter.
@@ -32,6 +36,7 @@ export function freshStatus() {
     flourish: 0, flourishT: 0, pactN: 0, pactT: 0,
     chakOut: false, tether: null, hookTo: -1, hookT: 0,
     ...freshCloakState(),
+    ...freshAbyssState(),
   };
 }
 export const STATUS_KEYS = Object.keys(freshStatus());
@@ -45,8 +50,9 @@ function add(world, a) {
 const mine = (world, f, kind) => world.arcana.filter((a) => a.owner === f.side && a.kind === kind);
 function drop(world, a) {
   const i = world.arcana.indexOf(a);
-  if (i >= 0) world.arcana.splice(i, 1);
+  if (i >= 0) { world.arcana.splice(i, 1); abyssArcDone(world, a); }
 }
+export { add as addArc, drop as dropArc, mine as mineArc };
 
 export function slow(t, k, dur) {
   if (t.cloak?.oak) return;
@@ -90,6 +96,8 @@ export function swingDamage(world, f, step, t, d, dmg) {
     return { dmg: dmg * (tip ? w.tip.mul : w.tip.low), stun: tip ? Math.max(step.stun, w.tip.stun) : step.stun, tip };
   }
   if (w.special === 'flourish') return { dmg: dmg * (1 + f.flourish * w.flourish.per), stun: step.stun };
+  const ab = ABYSS_WEAPON[w.special]?.dmg;
+  if (ab) return { tip: false, ...ab(world, f, step, t, d, dmg) };
   return { dmg, stun: step.stun };
 }
 
@@ -177,6 +185,8 @@ export function afterSwingHit(world, f, step, t, dmg, tip) {
         emit(world, { type: 'chain', who: f.side, to: t.side, x: t.x, y: t.y });
       }
       break;
+    default:
+      ABYSS_WEAPON[w.special]?.hit?.(world, f, step, t, dmg);
   }
 }
 
@@ -185,6 +195,7 @@ export function afterWhiff(world, f) {
     f.flourish = Math.max(0, f.flourish - f.weapon.flourish.whiffLoss);
     emit(world, { type: 'flourishLost', who: f.side, x: f.x, y: f.y });
   }
+  ABYSS_WEAPON[f.weapon.special]?.whiff?.(world, f);
 }
 
 // The moment a swing turns active. Ranged weapons fire here instead of cutting.
@@ -282,6 +293,8 @@ export function weaponRelease(world, f, step) {
         emit(world, { type: 'voidOpen', who: f.side, x: p.x, y: p.y, r: c.r });
       }
       break;
+    default:
+      ABYSS_WEAPON[w.special]?.release?.(world, f, step);
   }
 }
 
@@ -438,7 +451,7 @@ export function releaseArcanaSpell(world, f, kind) {
       // Turn enemy shots around: they are yours now.
       const turn = (a) => { a.ang = Math.atan2(a.y - f.y, a.x - f.x); a.owner = f.side; a.team = f.team; };
       for (const a of world.arcana) {
-        if (a.team === f.team || a.ang === undefined || !['arrow', 'bolt', 'hush', 'spark', 'harpoon', 'crescent'].includes(a.kind) || !inCone(a.x, a.y, 20)) continue;
+        if (a.team === f.team || a.ang === undefined || !(['arrow', 'bolt', 'hush', 'spark', 'harpoon', 'crescent'].includes(a.kind) || (ABYSS_SHOTS.has(a.kind) && a.kind !== 'comet' && !(a.kind === 'trident' && a.back))) || !inCone(a.x, a.y, 20)) continue;
         turn(a);
         if (a.x0 !== undefined) { a.x0 = a.x; a.y0 = a.y; }
         if (a.hit) a.hit = [];
@@ -459,6 +472,7 @@ export function releaseArcanaSpell(world, f, kind) {
       return true;
     }
   }
+  if (ABYSS_SPELL[kind]) { ABYSS_SPELL[kind](world, f, sp); return true; }
   return false;
 }
 
@@ -516,13 +530,14 @@ export function tickStatuses(world) {
       }
     }
   }
+  abyssStatuses(world);
 }
 
 const seg = { x: 0, y: 0, t: 0 };
 
 // Bounce a moving thing off the ring edge, a room's sides, or stone walls.
 // Returns true if it bounced this step.
-function bounce(world, a, nx, ny) {
+export function bounce(world, a, nx, ny) {
   const R = world.room;
   if (R) {
     let hit = false;
@@ -561,8 +576,9 @@ function struckBy(world, src, a, r) {
 
 export function updateArcana(world) {
   const list = world.arcana;
-  for (let i = list.length - 1; i >= 0; i--) {
-    const a = list[i];
+  const items = list.slice();
+  for (let i = items.length - 1; i >= 0; i--) {
+    const a = items[i];
     if (!list.includes(a)) continue;
     const src = world.fighters[a.owner];
     a.t += DT;
@@ -940,10 +956,12 @@ export function updateArcana(world) {
         if (done) emit(world, { type: 'cageFall', who: a.owner, x: a.x, y: a.y, r: a.r });
         break;
       }
+      default:
+        if (ABYSS_ARC[a.kind] && src) done = ABYSS_ARC[a.kind](world, a, src, done);
     }
     if (done) {
       const k = list.indexOf(a);
-      if (k >= 0) list.splice(k, 1);
+      if (k >= 0) { list.splice(k, 1); abyssArcDone(world, a); }
     }
   }
 }
@@ -986,7 +1004,7 @@ export function arcanaCastWouldLand(world, f, o, kind) {
     case 'link': return d < sp.range && off < sp.half && f.linkT <= 0;
     case 'ward': return d < sp.r + 60;
     case 'gale': return d < sp.range && off < sp.half;
-    default: return null;
+    default: return abyssCastWouldLand(world, f, o, kind, sp);
   }
 }
 
@@ -997,7 +1015,7 @@ export function packArcana(world) {
   // Thrown things carry where they were thrown from in the x2/y2 slots.
   return world.arcana.map((a) => [a.id, a.kind, r1(a.x), r1(a.y), r1(a.r), r2(a.t), r2(a.life), a.owner, r2(a.ang), r1(a.x2 ?? a.x0), r1(a.y2 ?? a.y0), a.tgt ?? -1, a.back ? 1 : 0, a.n || 0, a.combo || 0, a.spin ? 1 : 0]);
 }
-const FROM_SLOTS = new Set(['stone', 'harpoon']);
+const FROM_SLOTS = new Set(['stone', 'harpoon', ...ABYSS_LOBS]);
 export function unpackArcana(list) {
   return (list || []).map(([id, kind, x, y, r, t, life, owner, ang, x2, y2, tgt, back, n, combo, spin]) => {
     const a = { id, kind, x, y, r, t, life, owner, ang, x2, y2, tgt, back, n, combo, spin: !!spin };
@@ -1007,7 +1025,7 @@ export function unpackArcana(list) {
 }
 export function packStatus(f) {
   const s = [r2(f.slowT), r2(f.rootT), r2(f.silenceT), f.bleedN || 0, f.flourish || 0, f.pactN || 0, f.chakOut ? 1 : 0, f.venomN || 0, f.phoenixUsed ? 1 : 0];
-  if (f.tether) s.push([r1(f.tether.x), r1(f.tether.y), f.tether.len, r2(f.tether.t)]);
+  s.push(f.tether ? [r1(f.tether.x), r1(f.tether.y), f.tether.len, r2(f.tether.t)] : 0, packAbyss(f));
   return s;
 }
 export function unpackStatus(f, s) {
@@ -1017,4 +1035,5 @@ export function unpackStatus(f, s) {
   f.venomN = s[7] || 0;
   f.phoenixUsed = s[8] || 0;
   f.tether = Array.isArray(s[9]) ? { x: s[9][0], y: s[9][1], len: s[9][2], t: s[9][3] } : null;
+  unpackAbyss(f, s[10]);
 }

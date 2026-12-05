@@ -1,12 +1,13 @@
 // Combat hooks shared by vessels and monsters in a modified Delve room.
 import { DT, SPIRIT_MAX } from './constants.js';
+import { ABYSS_SPELL_KINDS } from './abyss-kinds.js';
 
 const low = (f) => f.hp < f.maxHp / 3;
 const high = (f) => f.hp > 2 * f.maxHp / 3;
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const SPELL_DAMAGE = new Set([
   'blast', 'wall', 'grasp', 'dash', 'bloom', 'seeker', 'frost', 'gale', 'totem', 'hush',
-  'well', 'spark', 'leech', 'blink', 'meteor', 'pyre', 'ward', 'cage', 'link',
+  'well', 'spark', 'leech', 'blink', 'meteor', 'pyre', 'ward', 'cage', 'link', ...ABYSS_SPELL_KINDS,
 ]);
 
 export function delveDamageMul(world, target, source, kind) {

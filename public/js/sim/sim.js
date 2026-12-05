@@ -12,6 +12,7 @@ import {
 import { incomingMul, outgoingMul, afterDamage, onKnockout, cloakTick, spellCostOf, castReady } from './cloaks.js';
 import { delveDamageMul, delveOnHit, delveOnKnockout, delveRegen } from './delve-effects.js';
 import { fieldNorm, fieldPillarsCut, updateField, fieldFor } from './field.js';
+import { abyssIntercept, abyssKbMul, abyssWallFall, abyssAfterCast, abyssAct } from './abyss.js';
 
 const TAU = Math.PI * 2;
 // Swinging slows a vessel down: a little more during the swing itself, and
@@ -190,6 +191,9 @@ export function applyDamage(world, t, src, dmg, dx, dy, kb, stun, kind) {
     applyDamage(world, src, t, dmg, -dx, -dy, kb * 0.5, stun * 0.5, 'mirror');
     return;
   }
+  // Parries, sanctuaries, shields, bark and miracles (abyss.js).
+  dmg = abyssIntercept(world, t, src, dmg, kind);
+  if (dmg <= 0) return;
   const hpBefore = t.hp;
   t.hp -= dmg;
   if (t.delve || src?.delve) {
@@ -204,7 +208,7 @@ export function applyDamage(world, t, src, dmg, dx, dy, kb, stun, kind) {
   if (kind !== 'burn') t.calmT = 0;
   if (t.flourish && kind !== 'burn') { t.flourish = 0; t.flourishT = 0; }
   t.flash = 0.13;
-  const kbm = t.cloak.kbMul ?? 1;
+  const kbm = (t.cloak.kbMul ?? 1) * abyssKbMul(t, src);
   t.kx += dx * kb * kbm;
   t.ky += dy * kb * kbm;
   const stunMul = (t.cloak.stunMul ?? 1) * (t.delve?.stun ?? 1);
@@ -274,7 +278,11 @@ function spellReady(f) {
   return castReady(f) && f.spellCd <= 0 && !(f.silenceT > 0);
 }
 
-function releaseSpell(world, f) {
+export function releaseSpell(world, f) {
+  releaseSpellCore(world, f);
+  abyssAfterCast(world, f, spellKind(f.loadout.spell));
+}
+function releaseSpellCore(world, f) {
   const sp = f.spell, kind = spellKind(f.loadout.spell);
   const ax = Math.cos(f.aim), ay = Math.sin(f.aim);
   const foe = foeOf(world, f);
@@ -303,7 +311,7 @@ function releaseSpell(world, f) {
     const cx = f.x + ax * sp.range, cy = f.y + ay * sp.range;
     const px = -ay * sp.length / 2, py = ax * sp.length / 2;
     const wall = { owner: f.side, x1: cx - px, y1: cy - py, x2: cx + px, y2: cy + py, len: sp.length, thick: sp.thick, t: 0, life: sp.life, id: world.tick * 2 + f.side };
-    const mine = world.walls.filter((w) => w.owner === f.side);
+    const mine = world.walls.filter((w) => w.owner === f.side && !w.door && !w.fort);
     if (mine.length >= sp.max) {
       const old = mine[0];
       world.walls.splice(world.walls.indexOf(old), 1);
@@ -381,6 +389,7 @@ function control(world, f, act) {
   if (f.iframes > 0) f.iframes -= dt;
   if (f.flash > 0) f.flash -= dt;
   if (f.st === 'dead') { f.vx = f.vy = 0; return; }
+  act = abyssAct(f, act);
   f.spirit = Math.min(SPIRIT_MAX, f.spirit + SPIRIT_REGEN * (f.cloak.spiritRegen ?? 1) * (f.spiritBuff ?? 1) * (f.delve?.spiritRegen ?? 1) * dt);
   f.calmT += dt;
   if (f.swingDrag > 0) f.swingDrag -= dt;
@@ -411,7 +420,7 @@ function control(world, f, act) {
 
   // Swinging weighs a vessel down for a moment after the blow, too.
   const drag = f.swingDrag > 0 ? SWING_DRAG : 1;
-  const speed = MOVE_SPEED * f.weapon.moveMul * (f.cloak.speedMul ?? 1) * (f.furySpeed ?? 1) * (f.delve?.speed ?? 1) * drag;
+  const speed = MOVE_SPEED * f.weapon.moveMul * (f.cloak.speedMul ?? 1) * (f.furySpeed ?? 1) * (f.abySpeed ?? 1) * (f.delve?.speed ?? 1) * drag;
   let vdx = 0, vdy = 0, steer = true;
 
   switch (f.st) {
@@ -431,7 +440,9 @@ function control(world, f, act) {
       vdy = my * speed * f.weapon.slowDuring * SWING_SLOW;
       f.swingDrag = SWING_DRAG_T;
       a.t += dt;
-      if (a.phase === 0 && a.t >= step.windup) {
+      // A drawn weapon (the bone longbow) holds its windup while the attack is held.
+      if (a.phase === 0 && a.t >= step.windup && !(step.hold && act.attack && a.t < step.windup + step.hold)) {
+        a.draw = step.hold ? clamp((a.t - step.windup) / step.hold, 0, 1) : 0;
         a.phase = 1;
         a.t = 0;
         f.kx += Math.cos(f.aim) * step.lunge;
@@ -503,7 +514,8 @@ function control(world, f, act) {
 
   if (steer) {
     const dvx = vdx - f.vx, dvy = vdy - f.vy;
-    const dm = Math.hypot(dvx, dvy), lim = ACCEL * dt;
+    // Glare ice (the glacier spell): almost no grip.
+    const dm = Math.hypot(dvx, dvy), lim = ACCEL * (f.iceT > 0 ? SPELLS.glacier.grip : 1) * dt;
     if (dm > lim) { f.vx += dvx / dm * lim; f.vy += dvy / dm * lim; }
     else { f.vx = vdx; f.vy = vdy; }
   }
@@ -588,8 +600,9 @@ function physics(world) {
     if (f.rootT > 0) sm = 0;
     f.x += (f.vx * sm + f.kx) * dt;
     f.y += (f.vy * sm + f.ky) * dt;
-    f.kx *= decay;
-    f.ky *= decay;
+    const dec = f.iceT > 0 ? Math.exp(-KNOCK_DECAY * 0.3 * dt) : decay;
+    f.kx *= dec;
+    f.ky *= dec;
     const R = world.room;
     if (R) {
       // The edges of a dungeon room: rubble and roots nobody can cross.
@@ -612,7 +625,7 @@ function physics(world) {
     // Standing stones in the clearing.
     for (const p of world.pillars || []) {
       const ox = f.x - p.x, oy = f.y - p.y, od = Math.hypot(ox, oy), min = p.r + rad(f);
-      if (od >= min || f.air) continue;
+      if (od >= min || f.air || f.phaseT > 0) continue;
       const nx = od > 1e-4 ? ox / od : 1, ny = od > 1e-4 ? oy / od : 0;
       f.x = p.x + nx * min;
       f.y = p.y + ny * min;
@@ -623,7 +636,7 @@ function physics(world) {
       if (f.st === 'dash') f.stT = f.spell.dur;
     }
     // Walls are solid (except to ghosts).
-    if (!f.cloak.ghost) for (const w of world.walls) {
+    if (!f.cloak.ghost && !(f.phaseT > 0)) for (const w of world.walls) {
       closestOnSegment(f.x, f.y, w.x1, w.y1, w.x2, w.y2, c);
       const ox = f.x - c.x, oy = f.y - c.y;
       const od = Math.hypot(ox, oy), min = w.thick / 2 + rad(f);
@@ -640,7 +653,7 @@ function physics(world) {
     }
   }
   // Bodies push each other unless one of them is dashing through.
-  const solid = (f) => f.st !== 'dead' && f.st !== 'dash' && !f.hidden && !f.air && !f.cloak.ghost;
+  const solid = (f) => f.st !== 'dead' && f.st !== 'dash' && !f.hidden && !f.air && !f.cloak.ghost && !(f.phaseT > 0);
   for (let i = 0; i < fs.length; i++) for (let j = i + 1; j < fs.length; j++) {
     const a = fs[i], b = fs[j];
     if (!solid(a) || !solid(b)) continue;
@@ -679,6 +692,7 @@ function hazards(world) {
     w.t += DT;
     if (w.t >= w.life) {
       world.walls.splice(i, 1);
+      abyssWallFall(world, w);
       emit(world, { type: 'wallFall', x: (w.x1 + w.x2) / 2, y: (w.y1 + w.y2) / 2, id: w.id });
     }
   }
@@ -725,6 +739,8 @@ function ring(world) {
       f.burnT += DT;
       while (f.burnT >= 0.25 && f.st !== 'dead') {
         f.burnT -= 0.25;
+        // The nocturne cloak is mended by the dark instead.
+        if (f.cloak.nocturne) { f.hp = Math.min(f.maxHp, f.hp + world.burnDps * 0.25 * f.cloak.nocturne.heal); continue; }
         applyDamage(world, f, null, (world.burnDps * 0.25) * (f.delve?.darkGuard ?? 1), 0, 0, 0, 0, 'burn');
       }
     } else {

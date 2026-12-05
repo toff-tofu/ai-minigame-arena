@@ -46,11 +46,11 @@ test('ten deep weapons, five deep spells and twenty deep cloaks unlock between l
   assert.equal(Math.max(...UNLOCKS.filter((u) => u.items.some(([k, v]) => DEEP_WEAPONS.includes(v) || DEEP_SPELLS.includes(v) || DEEP_CLOAKS.includes(v))).map((u) => u.level)), 90);
 });
 
-test('twenty abyss weapons, spells and cloaks unlock between levels 92 and 200', () => {
+test('twenty-three abyss weapons, twenty spells and twenty cloaks unlock between levels 92 and 200', () => {
   const abyss = UNLOCKS.filter((u) => u.level > 90).flatMap((u) => u.items);
-  for (const kind of ['weapon', 'spell', 'cloak']) assert.equal(abyss.filter(([k]) => k === kind).length, 20, kind);
+  for (const [kind, n] of [['weapon', 23], ['spell', 20], ['cloak', 20]]) assert.equal(abyss.filter(([k]) => k === kind).length, n, kind);
   assert.equal(Math.max(...UNLOCKS.map((u) => u.level)), 200);
-  assert.equal(new Set(abyss.map(([k, v]) => k + v)).size, 60);
+  assert.equal(new Set(abyss.map(([k, v]) => k + v)).size, 63);
   for (const [k, v] of abyss) {
     const def = { weapon: WEAPONS, spell: SPELLS, cloak: CLOAKS }[k][v];
     assert.ok(def?.name && def.blurb, v);

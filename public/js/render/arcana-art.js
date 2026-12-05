@@ -5,6 +5,7 @@
 
 import { SPELLS, WEAPONS, spellKind } from '../sim/constants.js';
 import { INK, BONE, BLOOD, CANDLE, WISP, TILT, alpha, mix } from './art.js';
+import { ABYSS_AIR, drawAbyssGround, drawAbyssItem, drawAbyssOver, drawAbyssFighterGround, drawAbyssTelegraph, abyssEvent } from './abyss-art.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -14,7 +15,7 @@ const FIRE = '#7fe0a0'; // witchfire burns green
 const HUSH = '#c9b8ff';
 
 // Kinds drawn standing in the depth-sorted pass (the rest lie on the ground).
-export const AIR_KINDS = new Set(['arrow', 'chakram', 'totem', 'bolt', 'hush', 'spark', 'rewind', 'harpoon', 'crescent', 'stone', 'meteor']);
+export const AIR_KINDS = new Set(['arrow', 'chakram', 'totem', 'bolt', 'hush', 'spark', 'rewind', 'harpoon', 'crescent', 'stone', 'meteor', ...ABYSS_AIR]);
 const INCENSE = '#d8d0e8';
 const STORM = '#bfe6ff';
 const VENOM = '#8fe35a';
@@ -198,8 +199,11 @@ export function drawArcanaGround(A, ctx, w) {
         ctx.restore();
         break;
       }
+      default:
+        ctx.save(); drawAbyssGround(A, ctx, a); ctx.restore();
     }
   }
+  drawAbyssFighterGround(A, ctx, w);
   // Conditions under each fighter's feet.
   for (const f of w.fighters) {
     if (f.st === 'dead') continue;
@@ -256,6 +260,7 @@ export function drawArcanaGround(A, ctx, w) {
 
 // Telegraph for a new spell's windup. Returns true if it drew one.
 export function drawCastTelegraph(A, ctx, f, k, col) {
+  if (drawAbyssTelegraph(A, ctx, f, k, col)) return true;
   const sp = SPELLS[f.loadout.spell], kind = spellKind(f.loadout.spell);
   const ax = Math.cos(f.aim), ay = Math.sin(f.aim);
   ctx.lineCap = 'round';
@@ -302,6 +307,7 @@ export function drawCastTelegraph(A, ctx, f, k, col) {
 // ---------------------------------------------------------------- standing (screen space)
 
 export function drawArcanaItem(A, ctx, a) {
+  if (ABYSS_AIR.has(a.kind)) { ctx.save(); drawAbyssItem(A, ctx, a); ctx.restore(); return; }
   const z = A.cam.zoom;
   const col = A.col(a.owner);
   const P = (x, y, h) => A.project(x, y, h);
@@ -512,6 +518,7 @@ export function cageThorns(w) {
 
 // Things drawn over everything else: blood tethers and silenced runes.
 export function drawArcanaOver(A, ctx, w) {
+  drawAbyssOver(A, ctx, w);
   const z = A.cam.zoom;
   for (const a of w.arcana || []) {
     if (a.kind !== 'rope' && a.kind !== 'link') continue;
@@ -601,6 +608,7 @@ export function drawArcanaOver(A, ctx, w) {
 
 // Returns true if it handled the event.
 export function arcanaEvent(A, e, snd, pan, shk) {
+  if (abyssEvent(A, e, snd, pan, shk)) return true;
   const fx = A.fx;
   const col = e.who !== undefined ? A.col(e.who) : BONE;
   switch (e.type) {

@@ -559,8 +559,9 @@ export class Arena {
       showWeapon = false;
       sx *= 1.25; sy *= 0.82;
     }
-    if (f.st === 'attack' && WEAPONS[loadout.weapon]?.special === 'bow') weaponAngle = sa; // draw and loose along the aim
-    if (f.chakOut) showWeapon = false;
+    const special = WEAPONS[loadout.weapon]?.special;
+    if (f.st === 'attack' && (special === 'bow' || special === 'draw')) weaponAngle = sa; // draw and loose along the aim
+    if (f.chakOut || f.rodOut) showWeapon = false;
     const dead = f.st === 'dead';
     return {
       look, loadout, facing: a.facing,
@@ -1033,8 +1034,14 @@ export class Arena {
     const s = this.cam.zoom * 1.18;
     const pose = this.poseFor(f, a);
     if (pose.dead) pose.alpha = clamp(1.6 - a.deadT * 0.35, 0.45, 1);
+    // Abyss states: a faded wraith, a phasing body, a night-maul leap in the air.
+    if (f.fadeK > 0) pose.alpha = (pose.alpha ?? 1) * (1 - f.fadeK * (i === this.opts.mine ? 0.5 : 0.82));
+    if (f.phaseT > 0) pose.alpha = (pose.alpha ?? 1) * (0.45 + 0.15 * Math.sin(this.time * 30));
+    const leap = f.st !== 'dead' && (this.world?.arcana || []).find((x) => x.kind === 'leap' && x.owner === f.side);
     ctx.save();
     ctx.translate(sx, sy);
+    if (leap) ctx.translate(0, -Math.sin(clamp(leap.t / leap.life, 0, 1) * Math.PI) * 90 * this.cam.zoom);
+    if (f.spinT > 0) pose.tilt += this.time * 20 % TAU;
     if (f.st === 'hurt') ctx.translate((Math.random() - 0.5) * 3, 0);
     ctx.scale(s, s);
     drawVessel(ctx, pose, Math.max(1.5, 2.2 / s));
@@ -1058,6 +1065,9 @@ export class Arena {
     const top = corners.map(([x, y]) => P(x, y, h));
     const bot = corners.map(([x, y]) => P(x, y, 0));
     const ol = Math.max(1.2, this.cam.zoom * 1.6);
+    // Tomb doors and bastion walls (abyss kit) are told apart by their id range.
+    const door = wl.door || (wl.id >= 2e7 && wl.id < 3e7), fort = wl.fort || wl.id >= 3e7;
+    const faces = door ? ['#5e5866', '#6e6878', '#8a8494'] : fort ? ['#6a5a4a', '#7a6a58', '#9a8a74'] : ['#655d70', '#746c80', '#a49bad'];
     ctx.lineJoin = 'round';
     ctx.strokeStyle = INK;
     ctx.lineWidth = ol;
@@ -1068,15 +1078,20 @@ export class Arena {
       const midY = (corners[k][1] + corners[k2][1]) / 2;
       const cy = (corners[0][1] + corners[2][1]) / 2;
       if (midY < cy - 0.5) continue;
-      ctx.fillStyle = k % 2 ? '#655d70' : '#746c80';
+      ctx.fillStyle = k % 2 ? faces[0] : faces[1];
       ctx.beginPath();
       ctx.moveTo(...bot[k]); ctx.lineTo(...bot[k2]); ctx.lineTo(...top[k2]); ctx.lineTo(...top[k]); ctx.closePath();
       ctx.fill(); ctx.stroke();
     }
-    ctx.fillStyle = '#a49bad';
+    ctx.fillStyle = faces[2];
     ctx.beginPath();
     ctx.moveTo(...top[0]); for (let k = 1; k < 4; k++) ctx.lineTo(...top[k]); ctx.closePath();
     ctx.fill(); ctx.stroke();
+    if (door) {
+      const [cx, cy] = P((x0 + x1) / 2, (y0 + y1) / 2, h * 0.5), zz = this.cam.zoom;
+      ctx.strokeStyle = alpha('#ead7b2', 0.85); ctx.lineWidth = 2.4 * zz;
+      ctx.beginPath(); ctx.moveTo(cx, cy - 14 * zz); ctx.lineTo(cx, cy + 14 * zz); ctx.moveTo(cx - 8 * zz, cy - 5 * zz); ctx.lineTo(cx + 8 * zz, cy - 5 * zz); ctx.stroke();
+    }
     ctx.strokeStyle = alpha(this.col(wl.owner), 0.7);
     ctx.lineWidth = Math.max(1, this.cam.zoom * 1.4);
     const [mx, my] = P((x0 + x1) / 2, (y0 + y1) / 2, h * 0.55);

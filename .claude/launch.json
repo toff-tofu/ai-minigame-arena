@@ -4,8 +4,22 @@
     {
       "name": "skirry",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["server/server.js"],
+      "runtimeArgs": [
+        "server/server.js"
+      ],
       "port": 4173
+    },
+    {
+      "name": "skirry-static",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "4174",
+        "-d",
+        "public"
+      ],
+      "port": 4174
     }
   ]
 }

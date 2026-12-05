@@ -6,6 +6,7 @@
 import { DT, SPIRIT_MAX } from './constants.js';
 import { applyDamage, rad } from './sim.js';
 import { slow, TICK_KINDS } from './arcana.js';
+import { abyssOutMul, abyssInMul, abyssAfterDamage, abyssKnockout, abyssTick } from './abyss.js';
 
 const emit = (world, e) => world.events.push(e);
 const alive = (t) => t && t.st !== 'dead' && !t.hidden;
@@ -31,7 +32,7 @@ export function outgoingMul(world, src, t, kind) {
     if (r < 1 / 6) { m *= c.dice.high; emit(world, { type: 'dice', who: src.side, x: t.x, y: t.y, high: true }); }
     else if (r > 5 / 6) { m *= c.dice.low; emit(world, { type: 'dice', who: src.side, x: t.x, y: t.y, high: false }); }
   }
-  return m;
+  return m * abyssOutMul(world, src, t, kind);
 }
 
 // How hard a hit lands on t, from t's side (its cloak, venom, wards, a raised coffin lid).
@@ -46,7 +47,7 @@ export function incomingMul(world, t, src, kind) {
     let off = Math.abs(((toSrc - t.aim) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI);
     if (off < g.arc) { m *= g.mul; emit(world, { type: 'block', who: t.side, x: (t.x + src.x) / 2, y: (t.y + src.y) / 2 }); }
   }
-  return m;
+  return m * abyssInMul(world, t, src, kind);
 }
 
 // After t has taken dmg from src.
@@ -79,11 +80,13 @@ export function afterDamage(world, t, src, dmg, kind) {
     emit(world, { type: 'timeSlow', who: t.side, x: t.x, y: t.y, r: hg.r });
     for (const o of world.fighters) if (o.team !== t.team && alive(o) && Math.hypot(o.x - t.x, o.y - t.y) < hg.r + rad(o)) slow(o, hg.slow, hg.dur);
   }
+  abyssAfterDamage(world, t, src, dmg, kind);
 }
 
 // A fighter has just dropped to 0. Returns true if it gets back up.
 export function onKnockout(world, t) {
   const c = t.cloak;
+  if (abyssKnockout(world, t)) return true;
   if (c.phoenix && !t.phoenixUsed) {
     t.phoenixUsed = 1;
     t.hp = c.phoenix.hp;
@@ -174,6 +177,7 @@ export function cloakTick(world) {
       }
     }
   }
+  abyssTick(world);
 }
 
 // What a cast costs: spirit, or health for the void cloak.

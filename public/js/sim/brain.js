@@ -10,6 +10,7 @@
 // has a different parameter count, so saves and the network need no header.
 
 import { BODY_R, ARENA_R, SPIRIT_MAX, MAX_CARDS, WEAPONS, SPELLS, spellKind } from './constants.js';
+import { seenFoe } from './abyss.js';
 import { fieldNorm } from './field.js';
 import { closestOnSegment, foeOf, spellCost, swingReaches, angleDiff, rad } from './sim.js';
 import { applyRules } from './rules.js';
@@ -805,7 +806,7 @@ function zoneRecord(mem, n, f, h, k) {
 // also lists the most urgent threats for the Watcher shape.
 export function sense(world, side, mem, out, tokens = null) {
   mem = mem || newMem();
-  const f = world.fighters[side], o = foeOf(world, f);
+  const f = world.fighters[side], o = seenFoe(foeOf(world, f)); // a faded wraith is sensed where it was
   const ca = Math.cos(f.aim), sa = Math.sin(f.aim);
   const fwd = (dx, dy) => dx * ca + dy * sa;
   const rgt = (dx, dy) => -dx * sa + dy * ca;
@@ -853,8 +854,9 @@ export function sense(world, side, mem, out, tokens = null) {
     const ex = a.x - f.x, ey = a.y - f.y, ed = Math.hypot(ex, ey);
     const p = clamp(1 - (ed - a.danger) / 140, 0, 1) * 0.9;
     if (p > best) { best = p; hx = ex || 0.01; hy = ey; }
-    const sp = SPEED[a.kind];
+    const sp = SPEED[a.kind] ?? a.spd;
     if (sp && a.ang !== undefined) n = shotRecord(mem, n, f, a.x, a.y, Math.cos(a.ang) * sp, Math.sin(a.ang) * sp, a.danger);
+    else if (a.seg) n = zoneRecord(mem, n, f, { x: a.x, y: a.y, x2: a.x2, y2: a.y2, r: a.danger }, 0.9);
     else n = zoneRecord(mem, n, f, { x: a.x, y: a.y, r: a.danger }, 0.9);
   }
   // Dungeon dangers: monster telegraphs, bolts and traps (circles or lines).

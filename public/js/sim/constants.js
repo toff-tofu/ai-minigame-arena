@@ -416,86 +416,258 @@ export const CLOAKS = {
   none: { name: 'No cloak', blurb: '', hidden: true },
 };
 
-// ---- The abyss kit (levels 91 to 200). Each item is drawn from an older one
-// (its `base`: the same art and the same machinery) but carries its own name,
-// numbers and, for cloaks, its own mix of rules.
-function variant(table, base, over, dmg = 1, speed = 1) {
-  const b = table[base];
-  const v = { ...JSON.parse(JSON.stringify(b)), ...over, base: b.base || base };
-  if (v.combo) v.combo = v.combo.map((s) => ({ ...s, dmg: Math.round(s.dmg * dmg), windup: +(s.windup * speed).toFixed(3), recover: +(s.recover * speed).toFixed(3) }));
-  if (v.dmg) v.dmg = Math.round(v.dmg * dmg);
-  return v;
-}
-const W = (base, name, blurb, over, dmg, speed) => variant(WEAPONS, base, { name, blurb, ...over }, dmg, speed);
+// ---- The abyss kit (levels 92 to 200). Every item here has a mechanic of its
+// own (see abyss.js): none of them is a retuned older item. Three of the
+// weapons are throwers that lob over everything in the way.
+const TAU_C = Math.PI * 2;
+const step = (windup, active, recover, dmg, kb, lunge, stun, more = {}) => ({ windup, active, recover, dmg, kb, lunge, stun, ...more });
 Object.assign(WEAPONS, {
-  bonesaw: W('cleaver', 'Bonesaw', 'A toothed saw that chews through crowds. Every extra body in its arc makes the bite much worse.', { cleave: { per: 0.55 }, stats: { damage: 3, speed: 2, reach: 2 } }, 1.1),
-  gaff: W('harpoon', 'Whalebone gaff', 'A hook carved from a whale\'s rib. Flies farther and holds longer, and the reel stabs deep.', { harpoon: { speed: 1100, range: 460, hold: 4.5, reelDmg: 20 }, reach: 440 }, 1.15),
-  thurible: W('censer', 'Ember thurible', 'Swings hot coals instead of incense. Its clouds are wider and last longer, and allies inside mend faster.', { incense: { r: 92, life: 4.6, slow: 0.55, heal: 9, max: 4 } }, 1.2),
-  starsling: W('sling', 'Star sling', 'Hurls a falling star instead of a stone. It lands faster, wider and harder.', { sling: { min: 120, max: 440, flight: 0.42, r: 62 }, reach: 440 }, 1.25),
-  wardrum: W('gong', 'War drum', 'A drum on a pole, beaten like a ram. Throws foes even farther and the crash into walls is brutal.', { crash: { dmg: 24, stun: 0.8, window: 0.6 } }, 1.15, 0.92),
-  trident: W('stormlance', 'Thunder trident', 'Three prongs, three storms. Lightning jumps to three more foes and every second hit strikes twice alone.', { chain: { jumps: 3, range: 260, mul: 0.65, charge: 2 } }, 1.1),
-  scorpion: W('fangs', 'Scorpion tail', 'A barbed tail strapped to the arm. Its venom stacks deeper and bites harder for longer.', { venom: { max: 7, slow: 0.07, amp: 0.08, dur: 5.5 }, reach: 64 }, 1.15),
-  sunglaive: W('crescent', 'Sun glaive', 'A glaive of beaten gold. Its crescent flies fast and wide, burning through everyone in its path.', { wave: { speed: 720, range: 560, w0: 44, w1: 150, mul: 0.75 } }, 1.15),
-  tombdoor: W('coffin', 'Tomb door', 'A slab of a crypt door. Almost nothing gets through its face, and the second bash flattens.', { guard: { mul: 0.25, arc: 1.35 }, moveMul: 0.88 }, 1.25, 1.08),
-  moonchain: W('kusari', 'Moon chain', 'A silver crescent on a long chain. It whirls longer and wider, cutting all the while.', { whirl: { dur: 1.3, every: 0.17, dmg: 7, r: 124 } }, 1.1),
-  nightmaul: W('maul', 'Night maul', 'Forged from the dark between stars. Its void is wider, pulls harder and implodes with a roar.', { void: { r: 190, pull: 320, life: 1.2, dmg: 26, core: 96 } }, 1.15),
-  hexlantern: W('lantern', 'Hex lantern', 'Burns a sickly green witchfire that lingers longer and bites harder.', {}, 1.35),
-  bonebow: W('bow', 'Bone longbow', 'Strung with sinew. Arrows fly farther and hit cruelly hard at the end of their flight.', {}, 1.3, 0.95),
-  twinmoon: W('chakram', 'Twin moon', 'A ring of two pale moons. It cuts harder on the way out and harder still on the way back.', {}, 1.35),
-  graveanchor: W('anchor', 'Grave anchor', 'Hauled up from a drowned churchyard. It roots foes where they stand and hits like a falling bell.', {}, 1.35, 1.05),
-  estoc: W('rapier', 'Duelist\'s estoc', 'A needle-thin blade for a patient hand. Each clean hit builds a flourish that pays off far harder.', {}, 1.3, 0.94),
-  widow: W('sickles', 'Widow sickles', 'Black-hooked sickles. Their wounds bleed deeper, and the fourth cut rips them wide.', {}, 1.3, 0.95),
-  briar: W('whip', 'Briar whip', 'A whip of living bramble. It yanks foes in and tears spirit from them with every crack.', {}, 1.3),
-  morningstar: W('flail', 'Morningstar', 'A spiked iron ball on a long chain. Only the head hurts, and it hurts a great deal.', {}, 1.35, 1.04),
-  prism: W('mirror', 'Prism blade', 'A blade of cut crystal. Its reflections strike again, brighter and harder.', {}, 1.3),
+  bonesaw: {
+    name: 'Bonesaw', blurb: 'A toothed saw that revs while it bites. Hold it on a foe and every tooth bites harder than the last. Touch stone and it jams, kicking you back.',
+    reach: 72, arc: 1.3, moveMul: 0.97, slowDuring: 0.45, special: 'saw', saw: { every: 0.11, base: 2, per: 1, max: 7, cone: 0.62 },
+    stats: { damage: 3, speed: 2, reach: 1 },
+    combo: [step(0.14, 0.56, 0.3, 4, 30, 60, 0.1, { saw: true })],
+  },
+  gaff: {
+    name: 'Whalebone gaff', blurb: 'Throws a hook on a line. It hauls YOU to whatever it bites: a foe, a pillar, a wall or the trees. Arrive at a foe and you kick them away.',
+    reach: 340, arc: 0.3, moveMul: 1.02, slowDuring: 0.3, special: 'grapple', ranged: true, hook: { speed: 1150, range: 340, kick: 11, kickKb: 460 },
+    stats: { damage: 2, speed: 2, reach: 3 },
+    combo: [step(0.22, 0.05, 0.45, 6, 0, 0, 0.2)],
+  },
+  thurible: {
+    name: 'Ember thurible', blurb: 'Every hit leaves a live coal on the foe that smolders. Coals leap to other foes who stand close. The second swing on three coals makes them flare.',
+    reach: 86, arc: 2.2, moveMul: 1, slowDuring: 0.3, special: 'ember', ember: { max: 5, dur: 5, dps: 1.4, spread: 110, flare: 7, need: 3 },
+    stats: { damage: 2, speed: 2, reach: 2 },
+    combo: [step(0.16, 0.08, 0.24, 8, 150, 80, 0.16), step(0.22, 0.1, 0.32, 11, 260, 60, 0.22, { flare: true })],
+  },
+  starsling: {
+    name: 'Star sling', blurb: 'Lobs a star over everything. Where it lands it breaks into four shards that skate out along the ground in a cross. Each throw turns the cross.',
+    reach: 420, arc: 0.4, moveMul: 1.02, slowDuring: 0.35, special: 'starsling', ranged: true, lob: { min: 110, max: 420, flight: 0.48, r: 40, shard: { speed: 540, life: 0.3, dmg: 7 } },
+    stats: { damage: 2, speed: 1, reach: 3 },
+    combo: [step(0.3, 0.05, 0.3, 12, 200, -20, 0.25)],
+  },
+  wardrum: {
+    name: 'War drum', blurb: 'Beat it in time. A blow on the beat sends a shockwave rolling out from you, and every beat in a row makes the wave wider and harder. Off the beat it barely thumps.',
+    reach: 64, arc: 1.8, moveMul: 0.96, slowDuring: 0.4, special: 'drum', drum: { period: 0.55, window: 0.17, max: 4, r0: 110, rPer: 34, dmg: 8, dmgPer: 3 },
+    stats: { damage: 2, speed: 2, reach: 1 },
+    combo: [step(0.1, 0.06, 0.2, 6, 120, 40, 0.12), step(0.1, 0.06, 0.2, 6, 120, 40, 0.12)],
+  },
+  trident: {
+    name: 'Thunder trident', blurb: 'Hurl it and it sticks in the ground as a lightning rod that zaps foes nearby. Attack again to call a bolt down on the rod; the trident comes home with the thunder.',
+    reach: 300, arc: 0.3, moveMul: 1.02, slowDuring: 0.3, special: 'rod', ranged: true, rod: { speed: 900, range: 300, life: 7, every: 0.7, zap: 7, zapR: 170, strike: 18, strikeR: 92 },
+    stats: { damage: 3, speed: 2, reach: 3 },
+    combo: [step(0.2, 0.05, 0.26, 12, 160, 0, 0.2)],
+  },
+  scorpion: {
+    name: 'Scorpion tail', blurb: 'The tail arcs over everything and stings a red mark ahead. The sting is a fuse: three seconds later it bursts for more the more the foe was hurt meanwhile.',
+    reach: 120, arc: 0.5, moveMul: 1.04, slowDuring: 0.4, special: 'sting', sting: { at: 104, delay: 0.24, r: 30, fuse: 3, base: 10, share: 0.6, cap: 42 },
+    stats: { damage: 2, speed: 2, reach: 2 },
+    combo: [step(0.26, 0.05, 0.3, 13, 60, 0, 0.15)],
+  },
+  sunglaive: {
+    name: 'Sun glaive', blurb: 'Hurls the glaive to a spot, where it hangs and circles like a small sun for two seconds, cutting anyone near its ring. The very middle is safe.',
+    reach: 260, arc: 0.3, moveMul: 1.02, slowDuring: 0.3, special: 'sun', ranged: true, sun: { speed: 820, range: 260, park: 2.2, orbit: 58, spin: 12, cut: 8, every: 0.25 },
+    stats: { damage: 2, speed: 2, reach: 3 },
+    combo: [step(0.2, 0.05, 0.3, 9, 80, 0, 0.12)],
+  },
+  tombdoor: {
+    name: 'Tomb door', blurb: 'The first blow plants the door upright as a wall. The next blow kicks the door: it slides away, carrying foes with it and crushing them on anything it hits.',
+    reach: 80, arc: 1.6, moveMul: 0.9, slowDuring: 0.22, special: 'door', door: { len: 92, thick: 16, life: 5, kickR: 150, speed: 780, slide: 0.46, hit: 16, crush: 22 },
+    stats: { damage: 3, speed: 1, reach: 1 },
+    combo: [step(0.2, 0.08, 0.3, 13, 260, 100, 0.2), step(0.3, 0.1, 0.4, 12, 300, 60, 0.3, { door: true })],
+  },
+  moonchain: {
+    name: 'Moon chain', blurb: 'The second blow binds you and the foe on one chain. Stray too far and the chain hauls you together. Every hit after that shortens it.',
+    reach: 110, arc: 1.4, moveMul: 1, slowDuring: 0.4, special: 'moon', moon: { len: 170, min: 70, shorten: 26, life: 3.6, bonus: 4 },
+    stats: { damage: 2, speed: 2, reach: 2 },
+    combo: [step(0.12, 0.06, 0.2, 7, 100, 90, 0.14), step(0.18, 0.08, 0.34, 10, 0, 50, 0.2, { bind: true })],
+  },
+  nightmaul: {
+    name: 'Night maul', blurb: 'One swing, then a leap: the second blow throws you through the air onto a red mark ahead, and you land in a crater that hurls everyone out.',
+    reach: 96, arc: 2.4, moveMul: 0.9, slowDuring: 0.15, special: 'leap', leap: { range: 190, time: 0.42, r: 96, dmg: 22 },
+    stats: { damage: 3, speed: 1, reach: 3 },
+    combo: [step(0.3, 0.1, 0.36, 17, 280, 110, 0.3), step(0.25, 0.05, 0.45, 0, 0, 0, 0.45, { leap: true })],
+  },
+  hexlantern: {
+    name: 'Hex lantern', blurb: 'Casts a cone of green light where you face. Foes who stand in it gather hexes; at three the hex closes on them, silencing and slowing. The second swing flares the light far.',
+    reach: 78, arc: 2.0, moveMul: 1, slowDuring: 0.35, special: 'hex', hex: { len: 210, far: 360, flareT: 0.7, half: 0.42, per: 0.9, decay: 2, silence: 1.8, dmg: 10, cd: 4 },
+    stats: { damage: 2, speed: 2, reach: 2 },
+    combo: [step(0.16, 0.08, 0.24, 8, 150, 90, 0.16), step(0.2, 0.08, 0.3, 9, 200, 70, 0.2, { flare: true })],
+  },
+  bonebow: {
+    name: 'Bone longbow', blurb: 'Hold the attack to draw. A quick release looses a fan of three arrows; a full draw looses one bone arrow that passes through everyone and pins the last.',
+    reach: 460, arc: 0.24, moveMul: 0.97, slowDuring: 0.2, special: 'draw', ranged: true, draw: { fan: 3, spread: 0.15, fanDmg: 6, fanSpeed: 850, fanRange: 380, pierceSpeed: 1300, pierceRange: 640, pierceDmg: 10, pierceAdd: 14, pin: 0.55 },
+    stats: { damage: 3, speed: 1, reach: 3 },
+    combo: [step(0.2, 0.05, 0.25, 7, 140, -40, 0.14, { hold: 0.6 })],
+  },
+  twinmoon: {
+    name: 'Twin moon', blurb: 'Throws two blades that swing out wide and cross on the mark. A foe caught by both at once is eclipsed and takes a heavy extra blow.',
+    reach: 300, arc: 0.3, moveMul: 1.04, slowDuring: 0.3, special: 'twin', ranged: true, twin: { range: 300, time: 0.46, bow: 0.36, eclipse: 14, window: 0.35 },
+    stats: { damage: 2, speed: 2, reach: 3 },
+    combo: [step(0.2, 0.05, 0.34, 8, 140, 0, 0.14)],
+  },
+  graveanchor: {
+    name: 'Grave anchor', blurb: 'The anchor drags behind you on its chain and batters whoever it scrapes past, harder the faster it moves. Attack to heave it all the way around you.',
+    reach: 112, arc: TAU_C, moveMul: 0.92, slowDuring: 0.25, special: 'drag', drag: { len: 82, minSpeed: 120, per: 0.02, base: 4, cap: 18, every: 0.5, heaveR: 100 },
+    stats: { damage: 3, speed: 1, reach: 2 },
+    combo: [step(0.22, 0.3, 0.3, 16, 380, 0, 0.3, { heave: true })],
+  },
+  estoc: {
+    name: 'Duelist\'s estoc', blurb: 'The first motion is a guard. A blow that lands while you guard loses most of its bite, and you answer at once with a riposte that lunges in. Then a thrust.',
+    reach: 100, arc: 0.7, moveMul: 1.05, slowDuring: 0.5, special: 'parry', parry: { keep: 0.3, riposte: 24, reach: 170, stun: 0.55 },
+    stats: { damage: 2, speed: 3, reach: 2 },
+    combo: [step(0.04, 0.34, 0.08, 0, 0, 0, 0, { guard: true }), step(0.08, 0.05, 0.2, 11, 200, 240, 0.2)],
+  },
+  widow: {
+    name: 'Widow sickles', blurb: 'Every cut that misses spins a web where it fell. A foe who steps on a web is stuck fast, and your next cut on a stuck foe strikes twice as hard.',
+    reach: 60, arc: 1.6, moveMul: 1.06, slowDuring: 0.5, special: 'web', web: { r: 34, life: 7, max: 4, root: 0.8, stuck: 1.4, crit: 2 },
+    stats: { damage: 2, speed: 3, reach: 1 },
+    combo: [step(0.06, 0.05, 0.12, 5, 60, 180, 0.12), step(0.06, 0.05, 0.12, 5, 60, 180, 0.12), step(0.1, 0.06, 0.24, 8, 220, 220, 0.2)],
+  },
+  briar: {
+    name: 'Briar whip', blurb: 'Every crack plants a seed where the tip lands. Seeds grow into thorn bushes; crack the whip through a grown bush and it bursts into a spray of thorns.',
+    reach: 150, arc: 0.9, moveMul: 1, slowDuring: 0.4, special: 'seed', seed: { grow: 1.2, life: 8, max: 4, thorns: 5, spread: 0.5, speed: 700, flight: 0.32, dmg: 6 },
+    stats: { damage: 2, speed: 2, reach: 3 },
+    combo: [step(0.16, 0.07, 0.22, 7, 110, 20, 0.15), step(0.22, 0.08, 0.3, 8, 140, 20, 0.18)],
+  },
+  morningstar: {
+    name: 'Morningstar', blurb: 'Keep it swinging and it gathers momentum, hitting harder each time. With enough momentum the last swing lets go: the ball rolls off and bounces around the clearing.',
+    reach: 112, arc: 2.3, moveMul: 0.95, slowDuring: 0.3, special: 'momentum', momentum: { max: 5, per: 0.1, keep: 1.3, need: 4, roll: 620, life: 2.2, dmg: 14, every: 0.5 },
+    stats: { damage: 3, speed: 1, reach: 3 },
+    combo: [step(0.2, 0.1, 0.26, 10, 200, 60, 0.18), step(0.2, 0.1, 0.26, 10, 200, 60, 0.18), step(0.28, 0.12, 0.4, 14, 380, 40, 0.26, { spin: true, fling: true })],
+  },
+  prism: {
+    name: 'Prism blade', blurb: 'The last cut throws a ray of light ahead. The ray bounces off stone, walls and trees, and splits in two at every bounce.',
+    reach: 82, arc: 1.9, moveMul: 1, slowDuring: 0.35, special: 'refract', ray: { len: 460, dmg: 9, split: 0.34, depth: 2, width: 14 },
+    stats: { damage: 2, speed: 2, reach: 2 },
+    combo: [step(0.12, 0.07, 0.2, 7, 130, 140, 0.15), step(0.12, 0.07, 0.2, 7, 130, 140, 0.15), step(0.18, 0.08, 0.32, 10, 280, 160, 0.24, { ray: true })],
+  },
+  // ---- Abyss throwers.
+  frogjar: {
+    name: 'Thunder frogs', blurb: 'Lobs a storm frog. It lands with a crackle, then hops on toward the nearest foe twice more, zapping wherever it lands.',
+    reach: 380, arc: 0.4, moveMul: 1.02, slowDuring: 0.35, special: 'frog', ranged: true, lob: { min: 100, max: 380, flight: 0.44, r: 46, hops: 2, hop: 120, hopFlight: 0.32, zap: 3, zapR: 130 },
+    stats: { damage: 2, speed: 2, reach: 3 },
+    combo: [step(0.26, 0.05, 0.3, 6, 120, -10, 0.14)],
+  },
+  tarpot: {
+    name: 'Tar pot', blurb: 'Lobs a sticky pot of tar. It sticks to the first foe it lands on, or to the ground, and bursts a moment later, leaving a pool that glues feet.',
+    reach: 360, arc: 0.4, moveMul: 1, slowDuring: 0.35, special: 'tar', ranged: true, lob: { min: 100, max: 360, flight: 0.5, r: 34, fuse: 1.1, burst: 70, extra: 6, pool: 64, poolLife: 3, slow: 0.45 },
+    stats: { damage: 3, speed: 1, reach: 3 },
+    combo: [step(0.3, 0.05, 0.3, 16, 220, -10, 0.2)],
+  },
+  antnest: {
+    name: 'Ant nest', blurb: 'Lobs a nest of soldier ants. Ants pour out of it and march on the nearest foe, nipping and slowing whoever they reach.',
+    reach: 340, arc: 0.4, moveMul: 1.02, slowDuring: 0.35, special: 'ants', ranged: true, lob: { min: 90, max: 340, flight: 0.46, r: 34, nest: 3.4, every: 0.4, ants: 4, nests: 2, speed: 215, sight: 330, life: 2.6, bite: 4 },
+    stats: { damage: 1, speed: 3, reach: 3 },
+    combo: [step(0.28, 0.05, 0.32, 6, 40, -10, 0.06)],
+  },
 });
 
-const S = (base, name, blurb, over, dmg) => variant(SPELLS, base, { name, blurb, ...over }, dmg);
 Object.assign(SPELLS, {
-  sunbeam: S('blast', 'Sunspear', 'A spear of noon light. Slower to charge, but it reaches the far edge and burns hard.', { length: 900, width: 32, windup: 0.46 }, 1.5),
-  rootburst: S('bloom', 'Rootburst', 'Old roots heave up under the mark, wider and harder than any bloom.', { radius: 110, delay: 0.6 }, 1.4),
-  bastion: S('wall', 'Bastion', 'Raises a long rampart of black stone that stands far longer.', { length: 260, thick: 30, life: 7, max: 3 }, 1.3),
-  comet: S('dash', 'Comet', 'Becomes a streak of light and slams through everything ahead.', { speed: 1800, dur: 0.22 }, 1.6),
-  swarm: S('seeker', 'Moth swarm', 'Looses five moths that hunt the foe down.', { count: 5, spread: 0.6, turn: 3.2 }, 1.2),
-  chainsnare: S('grasp', 'Chain snare', 'A chain of iron hooks lashes much farther and drags the foe in.', { length: 460, stun: 0.6 }, 1.5),
-  sanctuary: S('mend', 'Sanctuary', 'A long hymn that heals itself and every ally nearby almost to full. A hit still breaks it.', { heal: 120, allyHeal: 90, r: 300, windup: 0.75 }),
-  glacier: S('frost', 'Glacier', 'A wide cone of deep cold. Slows longer and freezes harder.', { range: 280, half: 0.7, slowFor: 3.4, freeze: 1.5 }, 1.5),
-  shadowswap: S('swap', 'Shadow step', 'Trades places with a foe far down the line and leaves them reeling.', { length: 700, daze: 0.8 }),
-  idol: S('totem', 'Idol', 'Plants a stone idol that fires faster and longer at the nearest foe.', { life: 10, every: 0.65, sight: 480 }, 1.5),
-  silence: S('hush', 'Dead silence', 'A grey moth that silences for longer and steals more spirit.', { silence: 5, steal: 40, speed: 440 }, 1.6),
-  blackhole: S('well', 'Black hole', 'A wider, hungrier well that collapses with crushing force.', { r: 210, pull: 240, life: 2.1 }, 1.6),
-  timeloop: S('rewind', 'Time loop', 'Snaps back after three seconds and recovers nearly all the health it lost.', { back: 0.85 }),
-  starburst: S('ricochet', 'Starburst', 'A star that bounces six times, hitting harder after each bounce.', { bounces: 6, per: 6 }, 1.25),
-  bloodtie: S('leech', 'Blood tie', 'A thick tether that drinks deep and stretches far before it snaps.', { range: 420, life: 5, dps: 12, snap: 560 }),
-  bramble: S('cage', 'Bramble ring', 'A wider, thicker ring of thorns that lasts and cuts deeper.', { r: 140, life: 5 }, 1.6),
-  oath: S('pact', 'Black oath', 'Pays a heart for six weapon hits that strike far harder and drink deep.', { hits: 6, mul: 1.9, drink: 0.6 }),
-  phase: S('blink', 'Phase', 'Steps far through the air and leaves an afterimage that bursts wide.', { range: 320, r: 110 }, 1.6),
-  starfall: S('meteor', 'Starfall', 'Pulls a whole star down on a spot ahead. Wider, harder, and it burns longer.', { r: 130, burn: { r: 96, life: 3.6, dps: 12 } }, 1.5),
-  tempest: S('gale', 'Tempest', 'A storm in a cone. It flings foes clear across the clearing and turns every shot around.', { range: 380, half: 0.85, kb: 1000, stun: 0.5 }, 1.6),
+  sunbeam: {
+    name: 'Sunbeam', blurb: 'Plants its feet and pours out a beam of noon light for a second and a half. The beam turns slowly to follow your aim and burns whatever it crosses.',
+    cost: 46, windup: 0.3, recover: 1.5, cd: 1.2, length: 560, width: 22, turn: 1.4, every: 0.1, dmg: 3.2,
+  },
+  rootburst: {
+    name: 'Rootburst', blurb: 'A root burrows under the ground toward the nearest foe, cracking the earth as it goes. Walls cannot stop it. Under the foe it bursts up and throws them off their feet.',
+    cost: 40, windup: 0.2, recover: 0.2, cd: 0.9, speed: 330, turn: 2.2, life: 2.3, dmg: 18, stun: 0.7, r: 30,
+  },
+  bastion: {
+    name: 'Bastion', blurb: 'Raises a little square fort of stone around itself. When the fort\'s time is up its four walls topple outward, crushing anyone standing beside them.',
+    cost: 44, windup: 0.26, recover: 0.2, cd: 1.6, half: 72, len: 118, thick: 20, life: 3.2, fall: 92, dmg: 20,
+  },
+  comet: {
+    name: 'Comet', blurb: 'A comet circles you twice, cutting anyone it brushes, then flies off the way you face.',
+    cost: 38, windup: 0.16, recover: 0.16, cd: 1, orbit: 62, spin: 9, circle: 1.3, speed: 900, fly: 0.55, dmg: 6, hit: 14,
+  },
+  swarm: {
+    name: 'Moth swarm', blurb: 'Releases a cloud of moths that follows your aim for three seconds, chewing and slowing anyone inside.',
+    cost: 42, windup: 0.22, recover: 0.2, cd: 1.2, life: 3.2, r: 58, speed: 210, leash: 240, dps: 8,
+  },
+  chainsnare: {
+    name: 'Chain snare', blurb: 'Lays a chain across the ground ahead. The first foe to cross it is snared and dragged to the chain\'s iron post.',
+    cost: 30, windup: 0.18, recover: 0.2, cd: 1, ahead: 130, len: 230, life: 6, dmg: 10, root: 0.4,
+  },
+  sanctuary: {
+    name: 'Sanctuary', blurb: 'Draws a ring of hush around itself. Hurt taken by allies inside is held back, and only half of it comes due, slowly, after they leave.',
+    cost: 46, windup: 0.4, recover: 0.2, cd: 2, r: 170, life: 4.5, keep: 0.5, over: 2,
+  },
+  glacier: {
+    name: 'Glacier', blurb: 'Freezes a long strip of ground ahead into glare ice. Anyone on it, you too, slides and can hardly steer.',
+    cost: 34, windup: 0.2, recover: 0.2, cd: 1, len: 360, width: 110, life: 4.5, dmg: 6, shove: 180, grip: 0.12,
+  },
+  shadowswap: {
+    name: 'Shadow step', blurb: 'Your shadow peels away and walks off the way you face. Two seconds later you and your shadow trade places, and the arrival bursts.',
+    cost: 34, windup: 0.14, recover: 0.14, cd: 1.4, speed: 300, life: 2.1, r: 80, dmg: 16,
+  },
+  idol: {
+    name: 'Watchful idol', blurb: 'Plants an idol that watches. Any foe near it who swings or casts is shot at once by its stare. Foes who walk into it knock it over.',
+    cost: 40, windup: 0.24, recover: 0.2, cd: 1.4, ahead: 70, life: 6, sight: 300, cd2: 0.5, speed: 900, dmg: 9,
+  },
+  silence: {
+    name: 'Dead silence', blurb: 'A dome of dead air: nobody inside can cast, you included. Inside it you move faster, and your weapon hits on foes steal spirit and bite harder.',
+    cost: 36, windup: 0.3, recover: 0.2, cd: 2, r: 200, life: 3.6, steal: 10, mul: 1.25, speed: 1.12,
+  },
+  blackhole: {
+    name: 'Black hole', blurb: 'Opens a hole that swallows every arrow, bolt and wisp that flies near, growing with each. When it closes it spits them all back out as shards.',
+    cost: 40, windup: 0.22, recover: 0.2, cd: 1.4, ahead: 150, r: 64, grow: 9, life: 3, shards: 3, dmg: 7, pull: 90,
+  },
+  timeloop: {
+    name: 'Time loop', blurb: 'Remembers your next two seconds. Then a ghost of you walks them again, exactly, and every swing it repeats cuts for real.',
+    cost: 40, windup: 0.1, recover: 0.1, cd: 2.6, rec: 2.2, mul: 0.6,
+  },
+  starburst: {
+    name: 'Constellation', blurb: 'Pins three stars around a spot ahead. Once all three shine they lock together: whoever is inside is caught, and crossing a line between stars cuts.',
+    cost: 42, windup: 0.3, recover: 0.2, cd: 1.4, ahead: 210, r: 110, seal: 0.8, life: 2.4, dmg: 10, caught: 20,
+  },
+  bloodtie: {
+    name: 'Blood tie', blurb: 'Ties its blood to the foe ahead for five seconds. Whenever it is the more hurt of the two, health flows from the foe to it until they are even.',
+    cost: 34, windup: 0.2, recover: 0.2, cd: 2, range: 400, half: 0.6, life: 5, rate: 16, snap: 520,
+  },
+  bramble: {
+    name: 'Bramble trail', blurb: 'For three seconds it leaves a hedge of thorns wherever it walks. Foes who touch the hedge are cut and slowed.',
+    cost: 38, windup: 0.14, recover: 0.1, cd: 1.6, trail: 3.2, gap: 26, life: 4.5, r: 22, dmg: 5, slow: 0.55,
+  },
+  oath: {
+    name: 'Black oath', blurb: 'Swears an oath on the nearest foe: land five weapon hits on them within seven seconds. Keep it and they burn while you mend. Break it and you pay.',
+    cost: 20, windup: 0.3, recover: 0.16, cd: 3, life: 7, need: 5, dmg: 30, heal: 30, price: 30, silence: 2,
+  },
+  phase: {
+    name: 'Phase', blurb: 'Slips half out of the world: for a moment it walks through bodies, stone and walls. Then the path it walked snaps shut and cuts everyone on it.',
+    cost: 36, windup: 0.12, recover: 0.12, cd: 1.8, dur: 1.6, speed: 1.25, gap: 36, dmg: 16,
+  },
+  starfall: {
+    name: 'Starfall', blurb: 'Stars fall in a marching line from your feet toward your aim, one after another, each on its own red mark.',
+    cost: 46, windup: 0.3, recover: 0.2, cd: 1.4, count: 9, start: 70, gap: 46, lead: 0.45, every: 0.14, r: 44, dmg: 12,
+  },
+  tempest: {
+    name: 'Tempest', blurb: 'Looses a whirlwind that wanders the way you face. Foes it catches are spun around inside it, then flung far out.',
+    cost: 48, windup: 0.3, recover: 0.2, cd: 1.6, speed: 160, life: 3.2, r: 80, spin: 0.9, fling: 700, dmg: 14,
+  },
 });
 
-const C = (art, name, blurb, rules) => ({ name, blurb, art, fx: art, ...rules });
+const C = (id, name, blurb, rules = {}) => ({ name, blurb, fx: id, [id]: true, ...rules });
 Object.assign(CLOAKS, {
-  aurora: C('wisp', 'Aurora cloak', 'Ribbons of sky-light. Two wisps\' worth of light zap foes, and the cold of it chills whoever strikes.', { wisp: { r: 200, every: 0.75, dmg: 6 }, hoarfrost: { slow: 0.7, dur: 1.2 } }),
-  lich: C('void', 'Lich shroud', 'Spells cost health, not spirit, but it drinks back from every hurt it deals.', { bloodCast: 0.35, lifesteal: 0.1 }),
-  bloodmoon: C('wolf', 'Blood moon cloak', 'Wilder as it bleeds, and it drinks from every wound it opens.', { fury: { dmg: 0.4, speed: 0.12 }, lifesteal: 0.08 }),
-  tempestc: C('storm', 'Tempest cloak', 'Lightning every third hit, and it walks faster in the wind.', { storm: { every: 3, dmg: 16 }, speedMul: 1.06 }),
-  crypt: C('plague', 'Crypt cloak', 'Grave-damp and rotten. Foes close by sicken, and it shrugs off the closing dark.', { plague: { r: 110, dps: 3.6 }, burnMul: 0.5 }),
-  sphinx: C('hourglass', 'Sphinx cloak', 'Time thickens around it when it is hurt, and spells come back twice as fast.', { hourglass: { r: 300, slow: 0.5, dur: 3, cd: 11 }, spellCd: 0.5 }),
-  tortoise: C('shell', 'Tortoise cloak', 'A great shell. Standing still nearly stops all harm, and it is hard to shove.', { shell: { after: 0.6, mul: 0.4 }, kbMul: 0.6, speedMul: 0.93 }),
-  seraph: C('phoenix', 'Seraph cloak', 'Rises once when knocked out, and its allies nearby hit harder.', { phoenix: { hp: 75, r: 150, dmg: 22 }, banner: { r: 240, dmg: 0.12, spirit: 1.2 } }),
-  shard: C('mirror', 'Shard cloak', 'Turns a blow back every four seconds, and cuts anyone who cuts it.', { mirror: { cd: 4 }, thorns: 6 }),
-  magnet: C('lodestone', 'Magnet cloak', 'Drags foes in hard, and lightning strikes every fifth hit.', { lodestone: { r: 340, pull: 60 }, storm: { every: 5, dmg: 12 } }),
-  wraith: C('ghost', 'Wraith cloak', 'Passes through bodies and walls, moves fast, and drinks a little from every hit.', { ghost: true, speedMul: 1.08, lifesteal: 0.06 }),
-  gilded: C('dice', 'Gilded cloak', 'Lined with loaded dice: rolls high more often than low, and every hit gives back spirit.', { dice: { high: 2.5, low: 0.75 }, spiritOnHit: 1.6 }),
-  ironbark: C('oak', 'Ironbark cloak', 'Nothing staggers it, and standing still hardens its bark.', { oak: true, stunMul: 0.2, speedMul: 0.95, shell: { after: 0.9, mul: 0.6 } }),
-  beacon: C('candle', 'Beacon cloak', 'Burns brighter as the fight wears on, and refills spirit fast.', { candle: { per: 0.015, every: 1, max: 0.55 }, spiritRegen: 1.5 }),
-  saint: C('martyr', 'Saint\'s cloak', 'Mends whenever unhurt, and bursts like a sun when it falls.', { martyr: { r: 180, dmg: 52 }, regen: 3, regenAfter: 2.5 }),
-  rimeglass: C('glass', 'Rimeglass cloak', 'Hits much harder, breaks a little easier, and chills whoever strikes it.', { dealMul: 1.4, dmgMul: 1.25, hoarfrost: { slow: 0.6, dur: 1.4 } }),
-  echoveil: C('echo', 'Echo veil', 'Spells charge fast, cost less and come back in half the time.', { spellCd: 0.5, castMul: 0.7, spellCost: 0.8 }),
-  warlord: C('banner', 'Warlord\'s banner', 'Allies nearby hit much harder, and so does it as it bleeds.', { banner: { r: 320, dmg: 0.24, spirit: 1.5 }, fury: { dmg: 0.3, speed: 0.08 } }),
-  nocturne: C('vampire', 'Nocturne cloak', 'Drinks a fifth of every hurt it deals, but walks a little slower in the light.', { lifesteal: 0.2, speedMul: 0.96 }),
-  eclipse: C('void', 'Eclipse cloak', 'Spells cost health, cost a third less, return fast, and a wisp zaps foes.', { bloodCast: 0.4, spellCost: 0.67, spellCd: 0.6, wisp: { r: 170, every: 1.1, dmg: 6 } }),
+  aurora: C('aurora', 'Aurora cloak', 'Walking draws a ribbon of sky-light behind it. Allies on the ribbon run faster; foes on it are slowed.', { aurora: { gap: 24, life: 2.6, r: 26, haste: 1.18, slow: 0.8 } }),
+  lich: C('lich', 'Lich shroud', 'Its spirit is a shield: up to half of every hurt is paid in spirit instead of health, two spirit for each point.', { lich: { share: 0.5, rate: 2 }, spiritRegen: 1.2 }),
+  bloodmoon: C('bloodmoon', 'Blood moon cloak', 'Every eighteen seconds a blood moon rises for five. Under it everyone, friend and foe, hits harder and drinks what they deal. It drinks twice as much.', { bloodmoon: { every: 18, first: 10, dur: 5, mul: 1.35, drink: 0.15, own: 0.3 } }),
+  tempestc: C('tempestc', 'Tempest cloak', 'Walking builds static, up to three charges. A foe who strikes it up close or bumps into it is thrown back by all of it at once.', { tempestc: { per: 160, max: 3, dmg: 7, kb: 380, near: 130 } }),
+  crypt: C('crypt', 'Crypt cloak', 'The first time it falls below two hearts it raises a gravestone. While the stone stands it cannot be knocked out; foes must stand on the stone to break it.', { crypt: { at: 0.25, life: 8, need: 0.6, r: 34 } }),
+  sphinx: C('sphinx', 'Sphinx cloak', 'It sees blows coming. Whenever a foe nearby winds up toward it, it springs aside much faster for a moment.', { sphinx: { r: 320, dur: 0.45, speed: 1.45 } }),
+  tortoise: C('tortoise', 'Tortoise cloak', 'A heavy shell on its back. Blows from behind barely hurt or shove it, but its front is soft and it walks a little slower.', { tortoise: { back: 0.35, front: 1.1, kb: 0.3, arc: 2.0 }, speedMul: 0.95 }),
+  seraph: C('seraph', 'Seraph cloak', 'Spirit it gains while already full turns into a golden shield that soaks up hurt and fades slowly.', { seraph: { regen: 0.6, hit: 0.3, max: 45, fade: 2 } }),
+  shard: C('shard', 'Shard cloak', 'Every blow it takes sheds a glass shard at its feet. Foes who step on a shard are cut and slowed. It walks on them freely.', { shard: { max: 6, life: 8, dmg: 6, slow: 0.6, r: 16 } }),
+  magnet: C('magnet', 'Magnet cloak', 'Its polarity flips every few seconds. Charged one way it shoves foes off and bends their shots aside; the other way it drags them in.', { magnet: { every: 3.5, r: 240, push: 130, pull: 90, bend: 160 } }),
+  wraith: C('wraith', 'Wraith cloak', 'Left calm for a moment it fades. Foes lose track of it and see where it was, not where it is. Its first hit out of the fade lands far harder.', { wraith: { after: 1.8, mul: 1.6 } }),
+  gilded: C('gilded', 'Gilded cloak', 'Every hit it lands spills a coin. Walk over your coins to pocket them: each one makes it hit harder and run faster. A heavy blow knocks half of them loose.', { gilded: { max: 10, life: 5, dmg: 0.04, speed: 0.02, heavy: 12, cap: 8 } }),
+  ironbark: C('ironbark', 'Ironbark cloak', 'Grows a layer of bark every few seconds, up to four. Each blow it takes strips a layer and loses half its bite.', { ironbark: { every: 3.5, max: 4, mul: 0.45 }, speedMul: 0.96 }),
+  beacon: C('beacon', 'Beacon cloak', 'Whoever hurts it is lit by a flare for four seconds. Its own hits on a flared foe strike harder and give back spirit.', { beacon: { dur: 4, mul: 1.25, spirit: 6 } }),
+  saint: C('saint', 'Saint\'s cloak', 'A miracle waits in it. The next big blow it takes heals it instead of hurting. The miracle returns after fourteen seconds.', { saint: { min: 16, cd: 14 } }),
+  rimeglass: C('rimeglass', 'Rimeglass cloak', 'It wears a shell of ice that soaks up hurt. When the ice breaks it bursts, freezing foes nearby. Left unhurt a while, the ice grows back.', { rimeglass: { hp: 36, r: 130, root: 0.9, dmg: 10, regrow: 9 } }),
+  echoveil: C('echoveil', 'Echo veil', 'Every spell it casts is cast again a second later, from the same spot and the same aim, at half strength.', { echoveil: { delay: 1, mul: 0.5 } }),
+  warlord: C('warlord', 'Warlord\'s banner', 'Land five weapon hits within four seconds and it lets out a war cry. Foes close by are terrified and run from it for a moment.', { warlord: { need: 5, window: 4, r: 220, fear: 1.1, cd: 8 } }),
+  nocturne: C('nocturne', 'Nocturne cloak', 'It belongs to the night. The closing dark mends it instead of burning it, and while in the dark it runs faster and hits harder.', { nocturne: { heal: 1, mul: 1.3, speed: 1.1 } }),
+  eclipse: C('eclipse', 'Eclipse cloak', 'Once a fight, when it falls below two hearts, the eclipse passes: every point of spirit it holds turns into health.', { eclipse: { at: 60, rate: 1.8 } }),
 });
 // `none` must stay the last, hidden cloak.
 { const none = CLOAKS.none; delete CLOAKS.none; CLOAKS.none = none; }
@@ -617,12 +789,13 @@ export const UNLOCKS = [
   { level: 86, items: [['spell', 'gale']] },
   { level: 88, items: [['weapon', 'kusari']] },
   { level: 90, items: [['cloak', 'void']] },
-  // ---- The abyss kit (levels 92 to 200).
+  // ---- The abyss kit (levels 92 to 200), with three abyss throwers.
   { level: 92, items: [['weapon', 'bonesaw']] },
   { level: 94, items: [['cloak', 'aurora']] },
   { level: 96, items: [['spell', 'sunbeam']] },
   { level: 97, items: [['weapon', 'gaff']] },
   { level: 99, items: [['cloak', 'lich']] },
+  { level: 100, items: [['weapon', 'frogjar']] },
   { level: 101, items: [['spell', 'rootburst']] },
   { level: 103, items: [['weapon', 'thurible']] },
   { level: 105, items: [['cloak', 'bloodmoon']] },
@@ -641,6 +814,7 @@ export const UNLOCKS = [
   { level: 129, items: [['spell', 'sanctuary']] },
   { level: 130, items: [['weapon', 'sunglaive']] },
   { level: 132, items: [['cloak', 'seraph']] },
+  { level: 133, items: [['weapon', 'tarpot']] },
   { level: 134, items: [['spell', 'glacier']] },
   { level: 136, items: [['weapon', 'tombdoor']] },
   { level: 138, items: [['cloak', 'shard']] },
@@ -659,6 +833,7 @@ export const UNLOCKS = [
   { level: 162, items: [['spell', 'timeloop']] },
   { level: 163, items: [['weapon', 'twinmoon']] },
   { level: 165, items: [['cloak', 'beacon']] },
+  { level: 166, items: [['weapon', 'antnest']] },
   { level: 167, items: [['spell', 'starburst']] },
   { level: 169, items: [['weapon', 'graveanchor']] },
   { level: 171, items: [['cloak', 'saint']] },
