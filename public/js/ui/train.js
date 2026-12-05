@@ -50,6 +50,11 @@ const OBEY_METRIC = {
 };
 const PLACE_KEYS = new Set(['mark', 'herd']);
 const GROUP_COLOR = { fight: CANDLE, safe: WISP, where: '#b99be0', marker: '#e98a5a' };
+const CURVE_TAKEN = '#ef8a99';
+const CURVE_MARKS = {
+  praise: { label: 'Praise changed', color: alpha(BONE, 0.55), dash: [5, 3] },
+  coach: { label: 'Partners changed', color: alpha(CANDLE, 0.65), dash: [2, 3] },
+};
 const trim = (v) => v.toFixed(2).replace(/\.?0+$/, '') || '0';
 const hasTarget = (c) => !!c && c.target && c.target !== 'none';
 const SENSE_GROUPS = [['all', 'All'], ['foe', 'The foe'], ['threat', 'Shots and marks'], ['self', 'Itself'], ['world', 'The world'], ['ally', 'Allies'], ['mark', 'The marker'], ['card', 'Cards']];
@@ -757,34 +762,45 @@ export class TrainScreen {
   drawCurve() {
     if (this.tab !== 'progress') return;
     const h = this.s.history;
-    const canvas = $('#curve');
-    canvas.hidden = h.length < 2;
-    $('#curve-placeholder').hidden = !canvas.hidden;
-    if (canvas.hidden) return;
-    const { ctx, W, H } = this.sizeCanvas(canvas);
+    $('#curve-chart').hidden = h.length < 2;
+    $('#curve-placeholder').hidden = h.length >= 2;
+    if (h.length < 2) return;
+    const { ctx, W, H } = this.sizeCanvas($('#curve'));
     ctx.clearRect(0, 0, W, H);
-    ctx.font = '12px "Alegreya Sans", sans-serif';
-    const L = 38, R = 8, gap = 14, xb = 16;
-    const top = { y: 4, h: (H - xb - gap - 4) * 0.56 };
-    const bot = { y: top.y + top.h + gap, h: (H - xb - gap - 4) * 0.44 };
-    const xs = (i) => L + (i / (h.length - 1)) * (W - L - R);
+    ctx.font = '14px "Alegreya Sans", "Gill Sans", system-ui, sans-serif';
     const smooth = (vals) => {
       const k = Math.max(1, Math.round(vals.length / 40));
       return vals.map((_, i) => { let sum = 0, n = 0; for (let j = Math.max(0, i - k); j <= Math.min(vals.length - 1, i + k); j++) { sum += vals[j]; n++; } return sum / n; });
     };
     const nice = (lo, hi) => { if (hi - lo < 1e-6) { hi += 1; lo -= 1; } const pad = (hi - lo) * 0.08; return [lo - pad, hi + pad]; };
-    const axis = (panel, lo, hi, label, fmtV) => {
+    const ticks = (lo, hi, format) => [0.08, 0.5, 0.92].map((p) => {
+      const value = lo + p * (hi - lo);
+      return { value, label: format(value) };
+    });
+    const fit = h.map((p) => p.fit), fitS = smooth(fit);
+    const [flo, fhi] = nice(Math.min(...fit), Math.max(...fit));
+    const scoreTicks = ticks(flo, fhi, (v) => v.toFixed(fhi - flo < 10 ? 1 : 0));
+    const dealt = smooth(h.map((p) => p.dealt)), taken = smooth(h.map((p) => p.taken));
+    const [, dhi] = nice(0, Math.max(10, ...dealt, ...taken));
+    const damageTicks = ticks(0, dhi, fmt);
+
+    const L = Math.ceil(Math.max(...[...scoreTicks, ...damageTicks].map(({ label }) => ctx.measureText(label).width))) + 8;
+    const R = 8, gap = 16, plotHeight = H - 32 - gap;
+    const top = { y: 6, h: plotHeight * 0.56 };
+    const bot = { y: top.y + top.h + gap, h: plotHeight * 0.44 };
+    const plotWidth = W - L - R;
+    if (plotWidth <= 0) return;
+    const xs = (i) => L + (i / (h.length - 1)) * plotWidth;
+    const axis = (panel, lo, hi, labels) => {
       const ys = (v) => panel.y + (1 - (v - lo) / (hi - lo)) * panel.h;
       ctx.strokeStyle = 'rgba(234,215,178,0.09)'; ctx.lineWidth = 1;
-      ctx.fillStyle = '#8f829a'; ctx.textAlign = 'right';
-      for (const v of [lo + (hi - lo) * 0.08, (lo + hi) / 2, hi - (hi - lo) * 0.08]) {
-        const y = ys(v);
+      ctx.fillStyle = '#bba98f'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+      for (const { value, label } of labels) {
+        const y = ys(value);
         ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(W - R, y); ctx.stroke();
-        ctx.fillText(fmtV(v), L - 5, y + 4);
+        ctx.fillText(label, L - 6, y);
       }
       if (lo < 0 && hi > 0) { ctx.strokeStyle = 'rgba(234,215,178,0.28)'; ctx.beginPath(); ctx.moveTo(L, ys(0)); ctx.lineTo(W - R, ys(0)); ctx.stroke(); }
-      ctx.textAlign = 'left'; ctx.fillStyle = '#b9aac3';
-      ctx.fillText(label, L + 6, panel.y + 13);
       return ys;
     };
     const line = (vals, ys, color, width) => {
@@ -793,45 +809,42 @@ export class TrainScreen {
       vals.forEach((v, i) => { if (i) ctx.lineTo(xs(i), ys(v)); else ctx.moveTo(xs(i), ys(v)); });
       ctx.stroke();
     };
-    // Score.
-    const fit = h.map((p) => p.fit), fitS = smooth(fit);
-    const [flo, fhi] = nice(Math.min(...fit), Math.max(...fit));
-    const ys1 = axis(top, flo, fhi, 'Score: praise earned in test bouts', (v) => v.toFixed(Math.abs(fhi - flo) < 10 ? 1 : 0));
-    line(fit, ys1, alpha(WISP, 0.22), 1);
-    line(fitS, ys1, WISP, 2.4);
-    // Damage a minute.
-    const dealt = smooth(h.map((p) => p.dealt)), taken = smooth(h.map((p) => p.taken));
-    const [dlo, dhi] = nice(0, Math.max(10, ...dealt, ...taken));
-    const ys2 = axis(bot, Math.max(0, dlo), dhi, '', (v) => fmt(v));
-    line(dealt, ys2, CANDLE, 2);
-    line(taken, ys2, BLOOD, 2);
-    ctx.textAlign = 'left';
-    ctx.fillStyle = CANDLE; ctx.fillText('Damage dealt a minute', L + 6, bot.y + 13);
-    ctx.fillStyle = '#ef8a99'; ctx.fillText('taken', L + 6 + ctx.measureText('Damage dealt a minute ').width, bot.y + 13);
-    // Where partners or praise changed: the score jumps there because the test changed.
-    ctx.font = '11px "Alegreya Sans", sans-serif';
+    const ys1 = axis(top, flo, fhi, scoreTicks);
+    const ys2 = axis(bot, 0, dhi, damageTicks);
+
+    // Draw change markers behind the data lines. The key explains their styles.
     h.forEach((p, i) => {
       if (!p.note) return;
+      const mark = p.note === 'coach' ? CURVE_MARKS.coach : CURVE_MARKS.praise;
       const x = xs(i);
-      ctx.strokeStyle = alpha(p.note === 'coach' ? CANDLE : BONE, 0.45); ctx.setLineDash([3, 3]);
-      ctx.beginPath(); ctx.moveTo(x, top.y); ctx.lineTo(x, bot.y + bot.h); ctx.stroke(); ctx.setLineDash([]);
-      ctx.fillStyle = alpha(p.note === 'coach' ? CANDLE : BONE, 0.8);
-      ctx.save(); ctx.translate(x + 3, bot.y + bot.h - 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'left';
-      ctx.fillText(p.note === 'coach' ? 'new partners' : 'praise changed', 0, 0); ctx.restore();
+      ctx.strokeStyle = mark.color; ctx.setLineDash(mark.dash);
+      ctx.beginPath(); ctx.moveTo(x, top.y); ctx.lineTo(x, bot.y + bot.h); ctx.stroke();
     });
+    ctx.setLineDash([]);
+    line(fit, ys1, alpha(WISP, 0.35), 1);
+    line(fitS, ys1, WISP, 2.4);
+    line(dealt, ys2, CANDLE, 2);
+    line(taken, ys2, CURVE_TAKEN, 2);
+
     // Round axis.
-    ctx.fillStyle = '#9d8fa6'; ctx.font = '12px "Alegreya Sans", sans-serif';
-    ctx.textAlign = 'left'; ctx.fillText(`round ${fmt(h[0].r)}`, L, H - 3);
-    ctx.textAlign = 'right'; ctx.fillText(`round ${fmt(h[h.length - 1].r)}`, W - R, H - 3);
+    const firstRound = `Round ${fmt(h[0].r)}`, lastRound = `Round ${fmt(h[h.length - 1].r)}`;
+    const labelWidth = ctx.measureText(firstRound).width + ctx.measureText(lastRound).width + 8;
+    ctx.fillStyle = '#bba98f'; ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left'; ctx.fillText(firstRound, labelWidth <= plotWidth ? L : 0, H - 5);
+    ctx.textAlign = 'right'; ctx.fillText(lastRound, W - R, H - 5);
+
     // Hover readout.
     const read = $('#curve-read');
     if (this.curveHover != null && this.curveHover >= L) {
-      const i = Math.max(0, Math.min(h.length - 1, Math.round((this.curveHover - L) / (W - L - R) * (h.length - 1))));
+      const i = Math.min(h.length - 1, Math.round((this.curveHover - L) / plotWidth * (h.length - 1)));
       const x = xs(i);
-      ctx.strokeStyle = alpha(BONE, 0.5); ctx.beginPath(); ctx.moveTo(x, top.y); ctx.lineTo(x, bot.y + bot.h); ctx.stroke();
-      for (const [v, ys, c] of [[fitS[i], ys1, WISP], [dealt[i], ys2, CANDLE], [taken[i], ys2, BLOOD]]) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, ys(v), 3.5, 0, Math.PI * 2); ctx.fill(); }
-      read.textContent = `Round ${fmt(h[i].r)}: score ${h[i].fit}, deals ${fmt(h[i].dealt)} and takes ${fmt(h[i].taken)} a minute`;
-    } else read.textContent = 'Same test bouts every round. Point at it to read a round.';
+      ctx.strokeStyle = alpha(BONE, 0.5); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, top.y); ctx.lineTo(x, bot.y + bot.h); ctx.stroke();
+      for (const [v, ys, c] of [[fitS[i], ys1, WISP], [dealt[i], ys2, CANDLE], [taken[i], ys2, CURVE_TAKEN]]) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, ys(v), 3.5, 0, Math.PI * 2); ctx.fill(); }
+      const point = h[i];
+      const mark = point.note === 'coach' ? CURVE_MARKS.coach : CURVE_MARKS.praise;
+      const change = point.note ? ` · ${mark.label}` : '';
+      read.textContent = `Round ${fmt(point.r)} · Score ${point.fit} · ${fmt(point.dealt)} dealt/min · ${fmt(point.taken)} taken/min${change}`;
+    } else read.textContent = 'Hover over the chart for round details.';
   }
 
 
@@ -1168,7 +1181,6 @@ export class TrainScreen {
   refreshTrainingViews() {
     if (this.tab === 'cards') this.renderObey();
     if (this.tab === 'reflex') this.buildReflex();
-    $('#curve-read').textContent = 'Same test bouts every round';
     this.renderProgress();
     this.renderAdvice();
     $('#sandbox-hint').hidden = this.s.mind.rounds > 0 || this.trainer.running;

@@ -185,9 +185,20 @@
               <div class="progress-grid">
                 <div class="skills" id="skills"></div>
                 <div class="curve">
-                  <div class="panel-head"><h3>Learning curve</h3><span id="curve-read">Same test bouts every round</span></div>
+                  <div class="panel-head"><h3>Learning curve</h3></div>
                   <p class="curve-placeholder" id="curve-placeholder">The curve appears after a couple of rounds.</p>
-                  <canvas id="curve" hidden></canvas>
+                  <div id="curve-chart" hidden>
+                    <ul class="curve-key" role="list" aria-label="Learning curve key">
+                      <li><i class="lg-score" aria-hidden="true"></i>Smoothed test score</li>
+                      <li><i class="lg-raw" aria-hidden="true"></i>Raw test score</li>
+                      <li><i class="lg-dealt" aria-hidden="true"></i>Damage dealt / min</li>
+                      <li><i class="lg-taken" aria-hidden="true"></i>Damage taken / min</li>
+                      <li><i class="lg-praise" aria-hidden="true"></i>Praise changed</li>
+                      <li><i class="lg-coach" aria-hidden="true"></i>Partners changed</li>
+                    </ul>
+                    <canvas id="curve" role="img" aria-label="Test score and damage per minute by training round"></canvas>
+                    <p id="curve-read" class="curve-read">Hover over the chart for round details.</p>
+                  </div>
                 </div>
                 <div class="experiments">
                   <div class="panel-head"><h3>Last round's experiments</h3><span id="exp-count"></span></div>

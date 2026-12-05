@@ -412,12 +412,25 @@ input[type='checkbox']:checked {
 .panel-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; }
 .panel-head h3 { font-size: 19px; }
 .panel-head span { font-size: 12.5px; color: var(--muted); }
-.legend i { display: inline-block; width: 10px; height: 3px; margin: 0 4px 2px 8px; vertical-align: middle; }
-.lg-score { background: var(--wisp); }
-.lg-dealt { background: var(--candle); }
-.lg-taken { background: var(--blood); }
 .curve, .experiments { display: grid; align-content: start; min-width: 0; }
-.curve canvas, .experiments canvas { width: 100%; height: 140px; }
+.curve-key {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 160px)); gap: 4px 10px;
+  margin: 0 0 10px; padding: 0 0 8px; border-bottom: 1px solid var(--line);
+  list-style: none; font-size: 14px; line-height: 1.3;
+}
+.curve-key li { display: flex; align-items: center; gap: 6px; }
+.curve-key i { flex: 0 0 16px; height: 3px; border-radius: 2px; }
+.curve-key .lg-score { background: var(--wisp); }
+.curve-key .lg-raw { height: 1px; background: var(--wisp); opacity: 0.35; }
+.curve-key .lg-dealt { background: var(--candle); }
+.curve-key .lg-taken { background: #ef8a99; }
+.curve-key :is(.lg-praise, .lg-coach) { display: grid; place-items: center; height: 14px; }
+.curve-key :is(.lg-praise, .lg-coach)::before { content: ''; height: 100%; }
+.curve-key .lg-praise::before { border-left: 2px dashed var(--bone-dim); }
+.curve-key .lg-coach::before { border-left: 2px dotted var(--candle); }
+.curve canvas { width: 100%; height: 176px; }
+.curve-read { margin-top: 6px; color: var(--bone-dim); font-size: 14px; }
+.experiments canvas { width: 100%; height: 140px; }
 .curve-placeholder { min-height: 140px; font-size: 13px; color: var(--muted); }
 .lesson { font-size: 14px; color: var(--wisp); margin-top: 6px; min-height: 2.6em; font-style: italic; }
 .skills { display: grid; gap: 7px; align-content: start; }
