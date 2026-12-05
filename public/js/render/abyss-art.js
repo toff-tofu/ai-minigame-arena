@@ -934,9 +934,22 @@ export function drawAbyssGround(A, ctx, a) {
       return true;
     }
     case 'sting': mark(ctx, a, k, '#8fe35a'); return true;
-    case 'starlob': case 'antlob': case 'leap': mark(ctx, a, k); return true;
-    case 'frog': mark(ctx, a, k, a.n ? '#6ab0ff' : RED); return true;
-    case 'tar': if (!a.back) mark(ctx, a, k); else { ctx.save(); ctx.translate(a.x, a.y); ctx.strokeStyle = alpha(RED, 0.4 + 0.5 * k); ctx.lineWidth = 2; ctx.setLineDash([5, 5]); ctx.beginPath(); ctx.arc(0, 0, WEAPONS.tarpot.lob.burst, 0, TAU); ctx.stroke(); ctx.setLineDash([]); ctx.restore(); } return true;
+    case 'starlob': case 'antlob': case 'leap': case 'frog': mark(ctx, a, k, col); return true;
+    case 'tar':
+      if (!a.back) {
+        mark(ctx, a, k, col);
+      } else {
+        ctx.save();
+        ctx.translate(a.x, a.y);
+        ctx.strokeStyle = alpha(col, 0.4 + 0.5 * k);
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        ctx.arc(0, 0, WEAPONS.tarpot.lob.burst, 0, TAU);
+        ctx.stroke();
+        ctx.restore();
+      }
+      return true;
     case 'sunglaive': {
       if (!a.back) return false;
       ctx.save(); ctx.translate(a.x2, a.y2);

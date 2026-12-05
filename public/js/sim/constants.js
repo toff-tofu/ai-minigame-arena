@@ -217,7 +217,7 @@ export const WEAPONS = {
   },
   sling: {
     name: 'Sling',
-    blurb: 'Whirls and lobs a stone over everything in the way. It lands on the red mark a moment later and staggers whoever stands there.',
+    blurb: 'Whirls and lobs a stone over everything in the way. It lands on the marked spot a moment later and staggers whoever stands there.',
     reach: 380, arc: 0.4, moveMul: 1.02, slowDuring: 0.35, special: 'sling', ranged: true, sling: { min: 120, max: 380, flight: 0.55, r: 46 },
     stats: { damage: 3, speed: 1, reach: 3 },
     combo: [
@@ -483,7 +483,7 @@ Object.assign(WEAPONS, {
     combo: [step(0.12, 0.06, 0.2, 7, 100, 90, 0.14), step(0.18, 0.08, 0.34, 10, 0, 50, 0.2, { bind: true })],
   },
   nightmaul: {
-    name: 'Night maul', blurb: 'One swing, then a leap: the second blow throws you through the air onto a red mark ahead, and you land in a crater that hurls everyone out.',
+    name: 'Night maul', blurb: 'One swing, then a leap: the second blow throws you through the air onto a marked spot ahead, and you land in a crater that hurls everyone out.',
     reach: 96, arc: 2.4, moveMul: 0.9, slowDuring: 0.15, special: 'leap', leap: { range: 190, time: 0.42, r: 96, dmg: 22 },
     stats: { damage: 3, speed: 1, reach: 3 },
     combo: [step(0.3, 0.1, 0.36, 17, 280, 110, 0.3), step(0.25, 0.05, 0.45, 0, 0, 0, 0.45, { leap: true })],

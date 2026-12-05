@@ -958,12 +958,13 @@ function onMessage(c, raw) {
         if (!c.profile || (msg.id && c.profile.id !== msg.id)) c.profile = profileFor(msg.id, msg.key);
         c.profile.name = v.name;
       }
+      const previous = c.vessel;
       c.vessel = v;
       c.profile.look = v.look;
       saveLadder(c.profile.id);
       send(c, { t: 'welcome', id: c.profile.id, key: c.profile.key, profile: publicProfile(c.profile) });
       if (c.party) partyState(c.party);
-      delve.refresh(c);
+      delve.refresh(c, previous);
       if (msg.delve) delve.dismiss(c, msg.dismiss);
       else if (msg.dismiss && fightResults.get(c.account)?.end.activity === msg.dismiss) fightResults.delete(c.account);
       // A connection checks for a returning player once. Later hellos update the roster.

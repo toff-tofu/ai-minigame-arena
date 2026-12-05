@@ -4,8 +4,8 @@
 //
 // House rivals never fill the circle's seats, but each player may bring up to
 // two of their own trained bots (other vessel slots), which call their own cards.
-// A party of just you runs here in the page.
-// A party with other players runs on the server, which streams the rooms.
+// Unmatched solo runs stay in the page. Invite circles and online matches
+// run on the server, which streams the rooms.
 
 import { MAX_HP, HEARTS, MAX_CARDS, USUAL_CARD, CARD_TARGETS, XP_MULT, cardTarget } from '../sim/constants.js';
 import { createWorld } from '../sim/sim.js';
@@ -35,6 +35,8 @@ export class DelveScreen {
     this.app = app;
     this.arena = new DungeonArena($('#dv-canvas'), { mine: 0, maxZoom: 1.9 });
     this.party = null;
+    this.search = null;
+    this.lobbyMode = 'solo';
     this.ws = null;
     this.run = null;
     this.mode = null;
@@ -47,6 +49,14 @@ export class DelveScreen {
     cv.addEventListener('click', (e) => this.onGroundClick(e));
     window.addEventListener('keydown', (e) => this.onKey(e));
     $('#dv-go').addEventListener('click', () => this.descend());
+    for (const b of $('#dv-mode').querySelectorAll('button')) {
+      b.addEventListener('click', () => {
+        if (this.party || this.search || b.dataset.mode === this.lobbyMode) return;
+        this.lobbyMode = b.dataset.mode;
+        play('pick');
+        this.renderCoven();
+      });
+    }
     setTimeout(() => this.connect(), 600);
   }
 
@@ -66,6 +76,7 @@ export class DelveScreen {
   }
 
   toggleBot(slot) {
+    if (this.search) return;
     const picks = this.botSlots();
     const at = picks.indexOf(slot);
     if (at >= 0) picks.splice(at, 1);
@@ -75,13 +86,15 @@ export class DelveScreen {
     this.prefs.bots = picks.map((p) => p.vessel.id);
     this.app.save(true);
     play('pick');
-    this.sendBots();
+    if (this.party) this.sendBots();
     this.renderCoven(); this.renderBots(); this.preview();
   }
 
   sendBots() {
-    if (this.party?.code) this.send({ t: 'dpBots', bots: this.botSlots().map((slot) => ({ ...this.combatRoster.prepare(slot), study: null })) });
+    this.send({ t: 'dpBots', bots: this.botVessels() });
   }
+
+  botVessels() { return this.botSlots().map((slot) => vesselForFight(slot)); }
 
   renderBots() {
     const pool = $('#dv-bots-pool');
@@ -99,6 +112,7 @@ export class DelveScreen {
         portrait(v.look, v.loadout, 40, 40, { scale: 0.6, feet: -4 }), el('b', { text: v.name }),
         el('small', { text: slot.mind.rounds ? `${fmt(slot.mind.rounds)} rounds` : 'Fresh mind' }));
       b.addEventListener('click', () => this.toggleBot(slot));
+      b.disabled = !!this.search;
       pool.append(b);
     }
   }
@@ -109,12 +123,14 @@ export class DelveScreen {
     this.connect();
     this.arena.resize();
     if (this.run) { $('#dv-lobby').hidden = true; $('#dv-run').hidden = false; this.arena.resize(); return; }
+    if (this.party) this.hello();
     this.renderLobby();
   }
 
   leave() {
     this.stopTargeting();
     this.pointer = null;
+    this.cancelSearch();
   }
 
   renderLobby() {
@@ -131,7 +147,8 @@ export class DelveScreen {
   seats() {
     const s = this.c;
     const me = { name: s.vessel.name, owner: this.app.username, look: s.vessel.look, loadout: s.vessel.loadout, you: true };
-    if (this.party?.members?.length) return this.party.members;
+    if (this.party) return this.party.members;
+    if (this.search?.members) return this.search.members;
     return [me, ...this.botSlots().map((slot) => ({ name: slot.vessel.name, owner: this.app.username, look: slot.vessel.look, loadout: slot.vessel.loadout, bot: true, mine: true }))];
   }
 
@@ -139,45 +156,66 @@ export class DelveScreen {
     const host = $('#dv-seats');
     host.innerHTML = '';
     const seats = this.seats();
-    const leader = !this.party || this.party.leader;
+    const online = this.lobbyMode === 'online';
+    for (const b of $('#dv-mode').querySelectorAll('button')) {
+      const selected = b.dataset.mode === this.lobbyMode;
+      b.classList.toggle('on', selected);
+      b.setAttribute('aria-pressed', String(selected));
+      b.disabled = !!this.search || (!!this.party && !selected);
+    }
     for (let i = 0; i < MAX_PARTY; i++) {
       const a = -Math.PI / 2 + (i / MAX_PARTY) * Math.PI * 2;
       const m = seats[i];
       const pos = `left:${50 + Math.cos(a) * 40}%;top:${50 + Math.sin(a) * 40}%`;
       if (m) {
-        host.append(el('div', { class: `seat${m.you ? ' you' : ''}`, style: pos, title: m.bot ? `${m.name}, a bot of ${m.owner || 'a party member'}` : m.you ? 'You' : m.name },
+        const label = m.bot ? `${m.mine ? 'Your' : `${m.owner}'s`} bot` : m.you ? 'You' : m.owner || 'Party';
+        const status = m.ready === undefined ? label : `${m.you ? 'You · ' : ''}${m.ready ? 'Ready' : 'Not ready'}`;
+        host.append(el('div', { class: `seat${m.you ? ' you' : ''}${m.ready ? ' ready' : ''}`, style: pos, title: m.bot ? `${m.name}, a bot of ${m.owner || 'a party member'}` : label },
           el('span', { class: 'seat-medal' }, portrait(m.look, m.loadout, 56, 56, { scale: 0.85, feet: -5, weapon: false })),
-          el('b', { text: m.name }), el('small', { text: m.bot ? `${m.mine ? 'Your' : `${m.owner}'s`} bot` : m.you ? 'You' : m.owner || 'Party' })));
+          el('b', { text: m.name }), el('small', { text: status })));
       } else {
-        host.append(el('div', { class: 'seat empty', style: pos, title: 'An open seat for a friend' },
-          el('span', { class: 'seat-medal' }, el('i', { class: 'plus', 'aria-hidden': 'true' })), el('b', { text: 'Open' }), el('small', { text: 'For a friend' })));
+        host.append(el('div', { class: 'seat empty', style: pos },
+          el('span', { class: 'seat-medal' }, el('i', { class: 'plus', 'aria-hidden': 'true' })), el('b', { text: 'Open' }), el('small', { text: online ? '' : 'For a friend' })));
       }
     }
     const n = seats.length;
     const D = DUNGEON_BY_ID[this.party?.dungeon || this.prefs.dungeon];
     const core = $('#dv-go');
-    core.disabled = !leader || !this.unlocked(D);
-    $('#dv-go-big').textContent = !leader ? 'Ready' : 'Descend';
-    $('#dv-go-small').textContent = !leader ? 'Your leader begins' : `${n} ${n === 1 ? 'vessel' : 'vessels'}`;
+    const locked = (!this.party || this.party.leader) && !this.unlocked(D);
+    core.disabled = this.search?.phase === 'cancelling' || (!this.search && !this.party?.ready && locked);
+    if (this.party) core.setAttribute('aria-pressed', String(this.party.ready));
+    else core.removeAttribute('aria-pressed');
+    $('#dv-go-big').textContent = this.search ? 'Cancel' : this.party ? 'Ready' : online ? 'Find party' : 'Descend';
+    const players = seats.filter((m) => !m.bot);
+    $('#dv-go-small').textContent = this.party ? `${players.filter((m) => m.ready).length}/${players.length} ready` : `${n} ${n === 1 ? 'vessel' : 'vessels'}`;
+    this.paintSearchTimer();
     $('#dv-code').textContent = this.party?.code ? `Code ${this.party.code}` : '';
     const line = $('#dv-line');
-    if (!this.c.mind.rounds && !this.c.mind.combat) line.textContent = 'Its mind is fresh. It can learn here or in Train.';
-    else if (this.party?.members?.length > 1) line.textContent = `${this.party.members.length} players on the circle. ${leader ? 'You lead: choose the dungeon and descend.' : 'The leader chooses the dungeon.'}`;
+    if (this.search?.phase === 'cancelling') line.textContent = 'Cancelling the search…';
+    else if (this.search?.phase === 'matched') line.textContent = `${players.length} players matched for ${D.name}. Waiting for more players to join.`;
+    else if (this.search?.phase === 'searching') line.textContent = `Searching for players in ${D.name}. A solo delve starts if nobody joins in time.`;
+    else if (this.search) line.textContent = 'Connecting to Delve…';
+    else if (this.party?.ready) line.textContent = 'Waiting for everyone to be ready. Press Ready again to unready.';
+    else if (this.party) line.textContent = 'Press Ready when you’re set. The delve starts when everyone is ready.';
+    else if (online) line.textContent = 'Find players in your chosen dungeon, or descend alone after 60 seconds.';
+    else if (!this.c.mind.rounds && !this.c.mind.combat) line.textContent = 'Its mind is fresh. It can learn here or in Train.';
     else line.textContent = 'Share the code to bring friends, or descend alone with up to two of your bots. House rivals do not delve.';
     // Party buttons.
     const act = $('#dv-party-actions');
     act.innerHTML = '';
+    act.hidden = online;
+    if (online) return;
     if (this.party?.code) {
       const leave = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Leave the party' });
       leave.addEventListener('click', () => this.send({ t: 'dpLeave' }));
       act.append(leave);
     } else {
       const make = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Invite friends' });
-      make.addEventListener('click', () => this.withServer(() => { this.hello(); this.send({ t: 'dpCreate', dungeon: this.prefs.dungeon }); }));
+      make.addEventListener('click', () => this.sendInvite({ t: 'dpCreate', dungeon: this.prefs.dungeon }));
       const form = el('form', { class: 'row join' });
       const code = el('input', { placeholder: 'Code', maxlength: 4, autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Party code' });
       form.append(code, el('button', { class: 'btn btn-quiet', type: 'submit', text: 'Join' }));
-      form.addEventListener('submit', (e) => { e.preventDefault(); if (code.value.trim()) this.withServer(() => { this.hello(); this.send({ t: 'dpJoin', code: code.value }); }); });
+      form.addEventListener('submit', (e) => { e.preventDefault(); if (code.value.trim()) this.sendInvite({ t: 'dpJoin', code: code.value }); });
       act.append(make, form);
     }
   }
@@ -197,6 +235,7 @@ export class DelveScreen {
         title: open ? `${D.line} Pays ${rw.mul}x XP.` : `${D.name} opens at level ${D.level}.`, tag: `${rw.mul}x`,
         art: (ctx, size) => drawDoorArt(ctx, size, D, open),
         onClick: () => {
+          if (this.search) return;
           if (!open) { toast(`${D.name} opens at level ${D.level}.`); return; }
           if (!leader) { toast('Only the party leader chooses the dungeon.'); return; }
           if (this.party) this.send({ t: 'dpSet', dungeon: D.id });
@@ -204,6 +243,7 @@ export class DelveScreen {
           this.renderDoors(); this.renderBestiary(); this.renderCoven(); this.preview();
         },
       });
+      b.disabled = !!this.search;
       host.append(b);
     }
     const D = DUNGEON_BY_ID[cur];
@@ -295,16 +335,17 @@ export class DelveScreen {
     this.ws.onmessage = (e) => this.onNet(JSON.parse(e.data));
     this.ws.onclose = () => {
       if (this.mode === 'online' && this.run && !this.result && this.app.active === 'delve') toast('Connection lost. Rejoining the delve…');
+      if (this.search && this.app.active === 'delve') toast('Connection lost. Start another search to find a party.');
       this.party = null;
       this.ws = null;
-      if (this.app.active === 'delve' && !this.run) this.renderCoven();
+      this.updateSearch(null);
       this.retry = setTimeout(() => this.connect(), 2000);
     };
   }
-  withServer(fn) {
+  withServer(fn, onFailure = () => toast('Cannot reach the server right now. You can still descend alone.')) {
     if (this.ws?.readyState === 1) { fn(); return; }
     this.connect();
-    setTimeout(() => { if (this.ws?.readyState === 1) fn(); else toast('Cannot reach the server right now. You can still descend alone.'); }, 700);
+    setTimeout(() => { if (this.ws?.readyState === 1) fn(); else onFailure(); }, 700);
   }
   send(msg) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(msg)); }
   hello() {
@@ -313,18 +354,83 @@ export class DelveScreen {
       resume: this.mode !== 'local', activity: this.onlineActivity?.id, dismiss: this.dismissedActivity });
   }
   characterChanged() {
-    if (this.mode !== 'online' || this.result) { this.hello(); this.sendBots(); }
+    this.cancelSearch();
+    if (this.mode !== 'online' || this.result) { this.hello(); if (this.party) this.sendBots(); }
     if (this.app.active === 'delve' && !this.run) { this.renderCoven(); this.renderBots(); }
+  }
+
+  sendInvite(msg) {
+    this.withServer(() => {
+      if (this.app.active !== 'delve' || this.run || this.party || this.lobbyMode !== 'solo') return;
+      this.hello();
+      this.sendBots();
+      this.send(msg);
+    });
+  }
+
+  updateSearch(search) {
+    this.search = search;
+    if (this.app.active !== 'delve' || this.run) return;
+    this.renderCoven();
+    this.renderBots();
+    this.renderDoors();
+    this.preview();
+  }
+
+  paintSearchTimer() {
+    if (this.search?.deadline === undefined || this.search.phase === 'cancelling') return;
+    const timer = $('#dv-go-small');
+    const value = mmss((this.search.deadline - performance.now()) / 1000);
+    if (timer.textContent !== value) timer.textContent = value;
+  }
+
+  findParty(dungeon) {
+    const search = { phase: 'connecting' };
+    this.updateSearch(search);
+    this.withServer(() => {
+      if (this.search !== search) return;
+      search.phase = 'searching';
+      this.hello();
+      this.send({ t: 'dqJoin', dungeon, bots: this.botVessels() });
+    }, () => {
+      if (this.search !== search) return;
+      this.updateSearch(null);
+      toast('Cannot reach Delve matchmaking. Try again or choose Solo Delve.');
+    });
+  }
+
+  cancelSearch() {
+    if (!this.search || this.search.phase === 'cancelling') return;
+    if (this.search.phase === 'connecting') { this.updateSearch(null); return; }
+    this.updateSearch({ ...this.search, phase: 'cancelling' });
+    this.send({ t: 'dqCancel' });
   }
 
   onNet(m) {
     switch (m.t) {
       case 'dparty':
-        if (m.code && !this.party?.code) setTimeout(() => this.sendBots());
         this.party = m.code ? m : null;
-        if (this.party) { this.prefs.dungeon = m.dungeon; }
+        if (this.party) {
+          this.lobbyMode = 'solo';
+          this.prefs.dungeon = m.dungeon;
+        }
         if (this.app.active === 'delve' && !this.run) { this.renderCoven(); this.renderDoors(); this.renderBestiary(); this.preview(); }
         break;
+      case 'dqState':
+        if (m.phase === 'idle') this.updateSearch(null);
+        else if (this.search && this.search.phase !== 'cancelling') this.updateSearch({
+          phase: m.phase, members: m.members, deadline: performance.now() + m.remainingMs,
+        });
+        break;
+      case 'dqSolo': {
+        const start = this.search && this.search.phase !== 'cancelling' && this.app.active === 'delve' && !this.run;
+        this.updateSearch(null);
+        if (start) {
+          toast('No party found. Starting a solo delve.');
+          this.startLocal(m.dungeon);
+        }
+        break;
+      }
       case 'note': if (this.app.active === 'delve') toast(m.text); break;
       case 'error': if (this.app.active === 'delve') toast(m.text); break;
       case 'dstart': this.startOnline(m); break;
@@ -342,10 +448,13 @@ export class DelveScreen {
   // ---------------------------------------------------------------- starting a run
 
   descend() {
+    if (this.run) return;
+    if (this.search) { this.cancelSearch(); return; }
     const D = DUNGEON_BY_ID[this.party?.dungeon || this.prefs.dungeon];
-    if (!this.unlocked(D)) { toast(`${D.name} opens at level ${D.level}.`); return; }
-    if (this.party?.members?.length > 1) { this.hello(); this.send({ t: 'dpStart' }); return; }
-    this.startLocal(D.id);
+    if ((!this.party || this.party.leader) && !this.party?.ready && !this.unlocked(D)) { toast(`${D.name} opens at level ${D.level}.`); return; }
+    if (this.party) this.send({ t: 'dpReady', ready: !this.party.ready, revision: this.party.revision });
+    else if (this.lobbyMode === 'online') this.findParty(D.id);
+    else this.startLocal(D.id);
   }
 
   startLocal(dungeonId) {
@@ -403,6 +512,8 @@ export class DelveScreen {
   startOnline(m) {
     if (m.resumed && this.mode === 'local') return;
     if (m.completed && this.result && this.onlineActivity?.id === m.activity) return;
+    this.search = null;
+    if (!this.party) this.lobbyMode = 'online';
     if (m.resumed) {
       if (this.onlineActivity?.id !== m.activity) this.combatContext = null;
       else if (this.mode !== 'online') this.combatContext = restoreCombatContext(this.s, this.onlineActivity.study);
@@ -903,7 +1014,7 @@ export class DelveScreen {
     again.addEventListener('click', () => { this.endRunView(); this.descend(); });
     const back = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Back to the circle' });
     back.addEventListener('click', () => this.endRunView());
-    if (this.mode === 'local' || this.party?.leader) buttons.append(again);
+    if (!this.party) buttons.append(again);
     buttons.append(back);
     box.append(buttons);
     const host = $('#dv-result');
@@ -948,6 +1059,7 @@ export class DelveScreen {
 
   frame(dt) {
     if (!this.run) {
+      this.paintSearchTimer();
       if (this.previewWorld) {
         this.previewWorld.time += dt;
         this.arena.frame(dt);

@@ -95,8 +95,9 @@ test('signed-in players regain their seats and get results that finished while d
       a.send('dpCreate', { dungeon: 'grove' });
       const { code } = await a.wait('dparty');
       b.send('dpJoin', { code });
-      await a.wait('dparty', (m) => m.members.length === 2);
-      a.send('dpStart');
+      const { revision } = await a.wait('dparty', (m) => m.members.length === 2);
+      a.send('dpReady', { ready: true, revision });
+      b.send('dpReady', { ready: true, revision });
     } else {
       a.send('queue');
       b.send('queue');

@@ -17,6 +17,7 @@ import { MAX_HP } from '../public/js/sim/constants.js';
 import { PARTY_MODIFIERS, ENEMY_MODIFIERS, rollDelveModifiers } from '../public/js/sim/delve-modifiers.js';
 import { DELVE_GLYPHS } from '../public/js/render/delve-glyphs.js';
 import { DUNGEONS, MONSTERS, BOSSES, MONSTER_IDS, BOSS_IDS, ALL } from '../public/js/sim/bestiary.js';
+import { createDelve } from '../server/delve.js';
 
 const rivals = (() => {
   const root = new URL('../public/rivals/', import.meta.url);
@@ -187,7 +188,7 @@ test('a snapshot rebuilds the room for a client', () => {
   assert.equal(view.traps.length, d.room.traps.length);
 });
 
-test('up to six players form a circle and descend together online', async () => {
+test('an invite circle waits until all six players are ready', async () => {
   const port = 5300 + Math.floor(Math.random() * 400);
   const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', SKIRRY_DATA: mkdtempSync(join(tmpdir(), 'skirry-')), SKIRRY_BOT_AFTER: '600' }, stdio: ['ignore', 'pipe', 'pipe'] });
   try {
@@ -218,12 +219,27 @@ test('up to six players form a circle and descend together online', async () => 
     await waitFor(cs[6], (m) => m.t === 'error' && /six/.test(m.text));
     const full = await waitFor(cs[0], (m) => m.t === 'dparty' && m.members?.length === MAX_PARTY);
     assert.equal(full.dungeon, 'frost');
-    // Only the leader may begin.
-    cs[1].ws.send(JSON.stringify({ t: 'dpStart' }));
-    await waitFor(cs[1], (m) => m.t === 'error' && /leader/.test(m.text));
-    cs[0].ws.send(JSON.stringify({ t: 'dpStart' }));
+    const vote = (c, ready, revision = full.revision) => c.ws.send(JSON.stringify({ t: 'dpReady', ready, revision }));
+    const count = (m) => m.t === 'dparty' ? m.members.filter((v) => v.ready).length : -1;
+    vote(cs[1], true);
+    await waitFor(cs[0], (m) => count(m) === 1 && m.members.some((v) => v.name === 'Briar' && v.ready));
+    const before = cs[0].seen.length;
+    vote(cs[1], false);
+    await waitFor(cs[0], (m) => cs[0].seen.indexOf(m) >= before && count(m) === 0);
+    for (const c of [cs[0], ...cs.slice(2, 6)]) vote(c, true);
+    await waitFor(cs[0], (m) => count(m) === 5);
+    assert.ok(cs.every((c) => !c.seen.some((m) => m.t === 'dstart')));
+
+    cs[0].ws.send(JSON.stringify({ t: 'dpSet', dungeon: 'ember' }));
+    const changed = await waitFor(cs[0], (m) => count(m) === 0 && m.dungeon === 'ember');
+    vote(cs[1], true); // A ready press from the old dungeon cannot carry over.
+    for (const c of [cs[0], ...cs.slice(2, 6)]) vote(c, true, changed.revision);
+    await waitFor(cs[0], (m) => m.dungeon === 'ember' && count(m) === 5);
+    assert.ok(cs.every((c) => !c.seen.some((m) => m.t === 'dstart')));
+
+    vote(cs[1], true, changed.revision);
     const starts = await Promise.all(cs.slice(0, 6).map((c) => waitFor(c, (m) => m.t === 'dstart')));
-    assert.ok(starts.every((s) => s.vessels.length === 6 && s.dungeon === 'frost'));
+    assert.ok(starts.every((s) => s.vessels.length === 6 && s.dungeon === 'ember'));
     assert.ok(starts.every((s) => s.vessels.every((v) => !v.bot)), 'no house rival takes a seat');
     assert.deepEqual(starts.map((s) => s.side).sort(), [0, 1, 2, 3, 4, 5]);
     assert.ok(starts[0].snap.L.traps, 'the first snapshot carries the room plan');
@@ -238,4 +254,77 @@ test('up to six players form a circle and descend together online', async () => 
   } finally {
     server.kill();
   }
+});
+
+function matchmaking(t) {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const delve = createDelve({ send: (c, m) => c.messages.push(m), cleanVessel: (v) => v });
+  const player = (name, id = name) => ({
+    ws: { open: true, send() {} }, profile: { id }, vessel: { ...rivals[0], name, study: null }, messages: [],
+  });
+  return {
+    player,
+    search: (c, dungeon, bots = 0) => delve.onMessage(c, { t: 'dqJoin', dungeon, bots: rivals.slice(0, bots) }),
+    cancel: (c) => delve.onMessage(c, { t: 'dqCancel' }),
+    disconnect: (c) => { c.ws.open = false; delve.onClose(c); },
+    at: (ms) => { now = ms; t.mock.timers.tick(17); },
+  };
+}
+
+test('Online Delve matches the same dungeon, waits ten seconds and preserves bot picks that fit', (t) => {
+  const { player, search, at } = matchmaking(t);
+  const [ash, briar, cinder, dusk, fen] = ['Ash', 'Briar', 'Cinder', 'Dusk', 'Fen'].map((name) => player(name));
+  search(ash, 'grove', 3); // The third bot is ignored.
+  assert.equal(ash.messages.at(-1).members.length, 3);
+  at(8000);
+  search(briar, 'frost');
+  assert.equal(ash.messages.at(-1).phase, 'searching');
+  at(25_000);
+  search(cinder, 'grove');
+  assert.equal(ash.messages.at(-1).remainingMs, 10_000);
+  at(32_000);
+  search(dusk, 'grove', 1);
+  assert.equal(ash.messages.at(-1).remainingMs, 3000);
+  search(fen, 'grove');
+  assert.equal(fen.messages.at(-1).phase, 'searching');
+  at(34_999);
+  assert.ok([ash, briar, cinder, dusk, fen].every((c) => c.messages.every((m) => m.t !== 'dstart')));
+  at(35_000);
+  const starts = [ash, cinder, dusk].map((c) => c.messages.find((m) => m.t === 'dstart'));
+  assert.ok(starts.every((m) => m?.dungeon === 'grove' && m.vessels.length === MAX_PARTY));
+  assert.equal(starts[0].vessels.filter((v) => v.bot).length, 3);
+  assert.ok(starts.every((m) => m.activity === starts[0].activity));
+  at(67_999);
+  assert.equal(briar.messages.at(-1).phase, 'searching');
+  at(68_000);
+  assert.deepEqual(briar.messages.at(-1), { t: 'dqSolo', dungeon: 'frost' });
+  assert.equal(fen.messages.at(-1).phase, 'searching');
+  at(92_000);
+  assert.deepEqual(fen.messages.at(-1), { t: 'dqSolo', dungeon: 'grove' });
+});
+
+test('Online Delve abandons cancelled or disconnected searches and keeps the original solo deadline', (t) => {
+  const { player, search, cancel, disconnect, at } = matchmaking(t);
+  const ash = player('Ash');
+  const otherTab = player('Other Ash', 'Ash');
+  const briar = player('Briar');
+  search(ash, 'grove');
+  search(otherTab, 'grove');
+  assert.equal(otherTab.messages.at(-1).phase, 'searching');
+  cancel(otherTab);
+  assert.equal(otherTab.messages.at(-1).phase, 'idle');
+  at(55_000);
+  search(briar, 'grove');
+  assert.equal(ash.messages.at(-1).phase, 'matched');
+  at(58_000);
+  disconnect(briar);
+  assert.equal(ash.messages.at(-1).remainingMs, 2000);
+  at(59_999);
+  assert.equal(ash.messages.at(-1).phase, 'searching');
+  at(60_000);
+  assert.deepEqual(ash.messages.at(-1), { t: 'dqSolo', dungeon: 'grove' });
+  at(70_000);
+  assert.ok([otherTab, briar].every((c) => c.messages.every((m) => m.t !== 'dqSolo' && m.t !== 'dstart')));
 });

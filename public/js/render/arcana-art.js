@@ -129,8 +129,8 @@ export function drawArcanaGround(A, ctx, w) {
       case 'stone':
       case 'meteor':
       case 'afterimage': {
-        // The red mark where it will land, tightening as the moment nears.
-        const c = a.kind === 'afterimage' ? col : BLOOD;
+        // The landing mark tightens as the moment nears.
+        const c = a.kind === 'meteor' ? BLOOD : col;
         ctx.save(); ctx.translate(a.x, a.y);
         ctx.fillStyle = alpha(c, 0.08 + 0.18 * k);
         ctx.beginPath(); ctx.arc(0, 0, a.r, 0, TAU); ctx.fill();

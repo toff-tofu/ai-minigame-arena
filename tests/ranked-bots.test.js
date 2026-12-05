@@ -80,8 +80,9 @@ test('players bring up to two bots into a delve, and the circle still holds six'
   assert.deepEqual(withBots.members.map((m) => [m.name, !!m.bot]), [['Ash', false], ['Helper', true], ['Second', true]], 'at most two bots each');
   b.send({ t: 'dpJoin', code: p.code });
   b.send({ t: 'dpBots', bots: [vessel('Bramble', 31), vessel('Thorn', 32)] });
-  await waitFor(a, 'dparty', (m) => m.members?.length === 6);
-  a.send({ t: 'dpStart' });
+  const { revision } = await waitFor(a, 'dparty', (m) => m.members?.length === 6);
+  a.send({ t: 'dpReady', ready: true, revision });
+  b.send({ t: 'dpReady', ready: true, revision });
   const start = await waitFor(b, 'dstart');
   assert.deepEqual(start.vessels.map((v) => v.name), ['Ash', 'Birch', 'Helper', 'Second', 'Bramble', 'Thorn'], 'players first, then their bots');
   assert.deepEqual(start.vessels.map((v) => v.bot), [false, false, true, true, true, true]);

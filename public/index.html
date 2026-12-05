@@ -299,6 +299,14 @@
           </div>
         </aside>
       </div>
+      <dialog class="card-delete frame" id="card-delete" aria-labelledby="card-delete-title" aria-describedby="card-delete-help">
+        <h2 class="ornate" id="card-delete-title">Delete card?</h2>
+        <p id="card-delete-help">Your vessel will lose everything it learned for this card.</p>
+        <form class="row card-delete-actions" method="dialog">
+          <button class="btn btn-quiet" value="cancel" autofocus>Cancel</button>
+          <button class="btn btn-danger" value="delete">Delete card</button>
+        </form>
+      </dialog>
     </section>
 
     <!-- FIGHT -->
@@ -431,6 +439,10 @@
       <div class="delve-lobby" id="dv-lobby">
         <section class="coven frame" aria-labelledby="dv-coven-title">
           <div class="panel-head"><h3 id="dv-coven-title">The circle</h3><span id="dv-code"></span></div>
+          <div class="seg mode-seg" id="dv-mode" role="group" aria-label="Delve mode">
+            <button type="button" data-mode="solo" class="on" aria-pressed="true">Solo Delve</button>
+            <button type="button" data-mode="online" aria-pressed="false">Online Delve</button>
+          </div>
           <div class="hexa">
             <svg class="hexa-lines" viewBox="0 0 200 200" aria-hidden="true">
               <circle cx="100" cy="100" r="96"/><circle cx="100" cy="100" r="88"/>

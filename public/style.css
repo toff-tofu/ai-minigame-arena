@@ -512,6 +512,19 @@ details > * + * { margin-top: 10px; }
 .slider output { text-align: right; font: 700 16px/1 var(--display); font-variant-numeric: tabular-nums; color: var(--bone); }
 
 .playbook { display: grid; gap: 10px; }
+.card-delete {
+  position: fixed;
+  width: min(400px, calc(100% - 28px));
+  padding: clamp(22px, 5vw, 30px);
+  border: 0;
+  background: radial-gradient(ellipse at top, var(--panel-2), var(--night));
+  color: var(--bone);
+  box-shadow: 0 22px 80px #100a16;
+}
+.card-delete::backdrop { background: rgba(15, 9, 20, 0.82); }
+.card-delete h2 { font-size: clamp(25px, 5vw, 34px); line-height: 1.05; margin-bottom: 12px; }
+.card-delete p { color: var(--bone-dim); }
+.card-delete-actions { justify-content: flex-end; margin-top: 20px; }
 .pcard {
   display: grid; grid-template-columns: auto 1fr auto; gap: 4px 10px; align-items: center; padding: 10px 12px;
   background: linear-gradient(#2a2033, #211929);
@@ -964,6 +977,8 @@ details > * + * { margin-top: 10px; }
 .delve-lobby .panel-head { margin: 0; }
 .coven { grid-column: 1; grid-row: 1 / 3; justify-items: center; text-align: center; }
 .coven .panel-head { width: 100%; }
+.coven .mode-seg { justify-content: center; }
+.coven .mode-seg button:disabled { opacity: 0.55; cursor: default; }
 .bestiary { grid-column: 3; grid-row: 1 / 3; }
 .doors { grid-column: 2; grid-row: 2; align-self: end; }
 
@@ -983,6 +998,7 @@ details > * + * { margin-top: 10px; }
 }
 .seat b { font: 700 15px/1.05 var(--display); max-width: 76px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 2px 0 var(--ink); }
 .seat small { font-size: 11px; color: var(--muted); line-height: 1; }
+.seat.ready small { color: var(--wisp); }
 .seat.you .seat-medal { box-shadow: inset 0 0 0 3px #1b1321, 0 0 0 2px var(--candle), 0 0 18px rgba(240, 178, 58, 0.45); }
 .seat.you b { color: var(--candle); }
 .seat.empty .seat-medal { background: rgba(20, 12, 26, 0.65); box-shadow: inset 0 0 0 1.5px var(--line-strong); }
@@ -1000,6 +1016,7 @@ details > * + * { margin-top: 10px; }
 }
 .hexa-core .seal-big { font: 900 clamp(18px, 1.7vw, 25px)/0.95 var(--display); white-space: nowrap; color: #fff2e4; text-shadow: 0 2px 0 rgba(60, 8, 20, 0.7); }
 .hexa-core .seal-small { font-size: 11.5px; font-weight: 700; color: #ffd8dc; }
+.hexa-core[aria-pressed="true"] { box-shadow: 0 0 0 3px #2a1018, 0 0 0 5px var(--wisp), 0 0 28px rgba(143, 227, 196, 0.35); }
 .hexa-core:hover { transform: scale(1.05); box-shadow: 0 0 0 3px #2a1018, 0 0 0 5px rgba(255, 180, 190, 0.85), 0 0 56px rgba(196, 38, 61, 0.6), inset 0 -8px 16px rgba(60, 8, 20, 0.5); }
 .hexa-core:disabled { cursor: default; filter: saturate(0.4) brightness(0.75); transform: none; }
 .stepper { display: flex; align-items: center; gap: 8px; }

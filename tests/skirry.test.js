@@ -659,10 +659,10 @@ test('a bot keeps its own name, shown under its owner\'s public username', { tim
 
   const circle = waitFor(player, 'dparty');
   send(player, { t: 'dpCreate', dungeon: 'grove' });
-  const seat = (await circle).members[0];
+  const { members: [seat], revision } = await circle;
   assert.deepEqual([seat.name, seat.owner], ['Private Hare', 'Moon Fern']);
   const descent = waitFor(player, 'dstart');
-  send(player, { t: 'dpStart' });
+  send(player, { t: 'dpReady', ready: true, revision });
   const first = (await descent).vessels[0];
   assert.deepEqual([first.name, first.owner], ['Private Hare', 'Moon Fern']);
 });

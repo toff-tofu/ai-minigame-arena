@@ -483,14 +483,8 @@ export class TrainScreen {
         toast(CARD_TARGETS.find((t) => t.id === c.target).line);
       });
       const edit = el('button', { type: 'button', class: 'link', text: 'Goals and rules', onclick: () => editProfile(i + 1) });
-      const remove = el('button', { type: 'button', class: 'link', text: 'Remove' });
-      remove.addEventListener('click', () => {
-        if (!confirm(`Remove ${c.name}? Whatever the mind learned for it is lost.`)) return;
-        removeCard(s, i);
-        this.praiseTab = 0;
-        this.refreshCardPractice();
-        this.buildPlaybook(); this.buildPraise(); this.app.save();
-      });
+      const remove = el('button', { type: 'button', class: 'link', text: 'Remove', 'aria-haspopup': 'dialog' });
+      remove.addEventListener('click', () => this.confirmCardDeletion(s, c));
       const rules = ruleText(c.rules);
       host.append(el('div', { class: 'pcard' },
         sig, name, el('span', { class: 'key', text: `${i + 1}` }),
@@ -502,6 +496,23 @@ export class TrainScreen {
     $('#card-add').disabled = s.cards.length >= MAX_CARDS;
   }
 
+  confirmCardDeletion(s, card) {
+    const dialog = $('#card-delete');
+    if (dialog.open) return;
+    $('#card-delete-title').textContent = `Delete ${card.name}?`;
+    dialog.returnValue = 'cancel';
+    dialog.showModal();
+    dialog.addEventListener('close', () => {
+      if (dialog.returnValue !== 'delete' || !this.active || this.s !== s) return;
+      const index = s.cards.indexOf(card);
+      if (index < 0) return;
+      removeCard(s, index);
+      this.praiseTab = 0;
+      this.refreshCardPractice();
+      this.buildPlaybook(); this.buildPraise(); this.app.save();
+      $('#card-add').focus();
+    }, { once: true });
+  }
 
   addCard() {
     const s = this.s;
@@ -1179,6 +1190,8 @@ export class TrainScreen {
   leave() {
     this.active = false;
     this.resumeOnShow = false;
+    const dialog = $('#card-delete');
+    if (dialog.open) dialog.close('cancel');
     this.trainer.stop();
   }
 
