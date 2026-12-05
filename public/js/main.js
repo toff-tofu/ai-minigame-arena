@@ -15,6 +15,7 @@ import { DraftScreen } from './ui/draft.js';
 import { TrainScreen } from './ui/train.js';
 import { FightScreen } from './ui/fight.js';
 import { DelveScreen } from './ui/delve.js';
+import { bindAutoCards } from './ui/auto-cards.js';
 import { $, $$, toast, fmt, initFolios } from './ui/widgets.js';
 
 const { session: account, progress } = await initAccount();
@@ -164,6 +165,7 @@ const phaseLinks = $$('.path a');
 if (account) {
   screens.fight = new FightScreen(app);
   screens.delve = new DelveScreen(app);
+  bindAutoCards(app, screens.fight, screens.delve);
   progress.connect(() => app.save(), () => app.active === 'draft' && !screens.delve.run && !screens.fight.match, () => {
     if (!applyLevel40()) return;
     app.refreshChip();

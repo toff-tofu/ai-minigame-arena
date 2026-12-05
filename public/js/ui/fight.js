@@ -92,10 +92,6 @@ export class FightScreen {
         this.renderInvite();
       });
     }
-    const autoPlay = $('#opt-autoplay');
-    autoPlay.checked = this.s.settings.autoPlay !== false;
-    autoPlay.addEventListener('change', () => this.setAutoPlay(autoPlay.checked));
-    $('#autoplay-toggle').addEventListener('click', () => this.setAutoPlay(this.s.settings.autoPlay === false));
     drawSealTicks($('#seal-ticks'));
     window.addEventListener('keydown', (e) => this.onKey(e));
     const ring = $('#ring');
@@ -127,16 +123,19 @@ export class FightScreen {
   onGroundClick(e) {
     if (!this.match || this.match.result || $('#match').hidden || this.matchMode === 'self') return;
     const at = this.groundAt(e);
-    this.holdAutoplay();
     if (this.targeting) {
       const card = this.targeting.card;
       this.stopTargeting();
+      this.holdAutoplay();
       this.command(card, at);
       return;
     }
     // Clicking the ground while a place card is active moves its marker.
     const cur = this.activeCard();
-    if (cur >= 0 && needsSpot(this.vessels[this.cs].cards[cur])) this.command(cur, at);
+    if (cur >= 0 && needsSpot(this.vessels[this.cs].cards[cur])) {
+      this.holdAutoplay();
+      this.command(cur, at);
+    }
   }
 
   startTargeting(card) {
@@ -160,16 +159,17 @@ export class FightScreen {
 
   // Picking a card yourself pauses auto cards, but only for the vessel it drives.
   holdAutoplay() {
-    if (this.cs === this.side) this.manualUntil = performance.now() + 8000;
+    if (this.cs !== this.side) return;
+    this.manualUntil = performance.now() + 8000;
+    this.paintAutoPlay();
   }
 
   // ---------------------------------------------------------------- auto cards
 
-  setAutoPlay(on) {
-    this.s.settings.autoPlay = on;
-    this.app.save(true);
-    $('#opt-autoplay').checked = on;
-    if (!on && this.matchMode === 'self' && !this.match.result) this.match.setCommand(1, -1);
+  syncAutoPlay() {
+    if (this.s.settings.autoPlay === false && this.matchMode === 'self' && this.match && !this.match.result) {
+      this.match.setCommand(1, -1);
+    }
     this.manualUntil = 0;
     this.paintAutoPlay();
   }
@@ -177,19 +177,26 @@ export class FightScreen {
   paintAutoPlay(note) {
     const b = $('#autoplay-toggle'), on = this.s.settings.autoPlay !== false;
     const self = this.matchMode === 'self';
+    const squad = this.own?.length > 1;
     b.setAttribute('aria-pressed', String(on));
-    b.querySelector('.autoplay-label').textContent = self ? 'Bot auto cards' : 'Auto cards';
+    b.querySelector('.autoplay-label').textContent = self ? 'Bot auto cards' : squad ? 'Lead auto cards' : 'Auto cards';
     b.querySelector('b').textContent = on ? 'on' : 'off';
     const held = on && performance.now() < (this.manualUntil || 0);
-    b.querySelector('small').textContent = !on ? (self ? 'Bot fights as usual' : 'You call the cards') : held ? 'Paused while you play' : note || 'It calls the cards';
-    b.title = self ? 'Let your bot choose from its strategy cards.' : 'When on, the vessel imagines each card a few seconds ahead and calls the best one. Picking a card yourself pauses it for 8 seconds.';
+    const offNote = self ? 'Bot uses Usual' : squad ? 'You call the lead’s cards' : 'You call your cards';
+    b.querySelector('small').textContent = !on ? offNote : held ? 'Paused while you play' : note || 'It calls the cards';
+    b.title = self ? 'Let your bot choose from its strategy cards.' : 'When on, your vessel chooses its strategy cards. Picking a card yourself pauses it for 8 seconds.';
+    if (squad) b.title += ' Squadmates can call their own cards.';
   }
 
   // Lets the vessel's own mind imagine each card a few seconds ahead and call the best one.
   autoplayTick(dt, now = performance.now()) {
     if (this.s.settings.autoPlay === false || !this.match || this.match.result || !this.pilot) return;
+    if (this.manualUntil) {
+      if (now < this.manualUntil) return;
+      this.manualUntil = 0;
+      this.paintAutoPlay();
+    }
     if (this.match.phase !== 'fight' && this.match.phase !== 'sudden') return;
-    if (now < (this.manualUntil || 0)) return;
     let src, ring = null;
     if (this.mode === 'local') { src = this.match.world; ring = src.ring; }
     else {
@@ -414,7 +421,7 @@ export class FightScreen {
     const circle = mode === 'ffa' ? n.ffa : null;
     seal.hidden = !!circle;
     seal.dataset.state = live ? 'fighting' : mode === 'self' ? 'idle' : searching ? 'searching' : n.state === 'offline' ? 'offline' : 'idle';
-    $('#gate-auto-label').textContent = mode === 'self' ? 'Auto cards: let your bot pick its cards' : 'Auto cards: let its mind pick the cards';
+    $('#gate-auto-label').textContent = mode === 'self' ? 'Auto cards for your bot' : isSquad(mode) ? 'Auto cards for your lead vessel' : 'Auto cards for your vessel';
     if (live) {
       big.textContent = 'Fighting';
       small.textContent = 'Your vessel is in the ring';
@@ -859,8 +866,7 @@ export class FightScreen {
     this.callout('');
     this.introBeats = [3, 2, 1];
     this.pilot = new Autopilot();
-    this.manualUntil = 0;
-    this.paintAutoPlay();
+    this.syncAutoPlay();
   }
 
   endMatchView() {
@@ -972,7 +978,7 @@ export class FightScreen {
       controls: this.selfControls.dialog.open ? this.selfControls.preFight : this.savedControls,
       coach: this.coach, pilotT: this.pilot.t,
       simulatedAt: battleTimestamp(this.battleTime),
-      manualFor: Math.max(0, this.manualUntil - this.battleTime), dismissed,
+      manualFor: this.manualUntil ? Math.max(0, this.manualUntil - this.battleTime) : 0, dismissed,
     };
   }
 
@@ -993,7 +999,8 @@ export class FightScreen {
     this.coach = saved.coach;
     this.pilot.t = saved.pilotT;
     this.battleTime = restoreBattleTime(saved.controls == null ? saved.simulatedAt : null);
-    this.manualUntil = this.battleTime + saved.manualFor;
+    this.manualUntil = saved.manualFor ? this.battleTime + saved.manualFor : 0;
+    this.paintAutoPlay();
     if (self && !match.result) {
       const active = this.app.active === 'fight';
       if (!active) this.savedControls = saved.controls;
@@ -1152,7 +1159,6 @@ export class FightScreen {
   pick(i, fromKey) {
     if (!this.match || this.match.result) return;
     this.holdAutoplay();
-    this.paintAutoPlay();
     const card = this.vessels[this.cs].cards?.[i];
     if (i >= 0 && needsSpot(card)) {
       if (fromKey && this.pointer) { this.stopTargeting(); this.command(i, this.pointer); return; }

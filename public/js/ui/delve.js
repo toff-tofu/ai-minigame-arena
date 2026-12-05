@@ -42,7 +42,6 @@ export class DelveScreen {
     this.mode = null;
     this.combatRoster = new CombatRoster();
     $('#dv-leave').addEventListener('click', () => { location.hash = '#draft'; });
-    $('#dv-auto').addEventListener('click', () => this.setAuto(this.s.settings.autoPlay === false));
     const cv = $('#dv-canvas');
     cv.addEventListener('pointermove', (e) => this.onPointer(e));
     cv.addEventListener('pointerleave', () => { this.pointer = null; this.arena.opts.ghostMark = null; });
@@ -443,7 +442,7 @@ export class DelveScreen {
     return {
       battle: captureBattle(this.run), id: this.battleId, study: captureCombatContext(this.combatContext),
       pilotT: this.pilotT, simulatedAt: battleTimestamp(this.battleTime),
-      manualFor: Math.max(0, this.manualUntil - this.battleTime), dismissed,
+      manualFor: this.manualUntil ? Math.max(0, this.manualUntil - this.battleTime) : 0, dismissed,
     };
   }
 
@@ -459,7 +458,8 @@ export class DelveScreen {
     this.arena.fade = 0;
     this.pilotT = saved.pilotT;
     this.battleTime = restoreBattleTime(saved.simulatedAt);
-    this.manualUntil = this.battleTime + saved.manualFor;
+    this.manualUntil = saved.manualFor ? this.battleTime + saved.manualFor : 0;
+    this.paintAuto();
     if (run.boss) this.bossIntro({ who: run.boss.side, boss: run.plan.boss }, false);
     if (run.result) this.finishRun(run.result, run.experience.lessonsFor(this.side), 0);
   }
@@ -501,7 +501,6 @@ export class DelveScreen {
     this.resultShown = false;
     this.combatLearned = false;
     this.lastXp = 0;
-    this.manualUntil = 0;
     this.pilotT = 1;
     $('#dv-lobby').hidden = true;
     $('#dv-run').hidden = false;
@@ -512,7 +511,7 @@ export class DelveScreen {
     this.arena.resize();
     this.buildParty();
     this.buildCommands();
-    this.paintAuto();
+    this.syncAutoPlay();
     this.arena.opts.cardNames = this.vessels.map((v) => (v.cards || []).map((c) => c.name));
     this.arena.opts.cardSigils = this.vessels.map((v) => (v.cards || []).map((c) => c.sigil));
     if (this.app.active === 'delve' && !this.replayingResult) play('begin');
@@ -856,9 +855,7 @@ export class DelveScreen {
     }
   }
 
-  setAuto(on) {
-    this.s.settings.autoPlay = on;
-    this.app.save(true);
+  syncAutoPlay() {
     this.manualUntil = 0;
     this.paintAuto();
   }
@@ -868,19 +865,23 @@ export class DelveScreen {
     b.setAttribute('aria-pressed', String(on));
     b.querySelector('b').textContent = on ? 'on' : 'off';
     const held = on && performance.now() < (this.manualUntil || 0);
-    b.querySelector('small').textContent = !on ? 'You call the cards' : held ? 'Paused while you play' : note || 'It calls the cards';
+    b.querySelector('small').textContent = !on ? 'You call your cards' : held ? 'Paused while you play' : note || 'It calls the cards';
   }
 
   // Auto cards (yours, if on) and the house rivals' cards in a local run.
   autoTick(dt, now = performance.now()) {
     if (!this.run || this.result) return;
+    if (this.manualUntil && now >= this.manualUntil) {
+      this.manualUntil = 0;
+      this.paintAuto();
+    }
     const w = this.mode === 'local' ? this.run.world : this.view;
     const phase = this.mode === 'local' ? this.run.phase : this.view.phase;
     if (phase !== 'fight') return;
     this.pilotT -= dt;
     if (this.pilotT > 0) return;
     this.pilotT = 1.5;
-    if (this.s.settings.autoPlay !== false && now > (this.manualUntil || 0)) {
+    if (this.s.settings.autoPlay !== false && !this.manualUntil) {
       const d = dungeonCardPick(w, this.side, this.vessels[this.side]);
       if (d) { this.command(d.card); this.paintAuto(`Called ${this.vessels[this.side].cards[d.card]?.name ?? USUAL_CARD.name}`); }
     }
@@ -910,10 +911,12 @@ export class DelveScreen {
   onGroundClick(e) {
     if (!this.run || this.result || $('#dv-run').hidden) return;
     const at = this.groundAt(e);
+    const card = this.targeting?.card ?? this.activeCard();
+    if (card < 0 || !needsSpot(this.vessels[this.side].cards[card])) return;
+    this.stopTargeting();
     this.manualUntil = performance.now() + 8000;
-    if (this.targeting) { const c = this.targeting.card; this.stopTargeting(); this.command(c, at); return; }
-    const cur = this.activeCard();
-    if (cur >= 0 && needsSpot(this.vessels[this.side].cards[cur])) this.command(cur, at);
+    this.paintAuto();
+    this.command(card, at);
   }
   onKey(e) {
     if (this.app.active !== 'delve' || !this.run || $('#dv-run').hidden || e.target.tagName === 'INPUT') return;
