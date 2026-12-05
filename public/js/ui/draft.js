@@ -239,8 +239,9 @@ export class DraftScreen {
     if (rounds) experience.push(`${fmt(rounds)} training ${rounds === 1 ? 'round' : 'rounds'}`);
     if (combat) experience.push(`${fmt(combat)} combat ${combat === 1 ? 'lesson' : 'lessons'}`);
     let mind = experience.length ? `Its mind has learned through ${experience.join(' and ')}.` : 'Its mind is fresh. It can learn in training and combat.';
-    const changedWeapon = tw.weapon && tw.weapon !== lo.weapon;
-    const changedSpell = tw.spell && tw.spell !== lo.spell;
+    // A save can name an item that has since been removed from the game.
+    const changedWeapon = WEAPONS[tw.weapon] && tw.weapon !== lo.weapon;
+    const changedSpell = SPELLS[tw.spell] && tw.spell !== lo.spell;
     if (experience.length && (changedWeapon || changedSpell)) {
       const what = [changedWeapon && `the ${WEAPONS[tw.weapon].name.toLowerCase()}`, changedSpell && `${SPELLS[tw.spell].name.toLowerCase()}`].filter(Boolean).join(' and ');
       mind += ` It learned with ${what}, so it will need practice with the new choice.`;
