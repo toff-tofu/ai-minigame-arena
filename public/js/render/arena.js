@@ -1065,9 +1065,9 @@ export class Arena {
     const top = corners.map(([x, y]) => P(x, y, h));
     const bot = corners.map(([x, y]) => P(x, y, 0));
     const ol = Math.max(1.2, this.cam.zoom * 1.6);
-    // Tomb doors and bastion walls (abyss kit) are told apart by their id range.
-    const door = wl.door || (wl.id >= 2e7 && wl.id < 3e7), fort = wl.fort || wl.id >= 3e7;
-    const faces = door ? ['#5e5866', '#6e6878', '#8a8494'] : fort ? ['#6a5a4a', '#7a6a58', '#9a8a74'] : ['#655d70', '#746c80', '#a49bad'];
+    // Tomb doors (abyss kit) are told apart by their id range.
+    const door = wl.door || (wl.id >= 2e7 && wl.id < 3e7);
+    const faces = door ? ['#5e5866', '#6e6878', '#8a8494'] : ['#655d70', '#746c80', '#a49bad'];
     ctx.lineJoin = 'round';
     ctx.strokeStyle = INK;
     ctx.lineWidth = ol;

@@ -46,7 +46,7 @@ const SIGNS = {
   bonesaw: 'sawBite', gaff: 'gaffKick', thurible: 'emberFlare', starsling: 'starLand', wardrum: 'drumBeat', trident: 'rodStrike', scorpion: 'toxBurst',
   sunglaive: 'sunPark', tombdoor: 'doorKick', moonchain: 'moonBind', nightmaul: 'leapLand', hexlantern: 'hexClose', bonebow: 'arrowHit', twinmoon: 'eclipse',
   graveanchor: 'heave', estoc: 'guardUp', widow: 'webSpin', briar: 'briarBurst', morningstar: 'fling', prism: 'prismRays', frogjar: 'frogLand', tarpot: 'tarBurst', antnest: 'antBite',
-  sunbeam: 'sunbeam', rootburst: 'uplift', bastion: 'topple', comet: 'cometHit', swarm: 'swarmOut', chainsnare: 'snareLay', sanctuary: 'sanctRise', glacier: 'glacier',
+  sunbeam: 'sunbeam', rootburst: 'uplift', comet: 'cometHit', swarm: 'swarmOut', chainsnare: 'snareLay', sanctuary: 'sanctRise', glacier: 'glacier',
   shadowswap: 'shadeSwap', idol: 'idolRise', silence: 'deadAir', blackhole: 'holeClose', timeloop: 'loopSwing', starburst: 'constellation', bloodtie: 'tie',
   bramble: 'brambleStart', oath: 'oathSworn', phase: 'riftSnap', starfall: 'starImpact', tempest: 'caught',
 };

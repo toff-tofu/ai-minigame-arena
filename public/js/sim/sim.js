@@ -12,7 +12,7 @@ import {
 import { incomingMul, outgoingMul, afterDamage, onKnockout, cloakTick, spellCostOf, castReady } from './cloaks.js';
 import { delveDamageMul, delveOnHit, delveOnKnockout, delveRegen } from './delve-effects.js';
 import { fieldNorm, fieldPillarsCut, updateField, fieldFor } from './field.js';
-import { abyssIntercept, abyssKbMul, abyssWallFall, abyssAfterCast, abyssAct } from './abyss.js';
+import { abyssIntercept, abyssKbMul, abyssAfterCast, abyssAct } from './abyss.js';
 
 const TAU = Math.PI * 2;
 // Swinging slows a vessel down: a little more during the swing itself, and
@@ -692,7 +692,6 @@ function hazards(world) {
     w.t += DT;
     if (w.t >= w.life) {
       world.walls.splice(i, 1);
-      abyssWallFall(world, w);
       emit(world, { type: 'wallFall', x: (w.x1 + w.x2) / 2, y: (w.y1 + w.y2) / 2, id: w.id });
     }
   }

@@ -572,10 +572,6 @@ Object.assign(SPELLS, {
     name: 'Rootburst', blurb: 'A root burrows under the ground toward the nearest foe, cracking the earth as it goes. Walls cannot stop it. Under the foe it bursts up and throws them off their feet.',
     cost: 40, windup: 0.2, recover: 0.2, cd: 0.9, speed: 330, turn: 2.2, life: 2.3, dmg: 18, stun: 0.7, r: 30,
   },
-  bastion: {
-    name: 'Bastion', blurb: 'Raises a little square fort of stone around itself. When the fort\'s time is up its four walls topple outward, crushing anyone standing beside them.',
-    cost: 44, windup: 0.26, recover: 0.2, cd: 1.6, half: 72, len: 118, thick: 20, life: 3.2, fall: 92, dmg: 20,
-  },
   comet: {
     name: 'Comet', blurb: 'A comet circles you twice, cutting anyone it brushes, then flies off the way you face.',
     cost: 38, windup: 0.16, recover: 0.16, cd: 1, orbit: 62, spin: 9, circle: 1.3, speed: 900, fly: 0.55, dmg: 6, hit: 14,
@@ -799,7 +795,6 @@ export const UNLOCKS = [
   { level: 101, items: [['spell', 'rootburst']] },
   { level: 103, items: [['weapon', 'thurible']] },
   { level: 105, items: [['cloak', 'bloodmoon']] },
-  { level: 107, items: [['spell', 'bastion']] },
   { level: 108, items: [['weapon', 'starsling']] },
   { level: 110, items: [['cloak', 'tempestc']] },
   { level: 112, items: [['spell', 'comet']] },

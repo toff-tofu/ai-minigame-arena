@@ -6,7 +6,7 @@
 export const ABYSS_WEAPON_KINDS = ['saw', 'hook', 'kick', 'ember', 'emberFlare', 'star', 'shard', 'drum', 'rod', 'rodZap', 'rodStrike', 'sting', 'toxin',
   'sunCut', 'door', 'crush', 'leap', 'hex', 'bonearrow', 'twin', 'eclipse', 'anchorDrag', 'heave', 'riposte', 'thornshot', 'boulder', 'ray', 'frog', 'zap', 'tar', 'ant'];
 export const ABYSS_TICK_KINDS = ['saw', 'ember', 'sunray', 'swarm', 'sanct', 'tie', 'thicket'];
-export const ABYSS_SPELL_KINDS = ['sunray', 'uplift', 'topple', 'comet', 'swarm', 'snare', 'iceburst', 'shade', 'gaze', 'shardspit', 'loopcut',
+export const ABYSS_SPELL_KINDS = ['sunray', 'uplift', 'comet', 'swarm', 'snare', 'iceburst', 'shade', 'gaze', 'shardspit', 'loopcut',
   'constellation', 'thicket', 'oath', 'rift', 'fallstar', 'twister', 'tie'];
 // Moving things with a heading and a speed (a.spd): gales turn them, magnets
 // bend them, black holes swallow them.

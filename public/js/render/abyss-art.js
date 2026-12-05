@@ -405,17 +405,6 @@ export const ABYSS_SPELL_ICONS = {
     for (const [x, y] of [[-6, 22], [16, 24], [20, 18]]) ink(ctx, ellipsePath(x, y, 3, 2), '#6a6374', 2);
     glow(ctx, 10, 20, 14, color, 0.4);
   },
-  bastion(ctx, color) {
-    // A little square fort of stone seen from above, its walls leaning out.
-    const walls = [poly([[-18, -20], [18, -20], [14, -12], [-14, -12]]), poly([[18, -20], [18, 20], [12, 16], [12, -16]]), poly([[18, 20], [-18, 20], [-14, 12], [14, 12]]), poly([[-18, 20], [-18, -20], [-12, -16], [-12, 16]])];
-    walls.forEach((w, i) => ink(ctx, w, i % 2 ? '#7a7484' : '#8a8494', 2.6));
-    for (const [x, y, a] of [[0, -26, -Math.PI / 2], [26, 0, 0], [0, 26, Math.PI / 2], [-26, 0, Math.PI]]) {
-      ctx.save(); ctx.translate(x, y); ctx.rotate(a);
-      line(ctx, [[-4, -3], [2, 0], [-4, 3]], alpha(color, 0.9), 1.6);
-      ctx.restore();
-    }
-    dot(ctx, 0, 0, 4, alpha(color, 0.6)); glow(ctx, 0, 0, 12, color, 0.4);
-  },
   comet(ctx, color) {
     // A comet circling its caster twice before it flies off.
     ctx.strokeStyle = alpha(color, 0.6); ctx.lineWidth = 1.6; ctx.setLineDash([4, 4]);
@@ -1484,7 +1473,6 @@ export function drawAbyssTelegraph(A, ctx, f, k, col) {
   switch (kind) {
     case 'sunbeam': dashed(() => { ctx.moveTo(f.x + ax * 22, f.y + ay * 22); ctx.lineTo(f.x + ax * sp.length, f.y + ay * sp.length); }, SUN, 2 + 10 * k); return true;
     case 'rootburst': dashed(() => circ(f.x + ax * 30, f.y + ay * 30, 16), '#8a6a4a'); return true;
-    case 'bastion': dashed(() => { for (let i = 0; i < 4; i++) { const g = f.aim + i * Math.PI / 2, nx = Math.cos(g), ny = Math.sin(g); const cx = f.x + nx * sp.half, cy = f.y + ny * sp.half; ctx.moveTo(cx + ny * sp.len / 2, cy - nx * sp.len / 2); ctx.lineTo(cx - ny * sp.len / 2, cy + nx * sp.len / 2); } }); return true;
     case 'comet': dashed(() => circ(f.x, f.y, sp.orbit)); return true;
     case 'swarm': dashed(() => circ(f.x + ax * 80, f.y + ay * 80, sp.r)); return true;
     case 'chainsnare': dashed(() => { const cx = f.x + ax * sp.ahead, cy = f.y + ay * sp.ahead; ctx.moveTo(cx + px * sp.len / 2, cy + py * sp.len / 2); ctx.lineTo(cx - px * sp.len / 2, cy - py * sp.len / 2); }, '#a8a0b4', 3); return true;
@@ -1597,11 +1585,6 @@ export function abyssEvent(A, e, snd, pan, shk) {
     case 'starImpact': fx.ring(e.x, e.y, 6, e.r + 8, 0.25, '#fff0b0', 4); fx.sparks(e.x, e.y, 10, 0, -1, 8, '#fff0b0', 300); fx.shake(0.12 * shk); snd('bloom', { pan }); return true;
     case 'twisterOut': snd('dash', { pan }); return true;
     case 'caught': fx.label(e.x, e.y, 'Caught', '#d8e8f0'); return true;
-    case 'topple': {
-      const mx = (e.x1 + e.x2) / 2 + e.nx * e.fall * 0.5, my = (e.y1 + e.y2) / 2 + e.ny * e.fall * 0.5;
-      fx.chunks(mx, my, 14); fx.dust(mx, my, 12, 60, '#8f8a7c', 12); fx.shake(0.35 * shk); snd('wallFall', { pan });
-      return true;
-    }
     case 'manaShield': fx.ring(e.x, e.y, 10, 36, 0.2, '#7ad8ff', 3); return true;
     case 'moonRise': if (A.world?.fighters?.[0]) fx.label(A.cam.x, A.cam.y, 'The blood moon rises', BLOOD); snd('mark', {}); return true;
     case 'moonSet': return true;

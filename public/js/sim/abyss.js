@@ -1,4 +1,4 @@
-// The abyss kit (levels 92 to 200): twenty-three weapons, twenty spells and
+// The abyss kit (levels 92 to 200): twenty-three weapons, nineteen spells and
 // twenty cloaks, each with a rule of its own. Their numbers live in
 // constants.js; this file is where they act. Like arcana.js, everything is
 // plain data in world.arcana plus plain numbers on fighters, so worlds stay
@@ -472,20 +472,6 @@ export const ABYSS_SPELL = {
     addArc(world, { kind: 'burrow', owner: f.side, team: f.team, x: f.x + Math.cos(f.aim) * 30, y: f.y + Math.sin(f.aim) * 30, ang: f.aim, life: sp.life, spd: sp.speed, r: sp.r, danger: sp.r });
     emit(world, { type: 'burrowStart', who: f.side, x: f.x, y: f.y });
   },
-  bastion(world, f, sp) {
-    for (let k = 0; k < 4; k++) {
-      const g = f.aim + k * Math.PI / 2, nx = Math.cos(g), ny = Math.sin(g);
-      const cx = f.x + nx * sp.half, cy = f.y + ny * sp.half, px = -ny * sp.len / 2, py = nx * sp.len / 2;
-      const wall = { owner: f.side, fort: true, nx, ny, x1: cx - px, y1: cy - py, x2: cx + px, y2: cy + py, len: sp.len, thick: sp.thick, t: 0, life: sp.life, id: 3e7 + world.tick * 8 + f.side * 4 + k };
-      world.walls.push(wall);
-      emit(world, { type: 'wallRise', who: f.side, x: cx, y: cy, id: wall.id });
-      for (const o of enemies(world, f)) {
-        if (!alive(o)) continue;
-        closestOnSegment(o.x, o.y, wall.x1, wall.y1, wall.x2, wall.y2, seg);
-        if (hyp(o.x - seg.x, o.y - seg.y) < sp.thick / 2 + rad(o)) sendTo(o, o.x + nx * 60, o.y + ny * 60);
-      }
-    }
-  },
   comet(world, f, sp) {
     for (const o of mineArc(world, f, 'comet')) dropArc(world, o);
     addArc(world, { kind: 'comet', owner: f.side, team: f.team, x: f.x + Math.cos(f.aim) * sp.orbit, y: f.y + Math.sin(f.aim) * sp.orbit, ang: f.aim, oa: f.aim, back: 0, life: sp.circle, cd: {}, spd: sp.speed, danger: 18 });
@@ -599,7 +585,6 @@ export function abyssCastWouldLand(world, f, o, kind, sp) {
   switch (kind) {
     case 'sunbeam': return d < sp.length && off < 0.35;
     case 'rootburst': return d < sp.speed * sp.life * 0.8;
-    case 'bastion': return d < 200;
     case 'comet': return d < 360 && off < 0.6;
     case 'swarm': return d < 320 && off < 0.6;
     case 'chainsnare': return d > 60 && d < sp.ahead + 160 && off < 0.6;
@@ -1415,22 +1400,6 @@ export function abyssArcDone(world, a) {
   if (a.kind === 'trident') src.rodOut = false;
   if (a.kind === 'leap') src.air = false;
   if (a.kind === 'twister') for (const o of world.fighters) if (o.spinBy === a.id) fling(world, src, o, spellOf(src, 'tempest'));
-}
-
-// Wall hook: the bastion's walls topple outward when their time is up.
-export function abyssWallFall(world, w) {
-  if (!w.fort) return;
-  const src = world.fighters[w.owner];
-  if (!src) return;
-  const sp = spellOf(src, 'bastion');
-  emit(world, { type: 'topple', who: w.owner, x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2, nx: w.nx, ny: w.ny, fall: sp.fall });
-  const cx = (w.x1 + w.x2) / 2, cy = (w.y1 + w.y2) / 2, ux = (w.x2 - w.x1) / w.len, uy = (w.y2 - w.y1) / w.len;
-  for (const o of enemies(world, src)) {
-    if (!alive(o)) continue;
-    const rx = o.x - cx, ry = o.y - cy, along = rx * w.nx + ry * w.ny, lat = rx * ux + ry * uy;
-    if (along < -rad(o) || along > sp.fall + rad(o) || Math.abs(lat) > w.len / 2 + rad(o)) continue;
-    spellHit(world, src, o, sp.dmg, w.nx, w.ny, 300, 0.4, 'topple');
-  }
 }
 
 // ---------------------------------------------------------------- damage
