@@ -159,21 +159,44 @@
     <!-- TRAIN -->
     <section class="screen" id="screen-train" data-screen="train" hidden>
       <div class="train">
-        <div class="train-main">
-          <div class="sandbox">
-            <canvas id="sandbox" aria-label="Live training bout"></canvas>
-            <div class="sandbox-top">
-              <div class="bout-tag" id="bout-tag">Waiting for the first round</div>
-              <div class="seg" role="group" aria-label="Viewing speed">
-                <button type="button" data-speed="0.5">Slow</button>
-                <button type="button" data-speed="1" class="on">Real time</button>
-                <button type="button" data-speed="3">Fast</button>
-              </div>
+        <section class="train-controls" aria-label="Training controls">
+          <div class="run frame">
+            <button class="btn btn-primary btn-big" id="train-toggle" type="button">Start training</button>
+            <div class="run-stats">
+              <div><strong id="stat-rounds">0</strong><span>rounds</span></div>
+              <div><strong id="stat-rate">0</strong><span>rounds a second</span></div>
+              <div><strong id="stat-bouts">0</strong><span>bouts tried</span></div>
             </div>
-            <div class="sandbox-empty" id="sandbox-hint">
-              <p>Click Start training to watch your vessel spar here.</p>
+            <div class="seg seg-wide" role="group" aria-label="Training pace">
+              <button type="button" data-pace="watch" title="Uses one core and pauses between rounds so you can follow each bout">One at a time</button>
+              <button type="button" data-pace="steady" class="on" title="Uses two cores, leaving the rest of the computer free">Steady</button>
+              <button type="button" data-pace="full" title="Uses every core but one; fastest, and the fans may notice">Flat out</button>
+            </div>
+            <div class="run-cards">
+              <h3 id="training-cards-title">Cards to train</h3>
+              <div class="cards cards-small" id="training-cards" role="group" aria-labelledby="training-cards-title"></div>
             </div>
           </div>
+
+          <div class="advice" id="advice" aria-live="polite"></div>
+        </section>
+
+        <div class="sandbox">
+          <canvas id="sandbox" aria-label="Live training bout"></canvas>
+          <div class="sandbox-top">
+            <div class="bout-tag" id="bout-tag">Waiting for the first round</div>
+            <div class="seg" role="group" aria-label="Viewing speed">
+              <button type="button" data-speed="0.5">Slow</button>
+              <button type="button" data-speed="1" class="on">Real time</button>
+              <button type="button" data-speed="3">Fast</button>
+            </div>
+          </div>
+          <div class="sandbox-empty" id="sandbox-hint">
+            <p>Click Start training to watch your vessel spar here.</p>
+          </div>
+        </div>
+
+        <div class="train-views">
           <div class="tabs" role="tablist" aria-label="Training views">
             <button role="tab" aria-selected="true" data-tab="progress">Progress</button>
             <button role="tab" aria-selected="false" data-tab="mind">Mind</button>
@@ -237,35 +260,14 @@
           </div>
         </div>
 
-        <aside class="train-side">
-          <div class="run frame">
-            <button class="btn btn-primary btn-big" id="train-toggle" type="button">Start training</button>
-            <div class="run-stats">
-              <div><strong id="stat-rounds">0</strong><span>rounds</span></div>
-              <div><strong id="stat-rate">0</strong><span>rounds a second</span></div>
-              <div><strong id="stat-bouts">0</strong><span>bouts tried</span></div>
-            </div>
-            <div class="seg seg-wide" role="group" aria-label="Training pace">
-              <button type="button" data-pace="watch" title="Uses one core and pauses between rounds so you can follow each bout">One at a time</button>
-              <button type="button" data-pace="steady" class="on" title="Uses two cores, leaving the rest of the computer free">Steady</button>
-              <button type="button" data-pace="full" title="Uses every core but one; fastest, and the fans may notice">Flat out</button>
-            </div>
-            <div class="run-cards">
-              <h3 id="training-cards-title">Cards to train</h3>
-              <div class="cards cards-small" id="training-cards" role="group" aria-labelledby="training-cards-title"></div>
-            </div>
-          </div>
-
-          <div class="advice" id="advice" aria-live="polite"></div>
-
-          <div class="train-folio frame folio" data-folio="train" data-start="spar">
-            <div class="folio-tabs" role="tablist" aria-label="Training settings">
+        <aside class="train-folio frame folio" aria-label="Training settings" data-folio="train" data-start="spar">
+          <div class="folio-tabs" role="tablist" aria-label="Training settings">
             <button type="button" role="tab" data-page="spar"><span>Spar</span></button>
             <button type="button" role="tab" data-page="goals"><span>Goals</span></button>
             <button type="button" role="tab" data-page="playbook"><span>Cards</span></button>
             <button type="button" role="tab" data-page="shape"><span>Mind</span></button>
             <button type="button" role="tab" data-page="learn"><span>Learn</span></button>
-            </div>
+          </div>
           <section class="folio-page" data-page="spar" aria-label="Sparring partners">
             <div class="train-setup">
               <span class="setup-label" id="team-size-label">Bout size</span>
@@ -307,7 +309,6 @@
               <button class="btn btn-danger" id="mind-reset" type="button">Start a new mind</button>
             </div>
           </section>
-          </div>
         </aside>
       </div>
       <dialog class="card-delete frame" id="card-delete" aria-labelledby="card-delete-title" aria-describedby="card-delete-help">

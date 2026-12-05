@@ -374,10 +374,21 @@ input[type='checkbox']:checked {
 
 /* ------------------------------------------------------------ train */
 
-.train { display: grid; grid-template-columns: minmax(0, 1fr) minmax(330px, 380px); height: calc(100dvh - var(--top)); overflow: hidden; }
-/* On wide screens the page never scrolls: the sidebar and the tab panels scroll on their own. */
-.train-main { display: grid; grid-template-rows: minmax(220px, 1fr) auto clamp(260px, 42dvh, 460px); min-width: 0; min-height: 0; }
-.sandbox { position: relative; min-height: 0; }
+.train {
+  display: grid;
+  grid-template-areas: 'controls arena settings' 'views views settings';
+  grid-template-columns: clamp(280px, 23vw, 352px) minmax(0, 1fr) clamp(330px, 25vw, 420px);
+  grid-template-rows: minmax(330px, 5fr) minmax(220px, 6fr);
+  gap: 8px; padding: 10px;
+  height: calc(100dvh - var(--top)); min-height: 578px;
+}
+.train-controls {
+  grid-area: controls; min-width: 0; min-height: 0;
+  display: grid; align-content: start; gap: 8px;
+  overflow-y: auto; overscroll-behavior: contain;
+}
+.train-views { grid-area: views; display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
+.sandbox { grid-area: arena; position: relative; min-width: 0; min-height: 0; overflow: hidden; }
 .sandbox canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .sandbox-top { position: absolute; left: 16px; right: 16px; top: 14px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; pointer-events: none; }
 .sandbox-top > * { pointer-events: auto; }
@@ -406,7 +417,7 @@ input[type='checkbox']:checked {
   clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 7px), 0 100%);
   box-shadow: inset 0 2px 0 var(--wisp);
 }
-.tab-panels { background: linear-gradient(#211929, #1c1523); min-width: 0; min-height: 0; margin: 0 10px 10px; container-type: inline-size; overflow: hidden; }
+.tab-panels { background: linear-gradient(#211929, #1c1523); min-width: 0; min-height: 0; container-type: inline-size; overflow: hidden; }
 .tab-panel { height: 100%; padding: 16px 20px; overflow: auto; overscroll-behavior: contain; }
 .progress-grid { display: grid; grid-template-columns: minmax(195px, 0.9fr) minmax(0, 1.3fr) minmax(0, 1.1fr); gap: 20px; }
 .panel-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; }
@@ -477,12 +488,7 @@ input[type='checkbox']:checked {
 .obey-line.bad b { color: #ef8a99; }
 .obey-empty { color: var(--muted); font-size: 14px; max-width: 70ch; }
 
-.train-side {
-  min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 14px 16px 30px; display: grid; align-content: start; gap: 4px;
-  background: linear-gradient(90deg, #170f1c, #1b1321 30px);
-  border-left: 1px solid var(--line-strong);
-}
-.run { display: grid; gap: 12px; padding: 22px 20px 20px; margin-bottom: 6px; background: linear-gradient(#271d30, #1f1727); }
+.run { display: grid; gap: 10px; padding: 16px 16px 14px; background: linear-gradient(#271d30, #1f1727); }
 .run-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; text-align: center; }
 .run-stats strong { display: block; font: 700 28px/1 var(--display); font-variant-numeric: tabular-nums; color: var(--wisp); text-shadow: 0 0 14px rgba(143, 227, 196, 0.35); }
 .run-stats span { font-size: 12px; color: var(--muted); }
@@ -848,15 +854,27 @@ details > * + * { margin-top: 10px; }
   .lobby > .practice { grid-row: auto; }
   .path small { display: none; }
 }
-/* Below this the Train sidebar stacks under the sandbox and the page scrolls. */
-@media (max-width: 860px) {
-  .train { grid-template-columns: minmax(0, 1fr); height: auto; overflow: visible; }
-  .train-main { grid-template-rows: clamp(280px, 58dvh, 540px) auto auto; }
+@media (max-width: 1000px) {
+  .train {
+    grid-template-areas: 'controls arena' 'views views' 'settings settings';
+    grid-template-columns: 280px minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    height: auto; min-height: 0;
+  }
+  .train-controls { overflow: visible; }
+  .sandbox { min-height: clamp(240px, 43dvh, 360px); }
   .tab-panels { min-height: 280px; overflow: visible; }
   .tab-panel { height: auto; overflow: visible; }
   .reflex-wrap:has(.reflex-scroll) { height: auto; }
   .reflex-scroll { max-height: min(66vh, 640px); }
-  .train-side { overflow: visible; border-left: 0; border-top: 1px solid var(--line-strong); }
+}
+@media (max-width: 640px) {
+  .train {
+    grid-template-areas: 'controls' 'arena' 'views' 'settings';
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+  }
+  .train-folio .folio-tabs [role='tab'] { padding-inline: 3px; }
 }
 @media (max-width: 720px) {
   :root { --top: 58px; }
@@ -1311,12 +1329,12 @@ details > * + * { margin-top: 10px; }
 .draft-sidebar .look-row { gap: 4px; }
 .pick-group { gap: 10px; align-content: start; }
 
-/* Train: a pinned run panel, then the settings folio filling the rest. */
+/* Train: the settings folio spans the arena and training views. */
 .train-setup { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; align-items: center; }
 .setup-label { font-size: 13px; color: var(--muted); }
 .train-setup .seg button { padding: 5px 6px; }
 .seg button.locked { opacity: 0.5; }
-.train-folio { padding: 14px 14px 10px; background: linear-gradient(#211929, #1b1422); }
+.train-folio { grid-area: settings; min-width: 0; padding: 14px 14px 10px; background: linear-gradient(#211929, #1b1422); }
 .train-folio .folio-tabs [role='tab'] span { font-size: 16px; }
 .train-folio > .folio-page { display: grid; align-content: start; gap: 10px; padding: 0 2px 8px; }
 
@@ -1341,11 +1359,7 @@ details > * + * { margin-top: 10px; }
   .lobby .party { padding: 16px 20px; }
   .party-slot.empty { min-height: 92px; }
 }
-@media (min-width: 861px) {
-  .train-side { overflow: hidden; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }
-  .run { margin: 0; padding: 16px 16px 14px; gap: 10px; flex: none; }
-  .advice { flex: none; }
-  .train-folio { flex: 1; min-height: 0; }
+@media (width > 1000px) {
   .train-folio > .folio-page { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 }
 @media (max-width: 1100px) {
