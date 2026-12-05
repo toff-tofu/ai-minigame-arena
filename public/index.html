@@ -159,8 +159,8 @@
     <!-- TRAIN -->
     <section class="screen" id="screen-train" data-screen="train" hidden>
       <div class="train">
-        <section class="train-controls" aria-label="Training controls">
-          <div class="run frame">
+        <section class="train-controls frame" aria-label="Training controls">
+          <div class="run">
             <button class="btn btn-primary btn-big" id="train-toggle" type="button">Start training</button>
             <div class="run-stats">
               <div><strong id="stat-rounds">0</strong><span>rounds</span></div>
@@ -176,9 +176,8 @@
               <h3 id="training-cards-title">Cards to train</h3>
               <div class="cards cards-small" id="training-cards" role="group" aria-labelledby="training-cards-title"></div>
             </div>
+            <div class="advice" id="advice" aria-live="polite"></div>
           </div>
-
-          <div class="advice" id="advice" aria-live="polite"></div>
         </section>
 
         <div class="sandbox">
@@ -298,7 +297,10 @@
             <div class="cards cards-small" id="shapes" role="radiogroup" aria-label="Mind shape"></div>
             <div class="seg seg-wide shape-sizes" id="shape-sizes" role="group" aria-label="Mind size"></div>
             <div class="shape-info" id="shape-info" aria-live="polite"></div>
-            <button class="btn btn-quiet" id="shape-apply" type="button">In use</button>
+            <div class="row">
+              <button class="btn btn-quiet" id="shape-apply" type="button">In use</button>
+              <button class="btn btn-danger" id="mind-reset" type="button">Start a new mind</button>
+            </div>
           </section>
 
           <section class="folio-page" data-page="learn" aria-label="How it learns">
@@ -306,7 +308,6 @@
             <div class="sliders" id="learn-sliders"></div>
             <div class="row">
               <button class="btn btn-quiet" id="learn-defaults" type="button">Restore defaults</button>
-              <button class="btn btn-danger" id="mind-reset" type="button">Start a new mind</button>
             </div>
           </section>
         </aside>
