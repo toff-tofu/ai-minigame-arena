@@ -704,7 +704,7 @@ export const XP_MULT = 1.3;
 export const MAX_LEVEL = 200;
 export const RESET_LEVEL = 65;
 // A brand-new save starts at this level.
-export const START_LEVEL = 25;
+export const START_LEVEL = 1;
 export const levelXp = (l) => 50 * (l - 1) * l; // total XP needed to reach level l
 export const levelFor = (xp) => { let l = 1; while (l < MAX_LEVEL && xp >= levelXp(l + 1)) l++; return l; };
 // The XP a save may hold: never below the start of START_LEVEL, above the cap

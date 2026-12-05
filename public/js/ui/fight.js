@@ -1,21 +1,20 @@
 // Fight: matchmaking, invite codes, house rivals, and direct play against your bot.
 
-import { MAX_HP, HEARTS, SPIRIT_MAX, FIGHT, FFA_MIN, FFA_MAX, MAX_CARDS, USUAL_CARD, ARENA_R, CARD_TARGETS, ARENAS, XP, XP_MULT, MAX_LEVEL, cardTarget, unlockLevel } from '../sim/constants.js';
+import { MAX_HP, HEARTS, SPIRIT_MAX, FIGHT, FFA_MIN, FFA_MAX, USUAL_CARD, ARENA_R, ARENAS, XP, XP_MULT, MAX_LEVEL, cardTarget, unlockLevel } from '../sim/constants.js';
 import { Match, viewFromSnapshot } from '../sim/match.js';
 import { captureBattle, restoreBattle } from '../sim/battle-checkpoint.js';
 import { createWorld, spellCost, step } from '../sim/sim.js';
 import { decodeParams } from '../sim/brain.js';
 import { Autopilot } from '../sim/planner.js';
 import { Arena } from '../render/arena.js';
-import { portrait, drawSigil, tarotCanvas, iconCanvas, idlePose, drawVessel, WISP, BLOOD, CANDLE, BONE } from '../render/art.js';
-import { $, el, heartsHTML, tarotButton, toast, fmt } from './widgets.js';
+import { portrait, iconCanvas, idlePose, drawVessel, WISP, BLOOD } from '../render/art.js';
+import { $, el, heartsHTML, drawSealTicks, lobbyCard, partyInviteControls, partySlot, renderCommandCards, toast, fmt } from './widgets.js';
 import { SelfFightControls } from './self-fight-controls.js';
 import { CombatRoster, captureCombatContext, combatContext, restoreCombatContext, vesselForFight, addSparring } from '../store.js';
 import { play } from '../audio.js';
 import { battleTimestamp, newActivityId, restoreBattleTime } from '../activity-checkpoint.js';
 
 const needsSpot = (c) => cardTarget(c) === 'spot';
-const TARGET_BADGE = { spot: 'Choose a place', here: 'Marks where it stands', center: 'Marks the center', flank: 'Marks behind the foe', edge: 'Marks the dark' };
 
 // Ladder tiers by rating. Each is a step on the way to the brightest flame.
 export const TIERS = [
@@ -97,14 +96,7 @@ export class FightScreen {
     autoPlay.checked = this.s.settings.autoPlay !== false;
     autoPlay.addEventListener('change', () => this.setAutoPlay(autoPlay.checked));
     $('#autoplay-toggle').addEventListener('click', () => this.setAutoPlay(this.s.settings.autoPlay === false));
-    const ticks = $('#seal-ticks');
-    for (let i = 0; i < 48; i++) {
-      const a = (i / 48) * Math.PI * 2, r0 = i % 4 ? 86 : 80, r1 = 94;
-      const l = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-      l.setAttribute('x1', 100 + Math.cos(a) * r0); l.setAttribute('y1', 100 + Math.sin(a) * r0);
-      l.setAttribute('x2', 100 + Math.cos(a) * r1); l.setAttribute('y2', 100 + Math.sin(a) * r1);
-      ticks.append(l);
-    }
+    drawSealTicks($('#seal-ticks'));
     window.addEventListener('keydown', (e) => this.onKey(e));
     const ring = $('#ring');
     ring.addEventListener('pointermove', (e) => this.onPointer(e));
@@ -489,33 +481,19 @@ export class FightScreen {
     const n = this.net, { vessel } = this.app.character;
     const slots = $('#party-slots'), actions = $('#party-actions');
     slots.innerHTML = '';
-    actions.innerHTML = '';
     const members = n.party?.members?.length ? n.party.members : [{ name: vessel.name, owner: this.app.username, look: vessel.look, loadout: vessel.loadout, rating: n.profile?.rating ?? 1000, you: true }];
     for (let i = 0; i < 2; i++) {
       const m = members[i];
-      if (m) {
-        slots.append(el('div', { class: `party-slot${m.you ? ' you' : ''}` },
-          portrait(m.look, m.loadout, 64, 64, { scale: 0.95, feet: -6 }),
-          el('b', { text: m.name }, m.owner ? el('span', { class: 'owner', text: m.owner }) : null), el('small', { text: `${m.you ? 'You' : 'Partner'}, ${m.rating}` })));
-      } else {
-        slots.append(el('div', { class: 'party-slot empty' }, el('span', { class: 'plus', 'aria-hidden': 'true' }), el('b', { text: 'Open seat' }),
-          el('small', { text: n.party ? `Share code ${n.party.code}` : 'Invite a friend to fight as a pair' })));
-      }
+      const status = m ? `${m.you ? 'You' : 'Partner'}, ${m.rating}` : n.party ? `Share code ${n.party.code}` : 'Invite a friend to fight as a pair';
+      slots.append(partySlot(m, status));
     }
     $('#party-code').textContent = n.party?.code ? `Code ${n.party.code}` : '';
-    if (n.party?.code) {
-      const leave = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Leave the party' });
-      leave.addEventListener('click', () => this.send({ t: 'partyLeave' }));
-      actions.append(leave);
-    } else {
-      const make = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Start a party' });
-      make.addEventListener('click', () => this.withServer(() => this.send({ t: 'partyCreate' })));
-      const form = el('form', { class: 'row join' });
-      const code = el('input', { placeholder: 'Code', maxlength: 4, autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Party code' });
-      form.append(code, el('button', { class: 'btn btn-quiet', type: 'submit', text: 'Join a party' }));
-      form.addEventListener('submit', (e) => { e.preventDefault(); if (code.value.trim()) this.withServer(() => this.send({ t: 'partyJoin', code: code.value })); });
-      actions.append(make, form);
-    }
+    actions.replaceChildren(...partyInviteControls({
+      code: n.party?.code,
+      onCreate: () => this.withServer(() => this.send({ t: 'partyCreate' })),
+      onJoin: (code) => this.withServer(() => this.send({ t: 'partyJoin', code })),
+      onLeave: () => this.send({ t: 'partyLeave' }),
+    }));
   }
 
   renderStanding() {
@@ -534,7 +512,7 @@ export class FightScreen {
           el('p', { class: 'tier', html: `<b>${tier.name}</b> ${p?.rank ? `ranked ${p.rank} of ${p.players}` : 'unranked until its first rated fight'}` }),
           el('p', { class: 'rating', text: String(rating) }),
         )),
-      el('dl', { class: 'standing-stats' },
+      el('dl', { class: 'lobby-stats' },
         el('dt', { text: 'Record' }), el('dd', { text: fights ? `${p.wins} won, ${p.losses} lost, ${p.draws} drawn` : 'No rated fights yet' }),
         el('dt', { text: 'Win rate' }), el('dd', {}, el('span', { class: 'meter' }, el('i', { style: `width:${rate}%` })), ` ${rate}%`),
         el('dt', { text: 'Knockouts' }), el('dd', { text: String(p?.kos || 0) }),
@@ -664,8 +642,8 @@ export class FightScreen {
       for (const slot of others) {
         const v = slot.vessel;
         const r = { name: v.name, look: v.look, loadout: v.loadout };
-        const b = tarotButton({
-          w: 72, h: 100, label: v.name, accent: WISP, role: 'button',
+        const b = lobbyCard({
+          label: v.name, accent: WISP, role: 'button',
           title: `Your vessel ${v.name}. ${slot.mind.rounds ? `Trained ${fmt(slot.mind.rounds)} rounds.` : 'Fresh mind.'} Click to have ${this.app.character.vessel.name} fight it.`,
           art: (ctx, size) => { const p = idlePose(v.look, v.loadout, 0.7, -1); p.blink = false; const k = size / 80; ctx.translate(0, size * 0.52); ctx.scale(k, k); drawVessel(ctx, p, 1.7); },
           onClick: () => this.startOwn(slot),
@@ -677,8 +655,8 @@ export class FightScreen {
     }
     if (!this.rivals.length) { host.append(el('p', { class: 'fine', text: 'No house rivals are installed. Run npm run pretrain to make them.' })); return; }
     for (const r of this.rivals) {
-      const b = tarotButton({
-        w: 72, h: 100, label: r.name, accent: BLOOD, role: 'button', title: `${r.blurb} Trained ${fmt(r.rounds)} rounds. Click to fight.`,
+      const b = lobbyCard({
+        label: r.name, accent: BLOOD, role: 'button', title: `${r.blurb} Trained ${fmt(r.rounds)} rounds. Click to fight.`,
         art: (ctx, size) => { const p = idlePose(r.look, r.loadout, 0.7, -1); p.blink = false; const k = size / 80; ctx.translate(0, size * 0.52); ctx.scale(k, k); drawVessel(ctx, p, 1.7); },
         onClick: () => this.startLocal(r),
       });
@@ -1165,27 +1143,7 @@ export class FightScreen {
 
 
   buildCommands() {
-    const host = $('#commands');
-    host.innerHTML = '';
-    const cards = this.vessels[this.cs].cards || [];
-    const all = [{ ...USUAL_CARD, i: -1, key: '0' }, ...cards.slice(0, MAX_CARDS).map((c, i) => ({ i, name: c.name, sigil: c.sigil, target: cardTarget(c), key: String(i + 1) }))];
-    const mid = (all.length - 1) / 2;
-    all.forEach((c, n) => {
-      const b = el('button', {
-        type: 'button', class: `cmd${c.target === 'spot' ? ' needs-place' : ''}`, 'aria-pressed': 'false',
-        title: c.i < 0 ? 'Let it fight its usual way' : c.target === 'spot' ? `Call ${c.name}, then choose a spot on the ground` : c.target !== 'none' ? `Call ${c.name}. Its marker goes to ${CARD_TARGETS.find((t) => t.id === c.target).name.toLowerCase()}.` : `Call ${c.name}`,
-        style: `--tilt:${(n - mid) * 5}deg; --drop:${Math.abs(n - mid) * 7}px`,
-      },
-      tarotCanvas(66, 92, WISP, false, (ctx, size) => {
-        if (c.sigil) drawSigil(ctx, c.sigil, size * 0.95, BONE);
-        else { ctx.strokeStyle = BONE; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, 0, size * 0.28, 0, Math.PI * 2); ctx.stroke(); ctx.fillStyle = BONE; ctx.beginPath(); ctx.arc(0, 0, 3, 0, Math.PI * 2); ctx.fill(); }
-      }),
-      el('span', { text: c.name }), el('kbd', { text: c.key }));
-      if (TARGET_BADGE[c.target]) b.append(el('i', { class: 'place-badge', text: TARGET_BADGE[c.target] }));
-      b.addEventListener('click', () => this.pick(c.i, false));
-      b.dataset.card = c.i;
-      host.append(b);
-    });
+    renderCommandCards($('#commands'), this.vessels[this.cs].cards || [], (i) => this.pick(i, false));
     this.paintCommands();
   }
 

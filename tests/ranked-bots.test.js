@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeRng } from '../public/js/sim/rng.js';
@@ -29,13 +29,13 @@ async function startServer(t, env = {}) {
 const hex = (n) => n.toString(16).padStart(16, '0');
 const vessel = (name, seed) => ({ id: hex(seed), name, look: {}, loadout: {}, cards: [], params: encodeParams(createMind(makeRng(seed))), rounds: 10 });
 
-function connect(t, port, name, seed) {
+function connect(t, port, name, seed, identity = {}) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
     const seen = [];
     t.after(() => ws.close());
     ws.onmessage = (e) => seen.push(JSON.parse(e.data));
-    ws.onopen = () => { ws.send(JSON.stringify({ t: 'hello', vessel: vessel(name, seed) })); resolve({ ws, seen, send: (m) => ws.send(JSON.stringify(m)) }); };
+    ws.onopen = () => { ws.send(JSON.stringify({ t: 'hello', vessel: vessel(name, seed), ...identity })); resolve({ ws, seen, send: (m) => ws.send(JSON.stringify(m)) }); };
     ws.onerror = reject;
   });
 }
@@ -67,6 +67,36 @@ test('a 5v5 squad fight seats five vessels a side and rival fills a lone squad',
   assert.equal(start.vessels.length, 10);
   assert.equal(start.own.length, 5, 'you command all five of your own');
   assert.equal(start.vessels.filter((v) => v.team === start.team).length, 5);
+});
+
+test('all squad sizes prefer a waiting player over house rivals at the fallback deadline', async (t) => {
+  const modes = [['squad', 3], ['squad4', 4], ['squad5', 5]];
+  const data = mkdtempSync(join(tmpdir(), 'skirry-'));
+  const profiles = modes.flatMap(([, size]) => [1000, 1800].map((rating, i) => ({
+    id: hex(size * 2 + i), key: `key-${i}`, rating, best: rating,
+    wins: 0, losses: 0, draws: 0, kos: 0, dealt: 0, taken: 0, fights: 0, streak: 0, history: [],
+  })));
+  writeFileSync(join(data, 'ladder.json'), JSON.stringify(Object.fromEntries(profiles.map((p) => [p.id, p]))));
+  const port = await startServer(t, { SKIRRY_DATA: data, SKIRRY_BOT_AFTER: '1' });
+
+  for (const [i, [mode, size]] of modes.entries()) {
+    const a = await connect(t, port, 'Ash', 1, profiles[i * 2]);
+    const b = await connect(t, port, 'Birch', 2, profiles[i * 2 + 1]);
+    const [ash, birch] = await Promise.all([waitFor(a, 'welcome'), waitFor(b, 'welcome')]);
+    assert.equal(birch.profile.rating - ash.profile.rating, 800);
+    const draft = (name, seed) => Array.from({ length: size }, (_, i) => vessel(`${name}${i + 1}`, seed + i));
+    a.send({ t: 'queue', mode, squad: draft('Ash', 11) });
+    b.send({ t: 'queue', mode, squad: draft('Birch', 21) });
+
+    const [startA, startB] = await Promise.all([waitFor(a, 'start'), waitFor(b, 'start')]);
+    assert.equal(startA.activity, startB.activity, `${mode} should put both players in the same fight`);
+    assert.ok(startA.rated && !startA.vsBots);
+    assert.equal(startA.vessels.length, size * 2);
+    assert.equal(startA.own.length, size);
+    assert.equal(startB.own.length, size);
+    a.ws.close();
+    b.ws.close();
+  }
 });
 
 test('players bring up to two bots into a delve, and the circle still holds six', async (t) => {

@@ -511,8 +511,12 @@ const clash = (a, b) => { const ids = new Set(profileIds(a)); return profileIds(
 
 function tryMatch() {
   const now = Date.now();
-  // Ranked pairs players closely at first, widening slowly as they wait.
-  const allow = (e) => 100 + (now - e.since) / 1000 * 12;
+  const allow = (e) => {
+    const waited = now - e.since;
+    // A squad can face any waiting player before the house-rival fallback runs.
+    if (isSquad(e.mode) && waited >= BOT_AFTER) return Infinity;
+    return 100 + waited / 1000 * 12;
+  };
   // Duels and squad fights are both one player a side.
   for (const mode of ['duel', ...Object.keys(SQUAD_SIZES)]) {
     const duels = queue.filter((e) => e.mode === mode && e.unit.every((c) => c.ws.open));

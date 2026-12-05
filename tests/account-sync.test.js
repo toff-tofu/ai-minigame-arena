@@ -54,6 +54,21 @@ async function openAccount(t, device, cloud, deviceKey = key) {
   return { progress, puts, items };
 }
 
+test('a legacy level 25 starter loads the trained account save', async (t) => {
+  const legacyStarter = { ...starter, progress: { xp: levelXp(25) } };
+  const { progress, puts } = await openAccount(t, legacyStarter, trained, SAVE_KEY);
+  assert.deepEqual(progress.save, trained);
+  assert.deepEqual(puts, []);
+});
+
+test('a level 1 starter keeps an existing level 25 account save', async (t) => {
+  const existing = { ...starter, progress: { xp: levelXp(25) } };
+  const fresh = { ...starter, progress: { xp: 0 } };
+  const { progress, puts } = await openAccount(t, fresh, existing, SAVE_KEY);
+  assert.deepEqual(progress.save, existing);
+  assert.deepEqual(puts, []);
+});
+
 test('a starter from a second device loads the trained account save at the same level', async (t) => {
   const { progress, puts, items } = await openAccount(t, starter, trained, SAVE_KEY);
   assert.deepEqual(progress.save, trained);

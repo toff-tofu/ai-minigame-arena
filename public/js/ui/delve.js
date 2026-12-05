@@ -7,7 +7,7 @@
 // Unmatched solo runs stay in the page. Invite circles and online matches
 // run on the server, which streams the rooms.
 
-import { MAX_HP, HEARTS, MAX_CARDS, USUAL_CARD, CARD_TARGETS, XP_MULT, cardTarget } from '../sim/constants.js';
+import { MAX_HP, USUAL_CARD, XP_MULT, cardTarget } from '../sim/constants.js';
 import { createWorld } from '../sim/sim.js';
 import { Dungeon, dungeonView, dungeonCardPick, MAX_PARTY, planRun, delveRewards } from '../sim/dungeon.js';
 import { captureBattle, restoreBattle } from '../sim/battle-checkpoint.js';
@@ -17,8 +17,8 @@ import { DUNGEONS, DUNGEON_BY_ID, ALL } from '../sim/bestiary.js';
 import { DungeonArena } from '../render/dungeon.js';
 import { drawDelveGlyph } from '../render/delve-glyphs.js';
 import { drawCreature, idleCreaturePose } from '../render/creatures.js';
-import { portrait, drawSigil, tarotCanvas, WISP, BLOOD, CANDLE, BONE } from '../render/art.js';
-import { $, el, heartsHTML, tarotButton, toast, fmt } from './widgets.js';
+import { portrait, tarotCanvas, CANDLE, BONE } from '../render/art.js';
+import { $, el, drawSealTicks, lobbyCard, modeAccent, partyInviteControls, partySlot, renderCommandCards, toast, fmt } from './widgets.js';
 import { CombatRoster, captureCombatContext, combatContext, restoreCombatContext, vesselForFight } from '../store.js';
 import { play } from '../audio.js';
 import { battleTimestamp, newActivityId, restoreBattleTime } from '../activity-checkpoint.js';
@@ -48,6 +48,7 @@ export class DelveScreen {
     cv.addEventListener('pointerleave', () => { this.pointer = null; this.arena.opts.ghostMark = null; });
     cv.addEventListener('click', (e) => this.onGroundClick(e));
     window.addEventListener('keydown', (e) => this.onKey(e));
+    drawSealTicks($('#dv-seal-ticks'));
     $('#dv-go').addEventListener('click', () => this.descend());
     for (const b of $('#dv-mode').querySelectorAll('button')) {
       b.addEventListener('click', () => {
@@ -139,7 +140,6 @@ export class DelveScreen {
     this.renderCoven();
     this.renderBots();
     this.renderDoors();
-    this.renderBestiary();
     this.preview();
   }
 
@@ -160,27 +160,21 @@ export class DelveScreen {
     for (const b of $('#dv-mode').querySelectorAll('button')) {
       const selected = b.dataset.mode === this.lobbyMode;
       b.classList.toggle('on', selected);
-      b.setAttribute('aria-pressed', String(selected));
+      b.setAttribute('aria-checked', String(selected));
       b.disabled = !!this.search || (!!this.party && !selected);
     }
     for (let i = 0; i < MAX_PARTY; i++) {
-      const a = -Math.PI / 2 + (i / MAX_PARTY) * Math.PI * 2;
       const m = seats[i];
-      const pos = `left:${50 + Math.cos(a) * 40}%;top:${50 + Math.sin(a) * 40}%`;
-      if (m) {
-        const label = m.bot ? `${m.mine ? 'Your' : `${m.owner}'s`} bot` : m.you ? 'You' : m.owner || 'Party';
-        const status = m.ready === undefined ? label : `${m.you ? 'You · ' : ''}${m.ready ? 'Ready' : 'Not ready'}`;
-        host.append(el('div', { class: `seat${m.you ? ' you' : ''}${m.ready ? ' ready' : ''}`, style: pos, title: m.bot ? `${m.name}, a bot of ${m.owner || 'a party member'}` : label },
-          el('span', { class: 'seat-medal' }, portrait(m.look, m.loadout, 56, 56, { scale: 0.85, feet: -5, weapon: false })),
-          el('b', { text: m.name }), el('small', { text: status })));
-      } else {
-        host.append(el('div', { class: 'seat empty', style: pos },
-          el('span', { class: 'seat-medal' }, el('i', { class: 'plus', 'aria-hidden': 'true' })), el('b', { text: 'Open' }), el('small', { text: online ? '' : 'For a friend' })));
-      }
+      let status = online ? 'For a player' : 'For a friend';
+      if (m?.ready !== undefined) status = `${m.you ? 'You · ' : ''}${m.ready ? 'Ready' : 'Not ready'}`;
+      else if (m?.bot) status = m.mine ? 'Your bot' : 'Bot';
+      else if (m) status = m.you ? 'You' : 'Party member';
+      host.append(partySlot(m, status));
     }
     const n = seats.length;
     const D = DUNGEON_BY_ID[this.party?.dungeon || this.prefs.dungeon];
     const core = $('#dv-go');
+    $('#dv-seal').dataset.state = this.search ? 'searching' : 'idle';
     const locked = (!this.party || this.party.leader) && !this.unlocked(D);
     core.disabled = this.search?.phase === 'cancelling' || (!this.search && !this.party?.ready && locked);
     if (this.party) core.setAttribute('aria-pressed', String(this.party.ready));
@@ -200,39 +194,31 @@ export class DelveScreen {
     else if (online) line.textContent = 'Find players in your chosen dungeon, or descend alone after 60 seconds.';
     else if (!this.c.mind.rounds && !this.c.mind.combat) line.textContent = 'Its mind is fresh. It can learn here or in Train.';
     else line.textContent = 'Share the code to bring friends, or descend alone with up to two of your bots. House rivals do not delve.';
-    // Party buttons.
     const act = $('#dv-party-actions');
-    act.innerHTML = '';
     act.hidden = online;
-    if (online) return;
-    if (this.party?.code) {
-      const leave = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Leave the party' });
-      leave.addEventListener('click', () => this.send({ t: 'dpLeave' }));
-      act.append(leave);
-    } else {
-      const make = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Invite friends' });
-      make.addEventListener('click', () => this.sendInvite({ t: 'dpCreate', dungeon: this.prefs.dungeon }));
-      const form = el('form', { class: 'row join' });
-      const code = el('input', { placeholder: 'Code', maxlength: 4, autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Party code' });
-      form.append(code, el('button', { class: 'btn btn-quiet', type: 'submit', text: 'Join' }));
-      form.addEventListener('submit', (e) => { e.preventDefault(); if (code.value.trim()) this.sendInvite({ t: 'dpJoin', code: code.value }); });
-      act.append(make, form);
-    }
+    if (!online) act.replaceChildren(...partyInviteControls({
+      code: this.party?.code,
+      onCreate: () => this.sendInvite({ t: 'dpCreate', dungeon: this.prefs.dungeon }),
+      onJoin: (code) => this.sendInvite({ t: 'dpJoin', code }),
+      onLeave: () => this.send({ t: 'dpLeave' }),
+    }));
   }
 
   renderDoors() {
     const host = $('#dv-doors');
-    host.innerHTML = '';
+    const focused = host.contains(document.activeElement) ? document.activeElement.dataset.dungeon : null;
+    host.replaceChildren();
     const cur = this.party?.dungeon || this.prefs.dungeon;
     const leader = !this.party || this.party.leader;
+    const selectedAccent = modeAccent(host);
     for (const D of DUNGEONS) {
       const open = this.unlocked(D);
+      const selected = D.id === cur;
       const rw = delveRewards(D.id);
-      // Five doors in one row, whatever the window: smaller cards on narrower screens.
-      const dw = innerWidth < 1250 ? 92 : innerWidth < 1500 ? 74 : 92;
-      const b = tarotButton({
-        w: dw, h: Math.round(dw * 1.39), label: open ? D.name.replace(/^The /, '') : `Level ${D.level}`, accent: open ? D.accent : '#6a5a70', selected: D.id === cur, role: 'radio',
-        title: open ? `${D.line} Pays ${rw.mul}x XP.` : `${D.name} opens at level ${D.level}.`, tag: `${rw.mul}x`,
+      const b = lobbyCard({
+        label: D.name, note: open ? null : `Unlocks at level ${D.level}`,
+        accent: selected ? selectedAccent : open ? D.accent : '#6a5a70', selected,
+        title: open ? `${D.line} Pays ${rw.mul}x XP.` : `${D.name} opens at level ${D.level}.`,
         art: (ctx, size) => drawDoorArt(ctx, size, D, open),
         onClick: () => {
           if (this.search) return;
@@ -240,55 +226,24 @@ export class DelveScreen {
           if (!leader) { toast('Only the party leader chooses the dungeon.'); return; }
           if (this.party) this.send({ t: 'dpSet', dungeon: D.id });
           this.prefs.dungeon = D.id; this.app.save(true);
-          this.renderDoors(); this.renderBestiary(); this.renderCoven(); this.preview();
+          this.renderDoors(); this.renderCoven(); this.preview();
         },
       });
       b.disabled = !!this.search;
+      b.dataset.dungeon = D.id;
       host.append(b);
     }
+    if (focused) $(`[data-dungeon="${focused}"]`, host)?.focus({ preventScroll: true });
     const D = DUNGEON_BY_ID[cur];
     const rw = delveRewards(D.id), xp = (v) => fmt(Math.round(v * XP_MULT));
     const hard = D.hard || { hp: 1, dmg: 0.9 };
-    $('#dv-door-line').innerHTML = `<b>${D.name}.</b> ${D.line} Eight to ten rooms, then one of its two bosses.`;
+    $('#dv-door-line').textContent = `${D.line} Eight to ten rooms, then one of its two bosses.`;
     $('#dv-rewards').replaceChildren(
-      el('div', { class: 'reward' }, el('b', { text: `${rw.mul}x` }), el('span', { text: 'XP of the first dungeon' })),
-      el('div', { class: 'reward' }, el('b', { text: xp(rw.room) }), el('span', { text: 'XP a room' })),
-      el('div', { class: 'reward' }, el('b', { text: xp(rw.boss + rw.win) }), el('span', { text: 'XP for a full clear' })),
-      el('div', { class: 'reward danger' }, el('b', { text: `${Math.round(hard.hp * 100)}%` }), el('span', { text: `monster health, ${Math.round(hard.dmg / 0.9 * 100)}% damage` })),
+      el('dt', { text: 'XP multiplier' }), el('dd', { text: `${rw.mul}×` }),
+      el('dt', { text: 'XP per room' }), el('dd', { text: xp(rw.room) }),
+      el('dt', { text: 'XP for a full clear' }), el('dd', { text: xp(rw.boss + rw.win) }),
+      el('dt', { text: 'Monsters' }), el('dd', { text: `${Math.round(hard.hp * 100)}% health, ${Math.round(hard.dmg / 0.9 * 100)}% damage` }),
     );
-  }
-
-  renderBestiary() {
-    const D = DUNGEON_BY_ID[this.party?.dungeon || this.prefs.dungeon];
-    $('#dv-best-title').textContent = `Bestiary of ${D.name.replace(/^The /, 'the ')}`;
-    const host = $('#dv-bestiary');
-    host.innerHTML = '';
-    const note = $('#dv-best-note');
-    const show = (id) => {
-      const def = ALL[id];
-      note.innerHTML = `<b>${def.name}</b>${def.title ? `, ${def.title.toLowerCase()}` : ''}. ${def.line}`;
-    };
-    for (const id of [...D.enemies, ...D.bosses]) {
-      const def = ALL[id];
-      const boss = !!def.boss;
-      const b = tarotButton({
-        w: boss ? 92 : 70, h: boss ? 120 : 94, label: def.name.replace(/^The /, ''), accent: boss ? BLOOD : D.accent, role: 'button',
-        title: def.line,
-        art: (ctx, size) => {
-          const p = idleCreaturePose(1.1, 1);
-          const k = (size / (boss ? 190 : 62)) * (boss ? 1 : Math.min(1.25, 17 / def.r));
-          ctx.translate(0, size * (boss ? 0.6 : 0.5));
-          ctx.scale(k, k);
-          drawCreature(ctx, id, p, 1.4);
-        },
-        onClick: () => show(id),
-      });
-      b.classList.toggle('boss-card', boss);
-      b.addEventListener('pointerenter', () => show(id));
-      b.addEventListener('focus', () => show(id));
-      host.append(b);
-    }
-    show(D.enemies[0]);
   }
 
   // Behind the lobby: a room of the chosen dungeon, its monsters waiting,
@@ -414,7 +369,7 @@ export class DelveScreen {
           this.lobbyMode = 'solo';
           this.prefs.dungeon = m.dungeon;
         }
-        if (this.app.active === 'delve' && !this.run) { this.renderCoven(); this.renderDoors(); this.renderBestiary(); this.preview(); }
+        if (this.app.active === 'delve' && !this.run) { this.renderCoven(); this.renderDoors(); this.preview(); }
         break;
       case 'dqState':
         if (m.phase === 'idle') this.updateSearch(null);
@@ -797,8 +752,8 @@ export class DelveScreen {
     host.innerHTML = '';
     this.partyUnits = this.vessels.map((v, i) => {
       const unit = el('div', { class: `dv-unit${i === this.side ? ' self' : ''}` },
-        el('span', { class: 'dv-portrait' }, portrait(v.look, v.loadout, 44, 44, { scale: 0.66, feet: -5, weapon: false })),
-        el('b', { text: v.name }, v.bot ? el('span', { class: 'owner', text: `${v.owner ? `${v.owner}'s` : 'A'} bot` }) : null),
+        el('span', { class: 'hud-portrait' }, portrait(v.look, v.loadout, 44, 44, { scale: 0.66, feet: -5, weapon: false })),
+        el('b', { class: 'hud-name', text: v.name }, v.bot ? el('span', { class: 'owner', text: `${v.owner ? `${v.owner}'s` : 'A'} bot` }) : null),
         el('div', { class: 'dv-hp' }, el('i')),
         el('small', { class: 'dv-card' }));
       host.append(unit);
@@ -827,7 +782,10 @@ export class DelveScreen {
     const left = this.mode === 'local' ? this.run.timeLeft : this.view.timeLeft;
     const t = $('#dv-timer');
     const dark = w.borderR < 5000;
-    t.textContent = phase === 'reveal' ? '' : phase === 'clear' || phase === 'travel' ? 'Cleared' : dark ? 'The dark is closing' : mmss(left);
+    const cleared = phase === 'clear' || phase === 'travel';
+    $('#dv-clock').hidden = phase === 'reveal';
+    t.textContent = cleared ? '' : mmss(left);
+    $('#dv-clock-note').textContent = cleared ? 'Cleared' : dark ? 'The dark is closing' : '';
     t.classList.toggle('hurry', dark || left <= 10);
     // Boss bar.
     if (this.bossSide >= 0) {
@@ -842,26 +800,7 @@ export class DelveScreen {
   // ---------------------------------------------------------------- cards
 
   buildCommands() {
-    const host = $('#dv-commands');
-    host.innerHTML = '';
-    const cards = this.vessels[this.side].cards || [];
-    const all = [{ ...USUAL_CARD, i: -1, key: '0' }, ...cards.slice(0, MAX_CARDS).map((c, i) => ({ i, name: c.name, sigil: c.sigil, target: cardTarget(c), key: String(i + 1) }))];
-    const mid = (all.length - 1) / 2;
-    all.forEach((c, n) => {
-      const b = el('button', {
-        type: 'button', class: `cmd${c.target === 'spot' ? ' needs-place' : ''}`, 'aria-pressed': 'false',
-        title: c.i < 0 ? 'Let it fight its usual way' : c.target === 'spot' ? `Call ${c.name}, then choose a spot` : `Call ${c.name}`,
-        style: `--tilt:${(n - mid) * 5}deg; --drop:${Math.abs(n - mid) * 7}px`,
-      },
-      tarotCanvas(60, 84, WISP, false, (ctx, size) => {
-        if (c.sigil) drawSigil(ctx, c.sigil, size * 0.95, BONE);
-        else { ctx.strokeStyle = BONE; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, 0, size * 0.28, 0, Math.PI * 2); ctx.stroke(); }
-      }),
-      el('span', { text: c.name }), el('kbd', { text: c.key }));
-      b.addEventListener('click', () => this.pick(c.i, false));
-      b.dataset.card = c.i;
-      host.append(b);
-    });
+    renderCommandCards($('#dv-commands'), this.vessels[this.side].cards || [], (i) => this.pick(i, false));
   }
 
   activeCard() {

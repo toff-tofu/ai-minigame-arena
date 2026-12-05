@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { freshVessel, loadState, removeCard, resetMind, saveState, SAVE_KEY, setAccountSave, vesselForFight } from '../public/js/store.js';
 import { encodeParams } from '../public/js/sim/brain.js';
+import { levelFor } from '../public/js/sim/constants.js';
 
 function browserSave(t, initial = null) {
   const items = new Map(initial ? [[SAVE_KEY, JSON.stringify(initial)]] : []);
@@ -117,6 +118,8 @@ test('a legacy save keeps its current vessel and converts its personal echoes on
 test('an untouched starter stays pristine across reloads until the player makes a change', (t) => {
   const items = browserSave(t);
   const starter = loadState();
+  assert.equal(starter.progress.xp, 0);
+  assert.equal(levelFor(starter.progress.xp), 1);
   starter.seenIntro = true;
   saveState(starter);
   assert.equal(JSON.parse(items.get(SAVE_KEY)).pristine, true);

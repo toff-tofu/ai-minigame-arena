@@ -1,7 +1,7 @@
 // Small UI building blocks shared by the three screens.
 
-import { tarotCanvas, BONE } from '../render/art.js';
-import { HEARTS, MAX_HP } from '../sim/constants.js';
+import { portrait, drawSigil, tarotCanvas, BONE, CANDLE } from '../render/art.js';
+import { CARD_TARGETS, HEARTS, MAX_CARDS, MAX_HP, USUAL_CARD, cardTarget } from '../sim/constants.js';
 import { play } from '../audio.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
@@ -77,6 +77,89 @@ export function tarotButton({ w = 84, h = 118, accent = BONE, label, art, select
   };
   btn.addEventListener('click', () => { play('card'); onClick?.(); });
   return btn;
+}
+
+export function lobbyCard({ note, ...options }) {
+  const button = tarotButton({ ...options, w: 56, h: 78 });
+  if (note) $('span', button).append(el('small', { text: note }));
+  return button;
+}
+
+export function modeAccent(node) {
+  return getComputedStyle(node).getPropertyValue('--mode-accent').trim() || CANDLE;
+}
+
+export function drawSealTicks(host) {
+  for (let i = 0; i < 48; i++) {
+    const angle = (i / 48) * Math.PI * 2;
+    const inner = i % 4 ? 86 : 80;
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line.setAttribute('x1', 100 + Math.cos(angle) * inner);
+    line.setAttribute('y1', 100 + Math.sin(angle) * inner);
+    line.setAttribute('x2', 100 + Math.cos(angle) * 94);
+    line.setAttribute('y2', 100 + Math.sin(angle) * 94);
+    host.append(line);
+  }
+}
+
+export function partySlot(member, status) {
+  if (!member) {
+    return el('div', { class: 'party-slot empty' },
+      el('span', { class: 'plus', 'aria-hidden': 'true' }),
+      el('b', { text: 'Open seat' }), el('small', { text: status }));
+  }
+  return el('div', { class: `party-slot${member.you ? ' you' : ''}${member.ready ? ' ready' : ''}` },
+    portrait(member.look, member.loadout, 64, 64, { scale: 0.95, feet: -6 }),
+    el('b', { text: member.name }, member.owner ? el('span', { class: 'owner', text: member.owner }) : null),
+    el('small', { text: status }));
+}
+
+export function partyInviteControls({ code, onCreate, onJoin, onLeave }) {
+  if (code) return [el('button', { type: 'button', class: 'btn btn-quiet', text: 'Leave the party', onclick: onLeave })];
+  const input = el('input', { placeholder: 'Code', maxlength: 4, autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Party code' });
+  const form = el('form', { class: 'row join', onsubmit: (event) => {
+    event.preventDefault();
+    if (input.value.trim()) onJoin(input.value);
+  } }, input, el('button', { type: 'submit', class: 'btn btn-quiet', text: 'Join' }));
+  return [el('button', { type: 'button', class: 'btn btn-quiet', text: 'Invite friends', onclick: onCreate }), form];
+}
+
+const TARGET_BADGE = { spot: 'Choose a place', here: 'Marks where it stands', center: 'Marks the center', flank: 'Marks behind the foe', edge: 'Marks the dark' };
+
+export function renderCommandCards(host, cards, onPick) {
+  const accent = modeAccent(host);
+  const hand = [USUAL_CARD, ...cards.slice(0, MAX_CARDS)];
+  const mid = (hand.length - 1) / 2;
+  host.replaceChildren(...hand.map((card, index) => {
+    const target = cardTarget(card);
+    const i = index - 1;
+    let title = `Call ${card.name}`;
+    if (i < 0) title = 'Let it fight its usual way';
+    else if (target === 'spot') title += ', then choose a spot on the ground';
+    else if (target !== 'none') {
+      const marker = CARD_TARGETS.find((option) => option.id === target);
+      title += `. Its marker goes to ${marker.name.toLowerCase()}.`;
+    }
+    return el('button', {
+      type: 'button', class: `cmd${target === 'spot' ? ' needs-place' : ''}`, 'aria-pressed': 'false',
+      title, 'data-card': i, onclick: () => onPick(i),
+      style: `--tilt:${(index - mid) * 5}deg; --drop:${Math.abs(index - mid) * 7}px`,
+    }, tarotCanvas(66, 92, accent, false, (ctx, size) => {
+      if (card.sigil) drawSigil(ctx, card.sigil, size * 0.95, BONE);
+      else {
+        ctx.strokeStyle = BONE;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, size * 0.28, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = BONE;
+        ctx.beginPath();
+        ctx.arc(0, 0, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }), el('span', { text: card.name }), el('kbd', { text: String(index) }),
+    TARGET_BADGE[target] ? el('i', { class: 'place-badge', text: TARGET_BADGE[target] }) : null);
+  }));
 }
 
 let toastTimer = 0;

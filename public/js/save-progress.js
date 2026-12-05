@@ -2,10 +2,10 @@ import { cappedXp, levelXp, START_LEVEL } from './sim/constants.js';
 
 export const saveSlots = (save) => Array.isArray(save.slots) ? save.slots : [save];
 
-function hasProgress(save) {
+function hasProgress(save, allowLegacyStarter = false) {
   const xp = Number(save.progress?.xp);
-  // A newly created save may have received the one-time level 40 grant.
-  if (xp > levelXp(START_LEVEL) && xp !== levelXp(40)) return true;
+  // A starter from another device may predate the level 1 default or have received the level 40 grant.
+  if (xp > levelXp(START_LEVEL) && xp !== levelXp(40) && !(allowLegacyStarter && xp === levelXp(25))) return true;
   const slots = saveSlots(save);
   return slots.length > 1 || save.echoes?.length > 0 || save.sparring?.length > 0
     || save.progress?.localBattleReceipts?.length > 0
@@ -27,7 +27,7 @@ export function wouldLoseProgress(incoming, saved) {
 function starterWouldReplaceProgress(starter, saved, lessXp) {
   if (!hasProgress(saved)) return false;
   if (starter.pristine) return true;
-  if (hasProgress(starter)) return false;
+  if (hasProgress(starter, true)) return false;
   if (lessXp) return true;
   // Resetting a mind or deleting a slot can leave a single untrained vessel.
   const savedSlots = saveSlots(saved);
