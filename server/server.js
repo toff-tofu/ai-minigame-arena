@@ -11,6 +11,7 @@ import { accountId, handleAccount, onlineAccount, railwayOrigin } from './accoun
 import { fileProgressStore, handleProgress, openLevel40Grant } from './progress.js';
 import { handleUpgrade } from './ws.js';
 import { createDelve } from './delve.js';
+import { createQuest } from './quest.js';
 import { openStore } from './db.js';
 import { openSupabaseStore, supabasePool } from './postgres.js';
 import { startRailwayBackup } from './railway-backup.js';
@@ -945,11 +946,14 @@ function leaveLastMatches(...group) {
 
 // Party dungeons (Delve) live in their own module.
 const delve = createDelve({ send, makeCode, cleanVessel });
+const quest = createQuest({ send, makeCode, cleanVessel });
 
 function onMessage(c, raw) {
   if (shuttingDown) return;
   let msg;
   try { msg = JSON.parse(raw); } catch { return; }
+  if (!msg || typeof msg.t !== 'string') return;
+  if (msg.t[0] === 'q' && msg.t !== 'queue') { quest.onMessage(c, msg); return; }
   if (typeof msg?.t === 'string' && msg.t[0] === 'd' && delve.onMessage(c, msg)) return;
   switch (msg.t) {
     case 'hello': {
@@ -1133,6 +1137,7 @@ server.on('upgrade', (req, socket) => {
       leaveQueue(c);
       leaveParty(c);
       delve.onClose(c);
+      quest.onClose(c);
       // A signed-in player's seat is held for a moment in case this was a reload; the others hear about it later.
       if (c.match && c.account) c.leftAt = performance.now();
       else if (c.match) {

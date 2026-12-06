@@ -72,7 +72,7 @@ export class CombatExperience {
     this.clips = [];
   }
 
-  beforeStep(world, actions, controllers, marks) {
+  beforeStep(world, actions, controllers, marks, fieldAction = null) {
     const deciding = world.tick % DECIDE_EVERY === 0;
     if (deciding && world.tick >= this.nextTick) {
       this.nextTick = world.tick + SAMPLE_EVERY;
@@ -115,7 +115,8 @@ export class CombatExperience {
             const act = decode(outputs, {});
             const raw = outputs[clip.index];
             act[clip.key] = clip.smooth ? clamp(raw + trial.shift, -1, 1) : clip.index <= 5 ? trial.shift > 0 : trial.shift;
-            trial.action = controller.finish(w, side, act, clip.head);
+            const resolved = controller.finish(w, side, act, clip.head);
+            trial.action = fieldAction ? fieldAction(w, side, resolved) : resolved;
           }
           alternate[side] = trial.action;
         }

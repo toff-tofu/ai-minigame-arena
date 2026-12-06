@@ -495,7 +495,8 @@ export class DungeonArena extends Arena {
     };
 
     ground();
-    ctx.drawImage(this.scene.floor, -FLOOR_HALF, -FLOOR_HALF, FLOOR_HALF * 2, FLOOR_HALF * 2);
+    const floorHalf = this.scene.half ?? FLOOR_HALF;
+    ctx.drawImage(this.scene.floor, -floorHalf, -floorHalf, floorHalf * 2, floorHalf * 2);
     ctx.drawImage(this.decals, -FLOOR_HALF, -FLOOR_HALF, FLOOR_HALF * 2, FLOOR_HALF * 2);
     const R = w.room;
 
@@ -575,8 +576,10 @@ export class DungeonArena extends Arena {
     items.push(...cageThorns(w));
     w.fighters.forEach((f, i) => { if (!f.mon && f.mark && f.st !== 'dead') items.push({ y: f.mark.y - 0.1, stake: { ...f.mark, side: i, card: f.cmd } }); });
     if (this.opts.ghostMark) items.push({ y: this.opts.ghostMark.y, stake: { ...this.opts.ghostMark, ghost: true } });
-    items.push({ y: -R.hh - 4, door: 'north' });
-    items.push({ y: R.hh + 4, door: 'south' });
+    if (!this.scene.outdoors) {
+      items.push({ y: -R.hh - 4, door: 'north' });
+      items.push({ y: R.hh + 4, door: 'south' });
+    }
     items.sort((a, b) => a.y - b.y);
     for (const it of items) {
       if (it.f) this.drawFighter(ctx, it.f, it.i);

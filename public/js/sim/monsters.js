@@ -228,6 +228,14 @@ function locomote(world, f, m, t) {
     }
     default: steer(f, 0, 0); return;
   }
+  // Outdoor packs stay near their encounter instead of kiting across the map.
+  if (world.encounter) {
+    const spot = world.encounter;
+    const x = spot.x - f.x, y = spot.y - f.y;
+    const d = Math.hypot(x, y);
+    const leash = clamp((d - spot.radius * 0.78) / (spot.radius * 0.24), 0, 2.3);
+    if (leash > 0) { dvx += x / d * leash; dvy += y / d * leash; }
+  }
   // Keep off the very edges of the room so it does not grind along them.
   const R = world.room;
   if (R) {
@@ -845,8 +853,10 @@ function control(world, f) {
       for (const [type, n] of next.adds || []) {
         for (let k = 0; k < Math.round(n * (world.scale.adds || 1)); k++, i++) {
           const ang = (i / 6) * TAU + world.rng.range(-0.3, 0.3);
-          const r = R ? Math.min(R.hw, R.hh) * 0.75 : 300;
-          spawnMonster(world, type, Math.cos(ang) * r, Math.sin(ang) * r * 0.9, 1.3 + i * 0.12);
+          const spot = world.encounter;
+          const r = spot ? spot.radius * 0.60 : R ? Math.min(R.hw, R.hh) * 0.75 : 300;
+          spawnMonster(world, type, (spot?.x ?? 0) + Math.cos(ang) * r,
+            (spot?.y ?? 0) + Math.sin(ang) * r * 0.9, 1.3 + i * 0.12);
         }
       }
     }

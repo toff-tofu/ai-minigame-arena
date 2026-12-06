@@ -966,10 +966,91 @@ function tentacle(ctx, p, S) {
   ctx.restore();
 }
 
+// Coast creatures share the same ink weight, cel shadows and pose cues.
+function saltcrab(ctx, p, S) {
+  const sway = bob(p, 5, 1);
+  ctx.save();
+  ctx.translate(0, sway);
+  for (const [x, sign] of [[-12, -1], [12, 1]]) {
+    for (let i = 0; i < 3; i++) {
+      const walk = step(p, 3) * (i % 2 ? -1 : 1);
+      cel(ctx, limb([[x, -10], [x + sign * (7 + i * 2), -8 + walk], [x + sign * (9 + i * 3), -1]], 5.2, 1.8), '#825247', S, 1, 0.6);
+    }
+  }
+  const shell = blob([[-20, -10], [-16, -23], [-3, -28], [13, -24], [18, -15], [11, -8], [-8, -7]]);
+  body(ctx, shell, '#a87155', S, { top: -28, bottom: -7 });
+  lines(ctx, [[-14, -17, -4, -21, 11, -18], [-15, -13, -4, -16, 7, -13]], '#624754', 1.2, S);
+  for (const [x, y, r] of [[-9,-23,3],[-2,-20,2.5],[-5,-17,2],[5,-24,2]]) {
+    flat(ctx, ell(x, y, r, r * 0.65), '#d2c398', S, 0.7);
+    dots(ctx, [[x, y, r * 0.38]], '#705f54', S);
+  }
+  for (const [x, y] of [[8, -24], [15, -21]]) {
+    cel(ctx, limb([[x - 4, -14], [x, y]], 3, 2.5), '#78534c', S, 1, 0.4);
+    eye(ctx, x, y, 2.5, S);
+  }
+  for (const [x, y, a] of [[14, -9, 0.25], [15, -16, -0.28]]) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(a - p.k * 0.55 + p.act * 0.80);
+    cel(ctx, blob([[0, -2], [7, -9], [17, -7], [20, -1], [12, -2], [18, 4], [9, 7], [0, 4]]), '#b67355', S, 2, 1);
+    lines(ctx, [[5, -5, 9, -7, 14, -7]], '#e6ba90', 1.1, S);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function wrackwisp(ctx, p, S) {
+  const sway = bob(p, 2.6, 3);
+  ctx.save();
+  ctx.translate(0, -11 + sway);
+  glow(ctx, 3, -18, 32, '#9edcc0', p.k * 0.55 + 0.33);
+  for (const [x, y, a] of [[-14, -21, -0.12], [-6, -18, 0.3], [4, -17, 0.8]]) {
+    const curl = sin(p.t * 3 + a) * 5;
+    cel(ctx, limb([[x, y], [x - 7, y + 8], [x - 9 + curl, y + 17], [x - 13 + curl, y + 22]], 5, 0.9), '#537e73', S, 1.2, 0.5);
+  }
+  const hood = blob([[-20, -20], [-14, -32], [-2, -35], [13, -30], [16, -20], [7, -13], [-5, -16]]);
+  cel(ctx, hood, '#6d9c89', S, 3, 1.5);
+  const veil = blob([[-9, -24], [1, -29], [13, -24], [12, -16], [3, -13], [-7, -18]]);
+  flat(ctx, veil, '#253d40', S);
+  glowEye(ctx, 3, -22, 3 + p.k, '#b6e3c0', S);
+  glowEye(ctx, 10, -21, 1.4, '#b6e3c0', S);
+  lines(ctx, [[-16, -23, -11, -29, -6, -30], [-10, -20, -7, -23]], '#c0c8a0', 1.2, S);
+  ctx.restore();
+}
+
+function ballastguard(ctx, p, S) {
+  ctx.save();
+  const stride = step(p, 5);
+  for (const [x, shift] of [[-12, stride], [11, -stride]]) {
+    cel(ctx, limb([[x, -24], [x + shift, -4]], 16, 12), '#563d4b', S);
+    cel(ctx, blob([[x + shift - 8, -5], [x + shift + 5, -8], [x + shift + 12, -2], [x + shift + 10, 2], [x + shift - 8, 2]]), '#6e6555', S, 2, 0.8);
+  }
+  const bodyPath = blob([[-24, -48], [-13, -61], [10, -60], [24, -50], [19, -23], [3, -18], [-21, -23]]);
+  body(ctx, bodyPath, '#866c55', S, { top: -60, bottom: -18 });
+  inside(ctx, bodyPath, () => {
+    lines(ctx, [[-24,-51,24,-42],[-24,-39,24,-31],[-25,-28,22,-21]], '#423443', 2, S);
+    lines(ctx, [[-20,-52,-13,-42],[-13,-41,-9,-31],[-9,-30,-4,-22]], '#bc9771', 1.3, S);
+  });
+  cel(ctx, blob([[-11,-61],[-8,-77],[4,-81],[17,-72],[18,-60],[4,-54]]), '#657b72', S);
+  flat(ctx, poly([[-5,-68],[13,-70],[16,-64],[-5,-61]]), '#2c253b', S);
+  glowEye(ctx, 7, -66, 2.8, '#9fd8b7', S);
+  for (const [x, y] of [[-19,-45],[-10,-35],[12,-30],[15,-49]]) flat(ctx, ell(x, y, 3.5, 2.4), '#a6a681', S, 0.8);
+  ctx.save();
+  ctx.translate(17, -47 + bob(p, 3, 1.3));
+  ctx.rotate(-p.k * 0.95 + p.act * 1.8);
+  cel(ctx, limb([[-3,-2],[8,7],[11,20]], 15, 12), '#6b5e50', S);
+  flat(ctx, ell(12, 23, 7, 6), '#3c373e', S);
+  cel(ctx, limb([[12, 24], [22, 44]], 5.5, 5), '#607571', S);
+  cel(ctx, blob([[13,38],[18,40],[22,47],[29,45],[30,36],[35,43],[32,51],[22,56],[13,50]]), '#6d8881', S, 2, 1);
+  ctx.restore();
+  ctx.restore();
+}
+
 export const MONSTER_ART = {
   sporeling, thornhog, gloommoth, creeper, acolyte, beetle,
   skitter, warden, shade, archer, priest, rattlesack,
   frostling, rimewolf, iciclebat, golem, snowhag, crystalsnail,
   imp, zealot, magmaslug, pyrehound, idol, martyr,
   leech, toad, mireeye, lurker, witchling, tentacle,
+  saltcrab, wrackwisp, ballastguard,
 };

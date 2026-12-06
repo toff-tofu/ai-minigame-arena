@@ -72,6 +72,12 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 - There is no dodging, here or in the ring. Red marks on the floor show where a hit will land, and minds sense them as danger.
 - Fallen vessels get back up in the next room. A run is lost only when the whole party is down at once.
 
+**Quest.** Start at level 0 with a separate vessel on the Far Coast. Pick a mission on the chart, dress and equip your vessel on the right, then depart from the pier. Solo departures share a short same-mission matching window. Matched vessels fight together in one expedition while the HUD shows your own health. An invite party uses Delve's Ready flow and can select missions unlocked by every member.
+
+- Your vessel follows the trail and fights on its own. Call strategy cards during combat and choose a path at a fork.
+- Clear encounters to teach the Quest mind, collect personal drops, and unlock more of the coast. Open **Inventory** or press **I** to switch equipment and looks between fights.
+- Quest levels, equipment, and experience are saved with the Quest vessel. On Lantern Landing, the wreckage trail can reveal a separate mission.
+
 ## How it works
 
 - `public/js/sim/` is the game itself, plain JavaScript with no DOM. It covers the fixed 60 Hz fight simulation, the mind (a neural network of a chosen shape with per-card output heads and a reflex grid), scripted partners, the reward shaping and the deathmatch rules. The same files run in the page, in Web Workers and on the server.

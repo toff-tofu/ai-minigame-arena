@@ -9,6 +9,7 @@ function hasProgress(save, allowLegacyStarter = false) {
   const slots = saveSlots(save);
   return slots.length > 1 || save.echoes?.length > 0 || save.sparring?.length > 0
     || save.progress?.localBattleReceipts?.length > 0
+    || save.quest?.progress?.xp > 0
     || ['wins', 'losses', 'draws'].some((result) => Number(save.record?.[result]) > 0)
     || slots.some((slot) => [slot?.mind?.rounds, slot?.mind?.combat, slot?.mind?.boutsTried, slot?.mind?.opt?.t, slot?.history?.length]
       .some((count) => Number(count) > 0));
@@ -16,6 +17,10 @@ function hasProgress(save, allowLegacyStarter = false) {
 
 export function wouldLoseProgress(incoming, saved) {
   if (!incoming || !saved) return false;
+  if ((incoming.quest?.progress?.xp || 0) < (saved.quest?.progress?.xp || 0)) {
+    // Quest has no reset action. A lower value signals an older save.
+    return true;
+  }
   const incomingXp = cappedXp(incoming.progress?.xp);
   const savedXp = cappedXp(saved.progress?.xp);
   // A save with less XP and a smaller roster is an older or separate copy.

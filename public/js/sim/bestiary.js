@@ -478,9 +478,30 @@ export const BOSSES = {
   },
 };
 
-export const ALL = { ...MONSTERS, ...BOSSES };
+// Coast creatures are Quest encounters and stay out of Delve's decks.
+const COAST_CREATURES = {
+  saltcrab: {
+    name: 'Saltclaw', biome: 'bog', hp: 43, r: 17, speed: 142, move: 'chase',
+    keep: 43, blood: '#a45f48',
+    attacks: [bite({ id: 'pinch', arc: 1.9, dmg: 9, windup: 0.44, reach: 52 })],
+  },
+  wrackwisp: {
+    name: 'Wrack Wisp', biome: 'bog', hp: 48, r: 14, speed: 115, flies: true,
+    move: 'kite', keep: 195, blood: '#81ab9d',
+    attacks: [bolt({ id: 'saltlight', count: 3, spread: 0.4, cd: 2.5, look: 'bubble' }),
+      nova({ id: 'wash', range: [0, 120], count: 7, speed: 210, look: 'bubble' })],
+  },
+  ballastguard: {
+    name: 'Ballast Guard', biome: 'bog', hp: 185, r: 26, speed: 105, move: 'chase',
+    keep: 65, blood: '#937459', mass: 4,
+    attacks: [slam({ id: 'anchor', r: 105, dmg: 20, windup: 0.85, cd: 2.8 }),
+      charge({ id: 'heave', dmg: 16, speed: 345, dist: 280 }),
+      wave({ id: 'swell', r: 220, dmg: 13, look: 'water' })],
+  },
+};
+export const ALL = { ...MONSTERS, ...BOSSES, ...COAST_CREATURES };
 export const MONSTER_IDS = Object.keys(MONSTERS);
 export const BOSS_IDS = Object.keys(BOSSES);
 // Stable type numbers for network snapshots.
-export const TYPE_LIST = [...MONSTER_IDS, ...BOSS_IDS];
+export const TYPE_LIST = [...MONSTER_IDS, ...BOSS_IDS, ...Object.keys(COAST_CREATURES)];
 export const TYPE_INDEX = Object.fromEntries(TYPE_LIST.map((t, i) => [t, i]));

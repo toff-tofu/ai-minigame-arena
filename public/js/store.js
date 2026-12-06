@@ -7,6 +7,7 @@ import { PARTNER_ORDER } from './sim/partners.js';
 import { DRILL_ORDER } from './sim/drills.js';
 import { makeRng } from './sim/rng.js';
 import { headRules } from './sim/rules.js';
+import { questLoadout, questProgress } from './sim/quest-data.js';
 import { applyCombatLessons } from './sim/combat-experience.js';
 
 export const SAVE_KEY = 'skirry.save.v1';
@@ -198,7 +199,11 @@ export function loadState(raw = readSave()) {
     if (seen.has(slot.vessel.id)) slot.vessel.id = newBotId();
     seen.add(slot.vessel.id);
   }
+  const expedition = questProgress(raw?.quest?.progress);
+  const questSlot = raw?.quest?.slot?.vessel ? readVessel(raw.quest.slot) : freshVessel();
+  questSlot.vessel = questLoadout(questSlot.vessel, expedition);
   const state = {
+    quest: { slot: questSlot, progress: expedition },
     slots: slots.length ? slots : [freshVessel()],
     activeSlot,
     record: { wins: 0, losses: 0, draws: 0, ...raw?.record },
@@ -228,6 +233,7 @@ function encodeVessel(slot) {
 function encodeState(s) {
   return {
     slots: s.slots.map(encodeVessel),
+    ...(s.quest && { quest: { slot: encodeVessel(s.quest.slot), progress: s.quest.progress } }),
     activeSlot: s.activeSlot,
     record: s.record,
     progress: s.progress,

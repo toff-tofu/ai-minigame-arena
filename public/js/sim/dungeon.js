@@ -223,9 +223,9 @@ function emptyStats() { return { dealt: 0, taken: 0, kos: 0, downs: 0, hearts: 0
 
 export class Dungeon {
   /** vessels: [{ name, look, loadout, params, rules, cards, team? }] (max six) */
-  constructor({ vessels, dungeon = 'grove', seed = 1, rooms, boss, learn = [] }) {
+  constructor({ vessels, dungeon = 'grove', seed = 1, rooms, boss, learn = [], plan = null }) {
     this.vessels = vessels.slice(0, MAX_PARTY);
-    this.plan = planRun(dungeon, seed, this.vessels.length, { rooms, boss });
+    this.plan = plan || planRun(dungeon, seed, this.vessels.length, { rooms, boss });
     this.D = DUNGEON_BY_ID[this.plan.dungeon];
     this.seed = seed;
     this.scale = partyScale(this.vessels.length, this.D.hard);

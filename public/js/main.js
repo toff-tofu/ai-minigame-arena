@@ -15,6 +15,7 @@ import { DraftScreen } from './ui/draft.js';
 import { TrainScreen } from './ui/train.js';
 import { FightScreen } from './ui/fight.js';
 import { DelveScreen } from './ui/delve.js';
+import { QuestScreen } from './ui/quest.js';
 import { bindAutoCards } from './ui/auto-cards.js';
 import { $, $$, toast, fmt, initFolios } from './ui/widgets.js';
 
@@ -64,6 +65,7 @@ const app = {
   },
   get character() { return state.slots[state.activeSlot]; },
   get username() { return account?.username; },
+  get accountId() { return account?.account ?? null; },
   selectSlot(index) {
     if (!state.slots[index]) return;
     app.trainer.stop();
@@ -160,6 +162,7 @@ app.trainer = new Trainer(app);
 const screens = {
   draft: new DraftScreen(app),
   train: new TrainScreen(app),
+  quest: new QuestScreen(app),
 };
 const phaseLinks = $$('.path a');
 if (account) {
@@ -270,7 +273,7 @@ for (const [name, saved] of activities?.entries ?? []) {
 // Handy for poking at the game from the browser console.
 globalThis.skirry = { app, screens };
 
-startScreenLoop(() => screens[app.active], globalThis, () => [screens.fight, screens.delve]);
+startScreenLoop(() => screens[app.active], globalThis, () => [screens.fight, screens.delve, screens.quest]);
 
 if (!state.seenIntro) {
   state.seenIntro = true;

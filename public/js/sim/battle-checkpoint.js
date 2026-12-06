@@ -1,6 +1,7 @@
 import { decodeParams, encodeParams } from './brain.js';
 import { Dungeon } from './dungeon.js';
 import { Match } from './match.js';
+import { QuestRun } from './quest.js';
 import { rngFromState } from './rng.js';
 
 function saveWorld({ rng, ext, events, ...world }) {
@@ -18,10 +19,11 @@ function mapClips(clips, mapWorld) {
 }
 
 export function captureBattle(battle) {
-  const { world, experience, controllers, vessels, playerAction, D, ...state } = battle;
+  const { world, experience, controllers, vessels, playerAction, D, rng, ...state } = battle;
   return {
     state,
     world: saveWorld(world),
+    ...(rng && { randomState: rng.state() }),
     vessels: vessels.map((vessel) => ({ ...vessel, params: encodeParams(vessel.params) })),
     experience: experience && { ...experience, clips: mapClips(experience.clips.filter((clip) => !clip.done), saveWorld) },
     controllers: controllers.map((controller) => {
@@ -37,9 +39,13 @@ export function restoreBattle(screen, saved, playerAction = null) {
   const vessels = saved.vessels.map((vessel) => ({ ...vessel, params: decodeParams(vessel.params) }));
   if (!vessels.length || vessels.some((vessel) => !vessel.params) || !world.fighters?.length) throw new Error('Invalid battle checkpoint');
   const learn = experience?.pupils.map((pupil) => pupil.side) || [];
-  const battle = screen === 'delve'
-    ? new Dungeon({ vessels, dungeon: state.plan.dungeon, seed: state.seed, learn })
-    : new Match({ vessels, arena: state.arena, playerAction, learn });
+  let battle;
+  if (screen === 'quest') {
+    battle = new QuestRun({ vessels, mission: state.plan.mission.id, seed: state.seed, profiles: state.profiles });
+    battle.rng = rngFromState(...saved.randomState);
+  } else if (screen === 'delve') {
+    battle = new Dungeon({ vessels, dungeon: state.plan.dungeon, seed: state.seed, learn });
+  } else battle = new Match({ vessels, arena: state.arena, playerAction, learn });
   const { ext } = battle.world;
   Object.assign(battle, state, { world: restoreWorld(world, ext) });
   if (experience) Object.assign(battle.experience, {

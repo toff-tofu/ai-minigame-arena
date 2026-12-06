@@ -27,6 +27,9 @@
       <a role="link" aria-disabled="true" data-screen="delve">
         <span class="medal" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M6 28V14C6 8 10.5 4 16 4s10 4 10 10v14"/><path d="M10 28v-5h12v5"/><path d="M12 23v-4h8v4"/><circle cx="13.5" cy="13" r="1.6"/><circle cx="18.5" cy="13" r="1.6"/></svg></span>
         <span class="path-step">Delve</span><small>Descend as a party</small></a>
+      <a href="#quest" data-screen="quest">
+        <span class="medal" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="m5 8 7-3 8 3 7-3v19l-7 3-8-3-7 3zM12 5v19M20 8v19"/><path d="m9 19 5-5 4 3 5-5"/></svg></span>
+        <span class="path-step">Quest</span><small>Explore the far coast</small></a>
     </nav>
     <div class="chip" id="vessel-chip">
       <span class="chip-portrait" id="chip-portrait"></span>
@@ -521,6 +524,74 @@
         </div>
         <div class="result" id="dv-result" hidden></div>
       </div>
+    </section>
+    <section class="screen" id="screen-quest" data-screen="quest" hidden>
+      <canvas id="qt-canvas" aria-label="The expedition" tabindex="-1"></canvas>
+      <div class="lobby quest-lobby" id="qt-lobby">
+        <div class="lobby-left">
+          <section class="lobby-panel gate frame" aria-labelledby="qt-gate-title">
+            <div class="gate-head"><h2 id="qt-gate-title">The pier</h2></div>
+            <div class="seal" id="qt-seal" data-state="idle">
+              <svg class="seal-runes" viewBox="0 0 200 200" aria-hidden="true">
+                <circle cx="100" cy="100" r="96"/><circle cx="100" cy="100" r="84"/>
+                <g id="qt-seal-ticks"></g><path d="M100 14 147 100 100 186 53 100Z M14 100H186"/>
+              </svg>
+              <button class="seal-core" id="qt-go" type="button"><span class="seal-big" id="qt-go-big">Depart</span><span class="seal-small" id="qt-go-small"></span></button>
+            </div>
+            <p class="gate-line" id="qt-line" role="status"></p>
+          </section>
+          <section class="lobby-panel party frame" aria-labelledby="qt-party-title">
+            <div class="panel-head"><h3 id="qt-party-title">Party</h3><span class="party-code" id="qt-code"></span></div>
+            <div class="party-slots" id="qt-seats"></div>
+            <div class="row party-actions" id="qt-party-actions"></div>
+          </section>
+        </div>
+        <section class="lobby-panel frame quest-map-panel" aria-labelledby="qt-chart-title">
+          <div class="panel-head"><h3 id="qt-chart-title">The Far Coast</h3></div>
+          <div class="quest-chart">
+            <canvas id="qt-chart" width="760" height="646" aria-hidden="true"></canvas>
+            <div id="qt-missions" class="quest-missions" role="group" aria-label="Charted missions"></div>
+          </div>
+          <div class="quest-mission-detail" aria-live="polite">
+            <h3 id="qt-mission-title"></h3><p id="qt-mission-line"></p><p class="fine" id="qt-mission-state"></p>
+          </div>
+        </section>
+        <section class="lobby-panel lobby-right frame quest-loadout" aria-labelledby="qt-vessel-title">
+          <div class="panel-head"><h3 id="qt-vessel-title">Your vessel</h3><span class="party-code" id="qt-level"></span></div>
+          <div class="quest-portrait" id="qt-portrait"></div>
+          <div class="path-bar" id="qt-xp" role="progressbar" aria-label="Quest level progress" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+          <p class="fine quest-lessons" id="qt-lessons"></p>
+          <div class="quest-inventory-host" id="qt-loadout"></div>
+        </section>
+      </div>
+      <div class="match quest-run" id="qt-run" hidden>
+        <div class="dv-top quest-objective">
+          <h2 id="qt-objective"></h2>
+          <p class="clock-note" id="qt-encounter"></p>
+          <div class="bossbar" id="qt-boss" hidden><b></b><small></small><div class="bar"><i></i></div></div>
+          <p class="target-hint" id="qt-hint" role="status"></p>
+        </div>
+        <div class="dv-party" id="qt-health" aria-label="Vessel health"></div>
+        <div class="quest-run-controls">
+          <button class="btn btn-quiet" id="qt-open-pack" type="button">Inventory <kbd>I</kbd></button>
+          <div id="qt-loot" class="quest-loot" aria-live="polite"></div>
+        </div>
+        <div class="quest-fork frame" id="qt-fork" hidden>
+          <h3>The trail forks</h3>
+          <div class="row">
+            <button id="qt-main-route" class="btn btn-primary" type="button">Follow the lanterns</button>
+            <button id="qt-branch-route" class="btn btn-quiet" type="button">Follow the wreckage</button>
+          </div>
+          <p class="fine" id="qt-fork-line"></p>
+        </div>
+        <div class="commands" id="qt-commands" aria-label="Strategy cards"></div>
+        <div class="result" id="qt-result" hidden></div>
+      </div>
+      <dialog class="frame quest-pack" id="qt-pack" aria-labelledby="qt-pack-title">
+        <div class="panel-head"><h3 id="qt-pack-title">Inventory</h3><form method="dialog"><button class="btn btn-quiet" type="submit">Close</button></form></div>
+        <p class="fine" id="qt-equip-status"></p>
+        <div class="quest-inventory-host" id="qt-pack-items"></div>
+      </dialog>
     </section>
   </main>
 
