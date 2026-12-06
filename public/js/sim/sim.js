@@ -314,7 +314,7 @@ function releaseSpellCore(world, f) {
   } else if (kind === 'wall') {
     const cx = f.x + ax * sp.range, cy = f.y + ay * sp.range;
     const px = -ay * sp.length / 2, py = ax * sp.length / 2;
-    const wall = { owner: f.side, x1: cx - px, y1: cy - py, x2: cx + px, y2: cy + py, len: sp.length, thick: sp.thick, t: 0, life: sp.life, id: world.tick * 2 + f.side };
+    const wall = { owner: f.side, team: f.team, x1: cx - px, y1: cy - py, x2: cx + px, y2: cy + py, len: sp.length, thick: sp.thick, t: 0, life: sp.life, id: world.tick * 2 + f.side };
     const mine = world.walls.filter((w) => w.owner === f.side && !w.door && !w.fort);
     if (mine.length >= sp.max) {
       const old = mine[0];
@@ -644,15 +644,18 @@ function physics(world) {
       if (kn < 0) { f.kx -= kn * nx * 1.4; f.ky -= kn * ny * 1.4; }
       if (f.st === 'dash') f.stT = f.spell.dur;
     }
-    // Walls are solid (except to ghosts).
+    // Ghosts, phased bodies and vessels allowed through a wall skip its displacement.
     if (!f.cloak.ghost && !(f.phaseT > 0)) for (const w of world.walls) {
+      if (world.passableWall?.(f, w)) continue;
       closestOnSegment(f.x, f.y, w.x1, w.y1, w.x2, w.y2, c);
       const ox = f.x - c.x, oy = f.y - c.y;
       const od = Math.hypot(ox, oy), min = w.thick / 2 + rad(f);
       if (od < min) {
         const nx = od > 1e-4 ? ox / od : -(w.y2 - w.y1) / w.len, ny = od > 1e-4 ? oy / od : (w.x2 - w.x1) / w.len;
-        f.x = c.x + nx * min;
-        f.y = c.y + ny * min;
+        const x = c.x + nx * min, y = c.y + ny * min;
+        if (world.terrain && world.terrain.cut(f.x, f.y, x, y, rad(f)) < 1) continue;
+        f.x = x;
+        f.y = y;
         const vn = f.vx * nx + f.vy * ny, kn = f.kx * nx + f.ky * ny;
         if (kn < 0) f.slam = Math.max(f.slam || 0, -kn);
         if (vn < 0) { f.vx -= vn * nx; f.vy -= vn * ny; }

@@ -129,6 +129,8 @@ export class QuestWorld {
     world.borderR = QUEST_HALF * 2;
     world.terrain = this.map;
     world.safeVessel = (f) => !f.mon && questCamp(f.x, f.y);
+    // A friendly wall still stops attacks, but vessels can follow the squad through it.
+    world.passableWall = (f, wall) => !f.mon && f.team === wall.team;
     // Several new squads can deploy at the same shelter without pushing each other out.
     world.skipBodyContact = (a, b) => a.squad !== b.squad && world.safeVessel(a) && world.safeVessel(b);
     world.allocateSide = () => this.nextSide++;

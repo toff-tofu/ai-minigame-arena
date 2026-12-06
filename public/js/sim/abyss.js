@@ -242,7 +242,7 @@ export const ABYSS_WEAPON = {
       }
       for (const w of mine) { world.walls.splice(world.walls.indexOf(w), 1); emit(world, { type: 'wallFall', x: (w.x1 + w.x2) / 2, y: (w.y1 + w.y2) / 2, id: w.id }); }
       const d = rad(f) + 34, cx = f.x + ax * d, cy = f.y + ay * d, px = -ay * c.len / 2, py = ax * c.len / 2;
-      const wall = { owner: f.side, door: true, x1: cx - px, y1: cy - py, x2: cx + px, y2: cy + py, len: c.len, thick: c.thick, t: 0, life: c.life, id: 2e7 + world.tick * 2 + f.side };
+      const wall = { owner: f.side, team: f.team, door: true, x1: cx - px, y1: cy - py, x2: cx + px, y2: cy + py, len: c.len, thick: c.thick, t: 0, life: c.life, id: 2e7 + world.tick * 2 + f.side };
       world.walls.push(wall);
       emit(world, { type: 'wallRise', who: f.side, x: cx, y: cy, id: wall.id, door: true });
     },

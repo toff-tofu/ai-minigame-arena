@@ -9,7 +9,7 @@ import { QUEST_CAMPS, QUEST_CAMP_RADIUS, QUEST_HALF, QUEST_LANDMARKS, QUEST_RADI
 import { QUEST_PROPS, QUEST_PROP_VARIANTS } from '../public/js/sim/quest-scenery.js';
 import { QuestWorld } from '../public/js/sim/quest.js';
 import { makeRng } from '../public/js/sim/rng.js';
-import { applyDamage } from '../public/js/sim/sim.js';
+import { applyDamage, rad, releaseSpell, step, wallCut } from '../public/js/sim/sim.js';
 import { battleReceipt, combatContext, learnFromCombat, loadState, vesselForFight } from '../public/js/store.js';
 
 const length = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -92,6 +92,63 @@ test('scenery uses all ten variants per family and solid footprints match the sh
     assert.equal(b.x, x * QUEST_TILE);
     assert.equal(b.y, y * QUEST_TILE);
   }
+});
+
+// Put a real Wall cast beside a boulder with a vessel-sized gap on the caster's side.
+function raiseWallByRock(field, caster, bodyRadius) {
+  const { world, map } = field;
+  let spot;
+  map.forTiles(0, 0, 1700, (tile) => {
+    if (spot) return;
+    for (const rock of tile.props) {
+      if (rock.kind !== 'rock') continue;
+      const y = rock.y, x = rock.x - rock.hit.w / 2 - bodyRadius - 5;
+      const wallX = x - 3, casterX = wallX - caster.spell.range;
+      const guideX = wallX - 48;
+      const pushedX = wallX + caster.spell.thick / 2 + bodyRadius;
+      if (map.cut(casterX, y, x, y, bodyRadius + 2) < 1 || map.blocked(guideX, y, 24)) continue;
+      if (!map.blocked(pushedX, y, bodyRadius)) continue;
+      spot = { x, y, wallX, guideX, casterX };
+      break;
+    }
+  });
+  assert.ok(spot, 'an open approach to a solid rock');
+  Object.assign(caster, { x: spot.casterX, y: spot.y, aim: 0 });
+  releaseSpell(world, caster);
+  return spot;
+}
+
+test('vessels regroup through a friendly Wall without being pushed inside a rock', () => {
+  const field = new QuestWorld();
+  const casterSpec = spec(1);
+  casterSpec.loadout = { ...casterSpec.loadout, spell: 'wall' };
+  const squad = field.addSquad('a', [casterSpec, spec(2)]);
+  field.refreshSpawns = () => {};
+  for (const f of field.actors) if (f.mon) field.remove(f.side);
+  const [caster, ally] = squad.members.map(({ f }) => f);
+  const { x, y, wallX, guideX, casterX } = raiseWallByRock(field, caster, rad(ally));
+  Object.assign(ally, { x, y });
+  squad.center = { x: guideX, y };
+
+  for (let i = 0; i < 110; i++) {
+    field.tick();
+    assert.ok(!field.map.blocked(ally.x, ally.y, rad(ally)), 'a wall cannot push an ally into the rock');
+  }
+  assert.ok(ally.x < wallX, 'the vessel crosses while the wall is still standing');
+  assert.equal(field.world.walls.length, 1);
+  assert.ok(wallCut(field.world, casterX, y, x, y) < 1, 'the wall still blocks attacks');
+});
+
+test('a Wall cannot push a monster inside solid scenery', () => {
+  const field = new QuestWorld();
+  const casterSpec = spec();
+  casterSpec.loadout = { ...casterSpec.loadout, spell: 'wall' };
+  const squad = field.addSquad('a', [casterSpec]);
+  const caster = squad.members[0].f;
+  const { x, y } = raiseWallByRock(field, caster, 17);
+  const monster = spawnMonster(field.world, 'saltcrab', x, y, 0);
+  step(field.world, {});
+  assert.ok(!field.map.blocked(monster.x, monster.y, rad(monster)), 'wall displacement respects terrain');
 });
 
 test('five Draft vessels follow the circle across a region edge and regroup', () => {
