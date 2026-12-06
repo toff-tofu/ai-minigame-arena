@@ -167,17 +167,21 @@ export function createQuest({ send, makeCode, cleanVessel, clock = () => perform
       const vessel = cleanVessel(msg.vessel);
       if (!vessel) { error(c, 'Quest could not read your vessel.'); return; }
       const progress = questProgress(msg.progress);
-      const key = c.quest?.key ?? identity(c, msg.key);
+      const previous = c.quest;
+      const key = previous?.key ?? identity(c, msg.key);
       const sanitized = questLoadout(vessel, progress);
       sanitized.lessons = Math.max(0, Math.min(10000, Number(msg.lessons) || 0));
-      const updated = c.quest && JSON.stringify([c.quest.vessel.look, c.quest.vessel.loadout, c.quest.progress.completed, c.quest.progress.found]) !==
+      const updated = previous && JSON.stringify([previous.vessel.look, previous.vessel.loadout, previous.progress.completed, previous.progress.found]) !==
         JSON.stringify([sanitized.look, sanitized.loadout, progress.completed, progress.found]);
       c.quest = { vessel: sanitized, progress, key };
       if (msg.resume) {
         if (resume(c, msg.activity)) return;
         if (msg.activity) send(c, { t: 'qMissing', id: msg.activity });
       }
-      if (updated && c.qParty) resetParty(c.qParty);
+      if (c.qParty && previous) {
+        if (updated) resetParty(c.qParty);
+        else if (previous.vessel.name !== sanitized.name) partyState(c.qParty);
+      }
       send(c, { t: 'qWelcome' });
       return;
     }

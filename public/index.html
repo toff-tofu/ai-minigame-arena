@@ -542,8 +542,8 @@
           </section>
           <section class="lobby-panel party frame" aria-labelledby="qt-party-title">
             <div class="panel-head"><h3 id="qt-party-title">Party</h3><span class="party-code" id="qt-code"></span></div>
-            <div class="party-slots" id="qt-seats"></div>
             <div class="row party-actions" id="qt-party-actions"></div>
+            <div class="party-slots" id="qt-seats"></div>
           </section>
         </div>
         <section class="lobby-panel frame quest-map-panel" aria-labelledby="qt-chart-title">
@@ -558,6 +558,10 @@
         </section>
         <section class="lobby-panel lobby-right frame quest-loadout" aria-labelledby="qt-vessel-title">
           <div class="panel-head"><h3 id="qt-vessel-title">Your vessel</h3><span class="party-code" id="qt-level"></span></div>
+          <label class="field">
+            <span>Quest vessel name</span>
+            <input id="qt-vessel-name" maxlength="18" autocomplete="off" spellcheck="false">
+          </label>
           <div class="quest-portrait" id="qt-portrait"></div>
           <div class="path-bar" id="qt-xp" role="progressbar" aria-label="Quest level progress" aria-valuemin="0" aria-valuemax="100"><i></i></div>
           <p class="fine quest-lessons" id="qt-lessons"></p>

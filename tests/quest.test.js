@@ -106,11 +106,17 @@ test('Quest invite parties intersect unlocks, wait for Ready, and give each memb
   assert.equal(b.last('qParty').mission, 'landing');
   const revision = a.last('qParty').revision;
   a.tell({ t: 'qReady', ready: true, revision });
+  a.tell({ t: 'qHello', vessel: { ...a.client.quest.vessel, params: vesselForFight(profile().quest.slot).params, name: 'Tideglass' },
+    progress: a.client.quest.progress });
+  assert.equal(b.last('qParty').members[0].name, 'Tideglass');
+  assert.equal(b.last('qParty').members[0].ready, true);
+  assert.equal(b.last('qParty').revision, revision);
   b.tell({ t: 'qReady', ready: true, revision: revision - 1 });
   assert.equal(a.last('qStart'), undefined);
   b.tell({ t: 'qReady', ready: true, revision });
   const started = a.last('qStart');
   assert.equal(started.group, 'invite');
+  assert.equal(started.vessels[0].name, 'Tideglass');
   assert.equal(started.id, b.last('qStart').id);
   s.until(() => a.last('qSnap')?.snap.ph === 'fork');
   b.tell({ t: 'qRoute', id: started.id, branch: false });

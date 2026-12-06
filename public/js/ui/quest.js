@@ -1,4 +1,4 @@
-import { CLOAKS, KIND_NAMES, SPELLS, WEAPONS, cardTarget } from '../sim/constants.js';
+import { CLOAKS, KIND_NAMES, SPELLS, WEAPONS, cardTarget, cleanText } from '../sim/constants.js';
 import { ALL } from '../sim/bestiary.js';
 import { dungeonView } from '../sim/dungeon.js';
 import { QUEST_BY_ID, QUEST_GEAR, QUEST_ITEMS, QUEST_LOOK, QUEST_MISSIONS, QUEST_PARTY_LIMIT, QUEST_START, partyMissions, questEquip, questLevel, questVisible } from '../sim/quest-data.js';
@@ -74,6 +74,11 @@ export class QuestScreen {
     this.guestKey = this.sessionKey();
     this.hosts = { lobby: $('#qt-lobby'), map: $('#qt-missions'), run: $('#qt-run'), pack: $('#qt-pack'),
       loot: $('#qt-loot'), commands: $('#qt-commands'), result: $('#qt-result') };
+    this.nameInput = $('#qt-vessel-name');
+    this.nameInput.addEventListener('blur', () => this.renameVessel());
+    this.nameInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.isComposing) this.nameInput.blur();
+    });
     drawSealTicks($('#qt-seal-ticks'));
     $('#qt-go').addEventListener('click', () => this.depart());
     $('#qt-open-pack').addEventListener('click', () => this.openPack());
@@ -233,13 +238,20 @@ export class QuestScreen {
       const m = members[i];
       return partySlot(m, m ? p ? m.ready ? 'Ready' : 'Not ready' : 'You' : '');
     }));
-    $('#qt-party-actions').replaceChildren(...partyInviteControls({
-      code: p?.code,
-      onCreate: () => this.withServer({ t: 'qCreate', mission: this.selected }),
-      onJoin: (code) => this.withServer({ t: 'qJoin', code }),
-      onLeave: () => this.send({ t: 'qLeave' }),
-    }));
-    $('#qt-party-actions').inert = this.departing;
+    const actions = $('#qt-party-actions');
+    const inviteCode = p?.code ?? null;
+    if (inviteCode !== this.inviteCode) {
+      this.inviteCode = inviteCode;
+      actions.replaceChildren(...partyInviteControls({
+        code: inviteCode,
+        onCreate: () => this.withServer({ t: 'qCreate', mission: this.selected }),
+        onJoin: (code) => this.withServer({ t: 'qJoin', code }),
+        onLeave: () => this.send({ t: 'qLeave' }),
+      }));
+    }
+    actions.inert = this.departing;
+    if (document.activeElement !== this.nameInput) this.nameInput.value = this.vessel.name;
+    this.nameInput.disabled = this.departing;
     $('#qt-level').textContent = `Quest level ${questLevel(progress.xp)}`;
     const xp = progress.xp % 100;
     $('#qt-xp').setAttribute('aria-valuenow', xp);
@@ -249,6 +261,17 @@ export class QuestScreen {
     this.renderMap();
     this.inventory($('#qt-loadout'));
     if (!this.preview) this.previewLanding();
+  }
+
+  renameVessel() {
+    const name = cleanText(this.nameInput.value, this.nameInput.maxLength, this.vessel.name);
+    this.nameInput.value = name;
+    if (name === this.vessel.name) return;
+    this.vessel.name = name;
+    const seatName = $('#qt-seats .you b');
+    if (seatName) seatName.textContent = name;
+    this.app.save();
+    this.hello();
   }
 
   paintPortrait() {

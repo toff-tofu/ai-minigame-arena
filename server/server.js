@@ -19,7 +19,7 @@ import { Match } from '../public/js/sim/match.js';
 import { combatPraise } from '../public/js/sim/combat-experience.js';
 import { decodeParams, encodeParams } from '../public/js/sim/brain.js';
 import { Autopilot } from '../public/js/sim/planner.js';
-import { WEAPONS, SPELLS, CLOAKS, LOOK, DEFAULT_LOOK, CARD_SIGILS, MAX_CARDS, FFA_MIN, FFA_MAX, ARENAS, cardTarget, cleanRules } from '../public/js/sim/constants.js';
+import { WEAPONS, SPELLS, CLOAKS, LOOK, DEFAULT_LOOK, CARD_SIGILS, MAX_CARDS, FFA_MIN, FFA_MAX, ARENAS, cardTarget, cleanRules, cleanText } from '../public/js/sim/constants.js';
 
 const ROOT = resolve(fileURLToPath(new URL('../public', import.meta.url)));
 const PORT = Number(process.env.PORT) || 4173;
@@ -309,11 +309,6 @@ const matches = new Set();
 let nextId = 1;
 
 const send = (c, msg) => { if (c.ws.open) c.ws.send(JSON.stringify(msg)); };
-
-function cleanText(s, max, fallback) {
-  const t = String(s ?? '').replace(/[^\p{L}\p{N} '’\-.!?]/gu, '').trim().slice(0, max);
-  return t || fallback;
-}
 
 function cleanVessel(v) {
   if (!v || typeof v !== 'object') return null;

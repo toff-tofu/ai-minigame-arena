@@ -684,6 +684,11 @@ export const KIND_NAMES = { lamb: 'Lamb', fox: 'Fox', cat: 'Cat', hare: 'Hare', 
 
 export const DEFAULT_LOOK = { kind: 'lamb', horns: 'curl', ears: 'floppy', eyes: 'round', mark: 'moon', wool: LOOK.wool[0], cloak: LOOK.cloak[0] };
 
+export function cleanText(s, max, fallback) {
+  const t = String(s ?? '').replace(/[^\p{L}\p{N} '’\-.!?]/gu, '').trim().slice(0, max);
+  return t || fallback;
+}
+
 // Clearings to fight in. They only change how the ground looks.
 export const ARENAS = [
   { id: 'grove', name: 'Moss grove', line: 'Candles and old stones under the trees.' },
