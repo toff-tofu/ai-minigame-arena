@@ -82,20 +82,20 @@ export const QUEST_MISSIONS = [
 
 export const QUEST_BY_ID = Object.fromEntries(QUEST_MISSIONS.map((mission) => [mission.id, mission]));
 export const QUEST_GEAR = { weapon: WEAPONS, spell: SPELLS, cloak: CLOAKS };
-export const QUEST_LOOK = { kind: 'kind', wool: 'wool', cloakDye: 'cloak' };
-export const QUEST_ITEMS = Object.fromEntries([
+export const QUEST_LOOK = { kind: 'kind', horns: 'horns', wool: 'wool', cloakDye: 'cloak' };
+export const QUEST_STARTER_ITEMS = [
   ...Object.entries(DEFAULT_LOADOUT).map(([type, value]) => `${type}:${value}`),
-  ...Object.entries(QUEST_LOOK).map(([type, key]) => `${type}:${DEFAULT_LOOK[key]}`),
+  ...Object.entries(QUEST_LOOK).flatMap(([type, key]) =>
+    (type === 'horns' ? LOOK.horns : [DEFAULT_LOOK[key]]).map((value) => `${type}:${value}`)),
+];
+
+export const QUEST_ITEMS = Object.fromEntries([
+  ...QUEST_STARTER_ITEMS,
   ...QUEST_MISSIONS.flatMap((mission) => [...mission.loot, ...(mission.reward ? [mission.reward] : [])]),
 ].map((id) => {
   const [type, value] = id.split(':');
   return [id, { id, type, value }];
 }).filter(([, { type, value }]) => QUEST_GEAR[type]?.[value] || LOOK[QUEST_LOOK[type]]?.includes(value)));
-
-export const QUEST_STARTER_ITEMS = [
-  ...Object.entries(DEFAULT_LOADOUT).map(([type, value]) => `${type}:${value}`),
-  ...Object.entries(QUEST_LOOK).map(([type, key]) => `${type}:${DEFAULT_LOOK[key]}`),
-];
 
 const known = (table, id) => typeof id === 'string' && Object.hasOwn(table, id);
 const unique = (items) => [...new Set(items)];
@@ -121,7 +121,7 @@ export const partyMissions = (profiles) => QUEST_MISSIONS.filter((mission) =>
 
 export function questEquip(vessel, profile, id) {
   const item = Object.hasOwn(QUEST_ITEMS, id) ? QUEST_ITEMS[id] : null;
-  if (!item || !profile.items.includes(id)) return false;
+  if (!item || (!profile.items.includes(id) && !QUEST_STARTER_ITEMS.includes(id))) return false;
   if (QUEST_GEAR[item.type]) vessel.loadout[item.type] = item.value;
   else vessel.look[QUEST_LOOK[item.type]] = item.value;
   return true;

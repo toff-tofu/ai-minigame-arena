@@ -8,9 +8,11 @@ import { loadActivity, newActivityId, saveActivity } from '../activity-checkpoin
 import { drawSpellIcon, drawVessel, drawWeaponIcon, idlePose, portrait, CANDLE, WISP, BLOOD } from '../render/art.js';
 import { QuestArena, drawQuestChart } from '../render/quest.js';
 import { vesselForFight } from '../store.js';
+import { HORN_NAMES } from './names.js';
 import { $, $$, drawSealTicks, el, partyInviteControls, partySlot, renderCommandCards, tarotButton, toast } from './widgets.js';
 
-const SECTIONS = { weapon: 'Weapons', spell: 'Spells', cloak: 'Cloaks', kind: 'Looks', wool: 'Fur', cloakDye: 'Dyes' };
+const SECTIONS = { weapon: 'Weapons', spell: 'Spells', cloak: 'Cloaks', looks: 'Looks', wool: 'Fur', cloakDye: 'Dyes' };
+const LOOK_SECTIONS = { kind: 'Animal', horns: 'Horns' };
 const COLOURS = {
   '#efe4d0': 'Ivory', '#7a8a5c': 'Alder', '#9a8c86': 'Chalk', '#5b6f8c': 'Sea mist', '#2a2430': 'Blackthorn',
   '#a8243a': 'Crimson', '#1f6b6b': 'Sea glass', '#3d5c8c': 'Deep water', '#2f2934': 'Pitch', '#6a3d7c': 'Storm', '#c08a2b': 'Beacon',
@@ -27,7 +29,9 @@ const ICONS = {
 };
 const displayName = (id) => {
   const item = QUEST_ITEMS[id];
-  return item && (QUEST_GEAR[item.type]?.[item.value]?.name ?? KIND_NAMES[item.value] ?? COLOURS[item.value] ?? item.value);
+  if (!item) return undefined;
+  if (item.type === 'horns') return HORN_NAMES[item.value];
+  return QUEST_GEAR[item.type]?.[item.value]?.name ?? KIND_NAMES[item.value] ?? COLOURS[item.value] ?? item.value;
 };
 const nodeIcon = (id) => {
   const ns = 'http://www.w3.org/2000/svg';
@@ -62,6 +66,7 @@ export class QuestScreen {
     this.selected = QUEST_START;
     this.inspect = QUEST_START;
     this.category = 'weapon';
+    this.lookCategory = 'kind';
     this.party = null;
     this.mode = null;
     this.run = null;
@@ -336,12 +341,19 @@ export class QuestScreen {
     const progress = this.quest.progress;
     const owned = live ? [...new Set([...progress.items, ...(this.runItems || [])])] : progress.items;
     const canEquip = !live || this.snap?.q.ready;
-    const groups = el('div', { class: 'seg', role: 'group', 'aria-label': 'Inventory category' },
-      ...Object.entries(SECTIONS).map(([id, name]) => el('button', {
-        type: 'button', class: this.category === id ? 'on' : '', 'aria-pressed': String(this.category === id),
-        text: name, onclick: () => { this.category = id; this.inventory(host); },
-      })));
-    const cards = owned.map((id) => QUEST_ITEMS[id]).filter((item) => item?.type === this.category).map((item) => {
+    const looks = this.category === 'looks';
+    const pickedType = looks ? this.lookCategory : this.category;
+    const selectors = (labels, selected, ariaLabel, choose) =>
+      el('div', { class: 'seg', role: 'group', 'aria-label': ariaLabel },
+        ...Object.entries(labels).map(([id, name]) => el('button', {
+          type: 'button', class: selected === id ? 'on' : '', 'aria-pressed': String(selected === id),
+          text: name, onclick: () => { choose(id); this.inventory(host); },
+        })));
+    const groups = selectors(SECTIONS, this.category, 'Inventory category', (id) => { this.category = id; });
+    const lookGroups = looks
+      ? [selectors(LOOK_SECTIONS, this.lookCategory, 'Appearance category', (id) => { this.lookCategory = id; })]
+      : [];
+    const cards = owned.map((id) => QUEST_ITEMS[id]).filter((item) => item?.type === pickedType).map((item) => {
       const { id, type, value } = item;
       const selected = QUEST_GEAR[type] ? base.loadout[type] === value : base.look[QUEST_LOOK[type]] === value;
       const card = tarotButton({
@@ -354,7 +366,8 @@ export class QuestScreen {
       card.disabled = !canEquip;
       return card;
     });
-    host.replaceChildren(groups, el('div', { class: 'quest-tarot-grid', role: 'radiogroup', 'aria-label': SECTIONS[this.category] }, ...cards));
+    const label = looks ? LOOK_SECTIONS[pickedType] : SECTIONS[pickedType];
+    host.replaceChildren(groups, ...lookGroups, el('div', { class: 'quest-tarot-grid', role: 'radiogroup', 'aria-label': label }, ...cards));
     if (live) $('#qt-equip-status').textContent = canEquip ? 'Choose a card to equip it.' : 'Equipment can be changed between encounters.';
   }
 
@@ -655,9 +668,12 @@ export class QuestScreen {
 
   finish(id, award) {
     if (this.result) return;
-    const gained = applyQuestAward(this.quest, id, award);
+    const { gained, xp } = this.app.settleBattle(`quest:${id}`, () => {
+      const gained = applyQuestAward(this.quest, id, award);
+      const xp = gained && award.won ? this.app.gainXp(award.xp, 'quest') : 0;
+      return { gained, xp };
+    });
     this.result = award;
-    this.app.save();
     this.checkpoint();
     if (this.hosts.pack.open) this.hosts.pack.close();
     this.hosts.result.hidden = false;
@@ -665,6 +681,7 @@ export class QuestScreen {
       el('h2', { class: award.won ? 'win' : 'lose', text: award.won ? 'Mission cleared' : 'Expedition ended' }),
       el('p', { class: 'why', text: QUEST_BY_ID[award.mission].name }),
       el('p', { class: 'delta up' }, el('b', { text: `+${award.xp} Quest XP` })),
+      xp > 0 ? el('p', { class: 'delta up' }, el('b', { text: `+${xp} Account XP` })) : null,
       gained?.level > gained?.before ? el('p', { text: `Quest level ${gained.level}` }) : null,
       award.found ? el('p', { text: `Charted ${QUEST_BY_ID[award.found].name}` }) : null,
       award.items.length ? el('p', { text: award.items.map(displayName).join(' · ') }) : null,

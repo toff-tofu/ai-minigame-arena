@@ -76,7 +76,7 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 
 - Your vessel follows the trail and fights on its own. Call strategy cards during combat and choose a path at a fork.
 - Clear encounters to teach the Quest mind, collect personal drops, and unlock more of the coast. Open **Inventory** or press **I** to switch equipment and looks between fights.
-- Quest levels, equipment, and experience are saved with the Quest vessel. On Lantern Landing, the wreckage trail can reveal a separate mission.
+- Quest levels, equipment, and experience are saved with the Quest vessel. Every mission clear also awards account XP. On Lantern Landing, the wreckage trail can reveal a separate mission.
 
 ## How it works
 

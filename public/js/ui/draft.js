@@ -2,7 +2,7 @@
 // The vessel stands on a candle-lit plinth and shows off each choice.
 
 import { WEAPONS, SPELLS, CLOAKS, LOOK, MAX_HP, KIND_NAMES, UNLOCKS, MAX_LEVEL, levelXp, unlockLevel } from '../sim/constants.js';
-import { unlockName } from './names.js';
+import { HORN_NAMES, unlockName } from './names.js';
 import { drawVessel, idlePose, drawWeaponIcon, drawSpellIcon, portrait, INK, BONE, CANDLE, WISP, BLOOD, TILT, alpha } from '../render/art.js';
 import { $, $$, el, tarotButton, heartsHTML, toast, fmt } from './widgets.js';
 import { play } from '../audio.js';
@@ -10,7 +10,7 @@ import { MAX_VESSELS } from '../store.js';
 
 const pips = (n) => '●'.repeat(n) + '○'.repeat(3 - n);
 const LOOK_LABEL = {
-  curl: 'Curled horns', spike: 'Goat horns', antler: 'Antlers', moth: 'Moth feelers', halo: 'Thorn halo', nub: 'Nubs', none: 'Bare',
+  ...HORN_NAMES,
   floppy: 'Floppy', perky: 'Perky', tuft: 'Tufts',
   round: 'Round', sleepy: 'Sleepy', bright: 'Bright', glow: 'Hollow glow',
   moon: 'Moon', eye: 'Third eye', runes: 'Runes', spots: 'Spots',

@@ -5,7 +5,7 @@ import { createWorld, angleDiff, closestOnSegment, foeOf, rad, step } from './si
 import { initDungeonWorld, liveMonsters, spawnMonster } from './monsters.js';
 import { makeRng } from './rng.js';
 import { isWeaponKind } from './arcana.js';
-import { QUEST_BY_ID, QUEST_ITEMS, questEquip, questLevel, questProgress } from './quest-data.js';
+import { QUEST_BY_ID, QUEST_ITEMS, QUEST_LOOK, questEquip, questLevel, questProgress } from './quest-data.js';
 
 const HW = 690, HH = 940;
 const START_Y = 803;
@@ -403,6 +403,6 @@ export function applyQuestAward(quest, id, award) {
   }
   const v = quest.slot.vessel;
   for (const [type, value] of Object.entries(award.loadout)) questEquip(v, p, `${type}:${value}`);
-  for (const [type, key] of [['kind', 'kind'], ['wool', 'wool'], ['cloakDye', 'cloak']]) questEquip(v, p, `${type}:${award.look[key]}`);
+  for (const [type, key] of Object.entries(QUEST_LOOK)) questEquip(v, p, `${type}:${award.look[key]}`);
   return { before, level: questLevel(p.xp) };
 }

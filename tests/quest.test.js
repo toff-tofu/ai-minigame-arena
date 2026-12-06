@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { createQuest } from '../server/quest.js';
 import { captureBattle, restoreBattle } from '../public/js/sim/battle-checkpoint.js';
 import { createMind, decodeParams } from '../public/js/sim/brain.js';
+import { LOOK } from '../public/js/sim/constants.js';
 import { dungeonView } from '../public/js/sim/dungeon.js';
 import { QuestRun, applyQuestAward } from '../public/js/sim/quest.js';
-import { QUEST_BY_ID, QUEST_MISSIONS, QUEST_ITEMS, partyMissions, questEquip, questProgress } from '../public/js/sim/quest-data.js';
+import { QUEST_BY_ID, QUEST_MISSIONS, QUEST_ITEMS, partyMissions, questEquip, questLoadout, questProgress } from '../public/js/sim/quest-data.js';
 import { makeRng } from '../public/js/sim/rng.js';
 import { loadState, vesselForFight } from '../public/js/store.js';
 
@@ -56,6 +57,24 @@ test('Quest keeps separate progression, learns from combat, and rewards the wrec
   assert.equal(quest.slot.vessel.loadout.weapon, 'harpoon');
   assert.equal(state.slots[0].vessel.loadout.weapon, 'sword');
   assert.ok(QUEST_MISSIONS.every((m) => m.loot.every((id) => QUEST_ITEMS[id])));
+});
+
+test('Quest horn choices work for older saves and persist through expedition results', () => {
+  const state = profile();
+  const { quest } = state;
+  const oldProgress = { ...quest.progress, items: quest.progress.items.filter((id) => !id.startsWith('horns:')) };
+  assert.ok(LOOK.horns.every((style) => questProgress(oldProgress).items.includes(`horns:${style}`)));
+  assert.ok(questEquip(quest.slot.vessel, quest.progress, 'horns:antler'));
+  assert.equal(questLoadout(vessel(state), quest.progress).look.horns, 'antler');
+
+  const run = new QuestRun({ mission: 'landing', seed: 41, vessels: [vessel(state)], profiles: [quest.progress] });
+  run.profiles[0] = oldProgress;
+  assert.ok(run.equip(0, 'horns:moth'));
+  assert.equal(run.snapshot().q.loadouts[0][0].horns, 'moth');
+  run.finishQuest(false, []);
+  applyQuestAward(quest, 'horn-check', run.award(0));
+  assert.equal(quest.slot.vessel.look.horns, 'moth');
+  assert.equal(state.slots[0].vessel.look.horns, 'curl');
 });
 
 test('Quest checkpoints preserve an active encounter and encode a drawable server layout', () => {
