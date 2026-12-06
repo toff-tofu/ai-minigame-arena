@@ -215,6 +215,39 @@ test('nearby players see the same enemy health and both contributors earn regula
   assert.equal(save.quest, undefined);
 });
 
+test('nearby Quest guides carry the account name while the HUD roster stays local', () => {
+  let now = 0;
+  const wire = [];
+  const quest = createQuest({
+    send: (client, message) => wire.push({ client, ...message }),
+    cleanVessel: (v) => v,
+    accountName: () => 'Marsh Scout',
+    clock: () => now,
+    pump: false,
+  });
+  const account = { ws: { open: true }, account: 'scout' };
+  const guest = { ws: { open: true } };
+  quest.onMessage(account, { t: 'qHello' });
+  quest.onMessage(account, { t: 'qEnter', vessels: [spec(1), spec(2)] });
+  quest.onMessage(guest, { t: 'qHello', key: 'e'.repeat(32) });
+  quest.onMessage(guest, { t: 'qEnter', vessels: [spec(3)] });
+  const guestStart = wire.at(-1);
+  assert.equal(guestStart.t, 'qStart');
+  assert.deepEqual(guestStart.guides.map((guide) => guide[3]), ['Marsh Scout']);
+  assert.deepEqual(guestStart.mine, [guest.questSession.squad.members[0].f.side]);
+  assert.equal(guestStart.roster.length, 1);
+  assert.ok(account.questSession.squad.members.every(({ f }) => guestStart.ids.includes(f.side)));
+
+  quest.renameAccount(account.account, 'Lantern Scout');
+  for (let i = 0; i < 8; i++) quest.advance(now += 17);
+  assert.deepEqual(wire.findLast((m) => m.client === guest && m.t === 'qSnap').guides.map((guide) => guide[3]), ['Lantern Scout']);
+  assert.deepEqual(wire.findLast((m) => m.client === account && m.t === 'qSnap').guides.map((guide) => guide[3]), ['Guest']);
+
+  occupy(quest.world, account.questSession.squad, -8000, 8000);
+  for (let i = 0; i < 8; i++) quest.advance(now += 17);
+  assert.deepEqual(wire.findLast((m) => m.client === guest && m.t === 'qSnap').guides, []);
+});
+
 test('ordinary Quest combat improves the deployed vessel’s existing Draft mind', () => {
   const save = loadState(null);
   const slot = save.slots[0];

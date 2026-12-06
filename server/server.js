@@ -208,6 +208,7 @@ async function updateUsername(req, res) {
     console.error('Could not save a username:', err.message);
     return res.writeHead(503).end();
   }
+  quest.renameAccount(id, username);
   for (const c of clients.values()) {
     if (c.account !== id || !c.vessel) continue;
     c.vessel = { ...c.vessel, owner: username };

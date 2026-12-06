@@ -608,6 +608,7 @@ export class DungeonArena extends Arena {
     ctx.setTransform(base);
     this.fx.drawParticles(ctx, (x, y, zz) => this.project(x, y, zz), z, false);
     this.drawMonsterBars(ctx, w);
+    this.drawSquadNames?.(ctx);
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.drawFog(ctx);

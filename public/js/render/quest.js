@@ -1,6 +1,6 @@
 import { DungeonArena } from './dungeon.js';
 import { THEMES } from './arena.js';
-import { TILT, alpha } from './art.js';
+import { BONE, INK, TILT, alpha } from './art.js';
 import { cel, flat, lines, poly, style, TAU } from './inkkit.js';
 import { paintQuestGround, questFloorColor } from './quest-ground.js';
 import { createQuestPropCache, drawQuestPropLife } from './quest-props.js';
@@ -17,6 +17,7 @@ export class QuestArena extends DungeonArena {
     super(canvas, opts);
     this.tiles = new Map();
     this.guide = null;
+    this.guides = [];
     this.water = [];
     this.propSprite = createQuestPropCache(this.dpr);
     this.scene = { props: [], theme: THEMES.bog, outdoors: true };
@@ -123,13 +124,43 @@ export class QuestArena extends DungeonArena {
       ctx.strokeStyle = alpha(color, 0.28);
       ctx.beginPath(); ctx.arc(x, y, radius - 7, 0, TAU); ctx.stroke();
     };
-    for (const [x, y, radius] of this.guides || []) show(x, y, '#a6a8ba', radius);
+    for (const [x, y, radius] of this.guides) show(x, y, '#a6a8ba', radius);
     if (this.guide) {
       const { x, y } = this.guide;
       show(x, y, '#c2e9bb', QUEST_RADIUS);
       ctx.fillStyle = '#d0ecb9a6';
       ctx.beginPath(); ctx.arc(x, y, 4.5, 0, TAU); ctx.fill();
     }
+  }
+
+  drawSquadNames(ctx) {
+    if (!this.guides.length) return;
+    ctx.save();
+    ctx.font = '700 14px "Alegreya Sans", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3.5;
+    ctx.fillStyle = BONE;
+    const placed = [];
+    for (const [x, y, radius, name] of this.guides) {
+      if (!name) continue;
+      const [sx, foot] = this.project(x, y + radius, 0);
+      let sy = foot + 5;
+      if (sx < -90 || sx > this.W + 90 || sy < -18 || sy > this.H) continue;
+      const half = ctx.measureText(name).width / 2 + 4;
+      const left = sx - half, right = sx + half;
+      // Squads can share a camp and stand on the same spot.
+      let overlap;
+      while ((overlap = placed.find((label) => left < label.right && right > label.left && Math.abs(sy - label.y) < 16))) {
+        sy = overlap.y + 16;
+      }
+      placed.push({ left, right, y: sy });
+      ctx.strokeText(name, sx, sy);
+      ctx.fillText(name, sx, sy);
+    }
+    ctx.restore();
   }
 
   drawBarrier(ctx, b) {

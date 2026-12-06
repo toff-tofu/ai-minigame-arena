@@ -146,7 +146,7 @@ export function createQuest({ send, cleanVessel, accountName = () => '', campSto
       const unlocked = [...questCampUnlocks(camps.load(client.questKey))];
       const start = msg.camp ?? QUEST_START_CAMP.id;
       if (!unlocked.includes(start)) { error(client, 'Travel to that camp in Quest to unlock it.'); return; }
-      const display = client.account ? accountName(client.account) : vessels[0].name;
+      const display = (client.account && accountName(client.account)) || 'Guest';
       const squad = world.addSquad(client.questKey, vessels, display, { unlocked, start });
       if (!squad) { error(client, 'This squad could not enter Tidelands.'); return; }
       const joined = { id: randomUUID(), key: client.questKey, squad, phase: nextPhase++ % SNAP_EVERY, client: null, deadline: null, known: new Set() };
@@ -172,5 +172,10 @@ export function createQuest({ send, cleanVessel, accountName = () => '', campSto
     pushRewards(session, clock());
   }
 
-  return { onMessage, onClose, advance, world };
+  function renameAccount(account, username) {
+    const session = sessions.get(account);
+    if (session) session.squad.display = username;
+  }
+
+  return { onMessage, onClose, renameAccount, advance, world };
 }
