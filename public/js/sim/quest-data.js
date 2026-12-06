@@ -1,135 +1,287 @@
-// Chart positions are percentages. Encounter positions are world coordinates.
-import { CLOAKS, DEFAULT_LOADOUT, DEFAULT_LOOK, LOOK, SPELLS, WEAPONS } from './constants.js';
+// One continuous coast. Clients and the server use the same tile geometry.
+import { makeRng } from './rng.js';
+import { buildQuestScenery } from './quest-scenery.js';
+import { onQuestRoad, questRoadNetwork, questTileRoads } from './quest-roads.js';
 
-const encounter = (x, y, name, enemies, boss) => ({ x, y, name, enemies, boss });
-export const QUEST_START = 'landing';
-export const QUEST_PARTY_LIMIT = 4;
-export const QUEST_MISSIONS = [
-  {
-    id: 'landing', name: 'Lantern Landing', biome: 'bog', terrain: 'shore', at: [24, 77], needs: [],
-    line: 'Follow the pier lights to the first inland trail.',
-    stages: [
-      encounter(0, 515, 'Clear the landing', ['saltcrab', 'leech']),
-      encounter(-65, 235, 'Follow the tide marks', ['saltcrab', 'saltcrab', 'leech']),
-      encounter(-170, -170, 'Open the lantern road', ['toad', 'saltcrab', 'leech']),
-    ],
-    branch: { after: 0, label: 'Follow the wreckage', find: 'wreck',
-      stage: encounter(425, 320, 'Search the wreckage', ['wrackwisp', 'saltcrab', 'leech']) },
-    loot: ['weapon:dagger', 'kind:frog', 'cloakDye:#1f6b6b', 'spell:mend'],
-  },
-  {
-    id: 'grove', name: 'Alder Road', biome: 'grove', terrain: 'woods', at: [45, 59], needs: ['landing'],
-    line: 'Climb from the salt marsh into the lantern-marked woods.',
-    stages: [
-      encounter(-135, 450, 'Cross the alder stand', ['sporeling', 'sporeling', 'thornhog']),
-      encounter(175, 55, 'Clear the fork', ['gloommoth', 'thornhog', 'sporeling']),
-      encounter(45, -440, 'Reclaim the trail shrine', ['beetle', 'creeper', 'gloommoth']),
-    ],
-    loot: ['weapon:flail', 'kind:fox', 'wool:#7a8a5c', 'spell:totem'],
-  },
-  {
-    id: 'marsh', name: 'Reedwater', biome: 'bog', terrain: 'marsh', at: [73, 72], needs: ['landing'],
-    line: 'Follow the old causeway through the reed beds.',
-    stages: [
-      encounter(190, 445, 'Cross the reed beds', ['leech', 'saltcrab', 'toad']),
-      encounter(-265, 95, 'Light the channel beacon', ['lurker', 'wrackwisp', 'witchling']),
-      encounter(225, -395, 'Break the tide shrine', ['tentacle', 'mireeye', 'toad']),
-    ],
-    loot: ['spell:mend', 'kind:owl', 'cloak:tide', 'cloakDye:#3d5c8c'],
-  },
-  {
-    id: 'wreck', name: 'The Black Buoy', biome: 'bog', terrain: 'shore', at: [51, 88], needs: ['landing'], secret: true,
-    line: 'A channel marked on a scrap of wreckage leads to a sunken guardian.',
-    stages: [
-      encounter(200, 450, 'Reach the black buoy', ['saltcrab', 'wrackwisp', 'saltcrab']),
-      encounter(-290, 10, 'Silence the keepers', ['wrackwisp', 'tentacle', 'toad']),
-      encounter(90, -500, 'Defeat the wreck guardian', ['ballastguard', 'wrackwisp']),
-    ],
-    reward: 'weapon:harpoon',
-    loot: ['weapon:dagger', 'wool:#5b6f8c', 'cloakDye:#2f2934'],
-  },
-  {
-    id: 'quarry', name: 'Chalk Quarry', biome: 'crypt', terrain: 'quarry', at: [35, 32], needs: ['grove'],
-    line: 'Take the old cutting up through white stone and abandoned kilns.',
-    stages: [
-      encounter(-140, 475, 'Clear the chalk cutting', ['skitter', 'skitter', 'warden']),
-      encounter(225, 0, 'Reach the quarry rim', ['archer', 'shade', 'warden']),
-      encounter(-100, -460, 'Defeat the quarry keeper', ['gravekeeper'], 'gravekeeper'),
-    ],
-    loot: ['weapon:hammer', 'kind:hare', 'cloak:bone', 'wool:#9a8c86'],
-  },
-  {
-    id: 'headland', name: 'Storm Bell', biome: 'bog', terrain: 'marsh', at: [79, 36], needs: ['marsh'],
-    line: 'Climb the headland and find what has been ringing the bell.',
-    stages: [
-      encounter(125, 430, 'Cross the flooded steps', ['saltcrab', 'wrackwisp', 'lurker']),
-      encounter(-240, -5, 'Clear the bell path', ['witchling', 'mireeye', 'ballastguard']),
-      encounter(110, -435, 'Defeat the bell witch', ['heronwitch'], 'heronwitch'),
-    ],
-    loot: ['spell:frost', 'kind:bat', 'cloakDye:#6a3d7c', 'weapon:bow'],
-  },
-  {
-    id: 'hold', name: 'The Far Beacon', biome: 'grove', terrain: 'woods', at: [55, 14], needs: ['quarry', 'headland'],
-    line: 'Both inland roads meet at the beacon above the coast.',
-    stages: [
-      encounter(-205, 440, 'Enter the beacon wood', ['acolyte', 'beetle', 'thornhog']),
-      encounter(245, 5, 'Break the thorn ward', ['acolyte', 'creeper', 'beetle', 'gloommoth']),
-      encounter(-40, -510, 'Defeat the lord of the beacon', ['bramblehorn'], 'bramblehorn'),
-    ],
-    loot: ['weapon:chakram', 'spell:totem', 'cloakDye:#c08a2b', 'wool:#2a2430'],
-  },
+export const QUEST_SEED = 0x73a11de;
+export const QUEST_TILE = 1024;
+export const QUEST_HALF = 12 * QUEST_TILE;
+export const QUEST_SQUAD_LIMIT = 5;
+export const QUEST_SPEED = 212;
+export const QUEST_RADIUS = 87;
+export const QUEST_CAMP_RADIUS = 137;
+
+export const QUEST_REGIONS = {
+  shore: { name: 'Lantern Coast', theme: 'bog', color: '#a28861', pools: ['saltcrab', 'saltcrab', 'leech', 'wrackwisp'], chart: [-3200, 8210] },
+  marsh: { name: 'Reedwater Marsh', theme: 'bog', color: '#537c66', pools: ['toad', 'lurker', 'mireeye', 'leech', 'witchling'], chart: [7330, 2920] },
+  woods: { name: 'Alderwood', theme: 'grove', color: '#617454', pools: ['sporeling', 'thornhog', 'gloommoth', 'creeper', 'beetle'], chart: [-4750, 1300] },
+  chalk: { name: 'Chalk Heights', theme: 'crypt', color: '#b1a18a', pools: ['skitter', 'warden', 'archer', 'shade', 'rattlesack'], chart: [-6810, -7240] },
+  ruins: { name: 'Beacon Ruins', theme: 'grove', color: '#81876d', pools: ['acolyte', 'beetle', 'creeper', 'gloommoth', 'sporeling'], chart: [6940, -7310] },
+};
+
+export const QUEST_LANDMARKS = [
+  { name: 'The Black Buoy', type: 'ballastguard', region: 'shore', x: 1490, y: 8620 },
+  { name: 'Storm Bell', type: 'heronwitch', region: 'marsh', x: 8770, y: 5540 },
+  { name: 'Root Chapel', type: 'sporemother', region: 'woods', x: -3160, y: 430 },
+  { name: 'The Old Quarry', type: 'gravekeeper', region: 'chalk', x: -8350, y: -9380 },
+  { name: 'The Far Beacon', type: 'bramblehorn', region: 'ruins', x: 8520, y: -9320 },
 ];
 
-export const QUEST_BY_ID = Object.fromEntries(QUEST_MISSIONS.map((mission) => [mission.id, mission]));
-export const QUEST_GEAR = { weapon: WEAPONS, spell: SPELLS, cloak: CLOAKS };
-export const QUEST_LOOK = { kind: 'kind', horns: 'horns', wool: 'wool', cloakDye: 'cloak' };
-export const QUEST_STARTER_ITEMS = [
-  ...Object.entries(DEFAULT_LOADOUT).map(([type, value]) => `${type}:${value}`),
-  ...Object.entries(QUEST_LOOK).flatMap(([type, key]) =>
-    (type === 'horns' ? LOOK.horns : [DEFAULT_LOOK[key]]).map((value) => `${type}:${value}`)),
+export const QUEST_CAMPS = [
+  { id: 'saltwind-rest', name: 'Saltwind Rest', x: -8640, y: 7570 },
+  { id: 'driftwood-pier', name: 'Driftwood Pier', x: -4650, y: 9070 },
+  { id: 'lantern-landing', name: 'Lantern Landing', x: 560, y: 7750 },
+  { id: 'gullwatch', name: 'Gullwatch', x: 6820, y: 7880 },
+  { id: 'reedcross', name: 'Reedcross', x: 5170, y: 4390 },
+  { id: 'herons-rest', name: 'Heron’s Rest', x: 10070, y: 3410 },
+  { id: 'alder-gate', name: 'Alder Gate', x: -7850, y: 4660 },
+  { id: 'rootmere', name: 'Rootmere', x: -1830, y: 2610 },
+  { id: 'mossbank', name: 'Mossbank', x: -10180, y: 670 },
+  { id: 'old-timber-post', name: 'Old Timber Post', x: -5510, y: -1880 },
+  { id: 'wayfarers-rest', name: 'Wayfarer’s Rest', x: 880, y: -760 },
+  { id: 'fenwatch', name: 'Fenwatch', x: 7320, y: -1560 },
+  { id: 'quarry-approach', name: 'Quarry Approach', x: -8520, y: -5220 },
+  { id: 'chalkwatch', name: 'Chalkwatch', x: -3730, y: -6860 },
+  { id: 'beacon-road', name: 'Beacon Road', x: 2750, y: -4670 },
+  { id: 'lantern-bastion', name: 'Lantern Bastion', x: 10180, y: -5650 },
 ];
 
-export const QUEST_ITEMS = Object.fromEntries([
-  ...QUEST_STARTER_ITEMS,
-  ...QUEST_MISSIONS.flatMap((mission) => [...mission.loot, ...(mission.reward ? [mission.reward] : [])]),
-].map((id) => {
-  const [type, value] = id.split(':');
-  return [id, { id, type, value }];
-}).filter(([, { type, value }]) => QUEST_GEAR[type]?.[value] || LOOK[QUEST_LOOK[type]]?.includes(value)));
+const CAMP_BY_ID = new Map(QUEST_CAMPS.map((camp) => [camp.id, camp]));
+export const QUEST_START_CAMP = CAMP_BY_ID.get('lantern-landing');
+export const questCampById = (id) => CAMP_BY_ID.get(id);
 
-const known = (table, id) => typeof id === 'string' && Object.hasOwn(table, id);
-const unique = (items) => [...new Set(items)];
+export function questCampUnlocks(ids) {
+  return new Set([QUEST_START_CAMP.id, ...(Array.isArray(ids) ? ids.filter((id) => CAMP_BY_ID.has(id)) : [])]);
+}
 
-export function questProgress(raw) {
-  const completed = unique((Array.isArray(raw?.completed) ? raw.completed : []).filter((id) => known(QUEST_BY_ID, id)));
-  const found = unique((Array.isArray(raw?.found) ? raw.found : []).filter((id) => known(QUEST_BY_ID, id) && QUEST_BY_ID[id].secret));
-  const items = unique([...QUEST_STARTER_ITEMS, ...(Array.isArray(raw?.items) ? raw.items : []).filter((id) => known(QUEST_ITEMS, id))]);
+const TILE_COUNT = QUEST_HALF / QUEST_TILE;
+const HIT_CELL = 128;
+const HIT_SIDE = QUEST_TILE / HIT_CELL;
+const HIT_PADDING = 58;
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+export const questTileKey = (tx, ty) => `${tx},${ty}`;
+export const questTileAt = (v) => Math.floor(v / QUEST_TILE);
+const insideTile = (p, tx, ty) => questTileAt(p.x) === tx && questTileAt(p.y) === ty;
+const within = (x, y, p, r) => (x - p.x) ** 2 + (y - p.y) ** 2 < r ** 2;
+
+export const questCampAt = (x, y) => QUEST_CAMPS.find((p) => within(x, y, p, QUEST_CAMP_RADIUS));
+export const questCamp = (x, y) => !!questCampAt(x, y);
+
+export function questPoolScale(pool, dx, dy) {
+  const twist = Math.sin(pool.x * 0.011 + pool.y * 0.017);
+  const lobe = dx * (4 * dx * dx - 3);
+  const bend = dy * (1 - 12 * dx * dx + 16 * dx ** 4);
+  return 0.931 + 0.035 * lobe + 0.034 * bend * twist;
+}
+
+function ellipseDistance(body, x, y, pad) {
+  return ((x - body.x) / (body.w / 2 + pad)) ** 2 + ((y - body.y) / (body.h / 2 + pad)) ** 2;
+}
+
+function poolContains(pool, x, y, pad) {
+  const squared = ellipseDistance(pool, x, y, pad);
+  if (squared >= 1) return false;
+  if (squared <= 0.74) return true;
+  const d = Math.sqrt(squared);
+  return d < questPoolScale(pool, (x - pool.x) / (pool.w / 2 + pad) / d, (y - pool.y) / (pool.h / 2 + pad) / d);
+}
+
+export function questShore(x) {
+  return 10150 + 670 * Math.sin(x / 1980) + 350 * Math.cos(x / 740);
+}
+
+export function questRegion(x, y) {
+  if (y > 6490 + 540 * Math.sin(x / 1700)) return 'shore';
+  if (y < -4350 + 830 * Math.sin(x / 1630)) return x < 1100 + 690 * Math.sin(y / 1360) ? 'chalk' : 'ruins';
+  if (x > 3200 + 680 * Math.cos(y / 1400)) return 'marsh';
+  return 'woods';
+}
+
+export function questTileBounds(x, y, radius) {
   return {
-    completed, found, items,
-    xp: Number.isSafeInteger(raw?.xp) ? Math.max(0, raw.xp) : 0,
-    dry: Number.isSafeInteger(raw?.dry) ? Math.max(0, Math.min(11, raw.dry)) : 0,
-    receipts: (Array.isArray(raw?.receipts) ? raw.receipts : []).filter((id) => typeof id === 'string').slice(-50),
+    left: Math.max(-TILE_COUNT, questTileAt(x - radius)), right: Math.min(TILE_COUNT - 1, questTileAt(x + radius)),
+    top: Math.max(-TILE_COUNT, questTileAt(y - radius)), bottom: Math.min(TILE_COUNT - 1, questTileAt(y + radius)),
   };
 }
 
-export const questLevel = (xp) => Math.floor(xp / 100);
-export const questVisible = (mission, profile) => !mission.secret || profile.found.includes(mission.id);
-export const questUnlocked = (mission, profile) =>
-  questVisible(mission, profile) && mission.needs.every((id) => profile.completed.includes(id));
-export const partyMissions = (profiles) => QUEST_MISSIONS.filter((mission) =>
-  profiles.every((profile) => questUnlocked(mission, profile))).map((mission) => mission.id);
+const PIER_X = [-4608, 512, 6656];
 
-export function questEquip(vessel, profile, id) {
-  const item = Object.hasOwn(QUEST_ITEMS, id) ? QUEST_ITEMS[id] : null;
-  if (!item || (!profile.items.includes(id) && !QUEST_STARTER_ITEMS.includes(id))) return false;
-  if (QUEST_GEAR[item.type]) vessel.loadout[item.type] = item.value;
-  else vessel.look[QUEST_LOOK[item.type]] = item.value;
-  return true;
+export function questWater(x, y, pad = 0) {
+  const coast = questShore(x);
+  if (y + pad <= coast) return false;
+  return y + pad > coast + 405 || !PIER_X.some((pier) => Math.abs(pier - x) + pad < 99);
 }
 
-export function questLoadout(vessel, profile) {
-  const result = { ...vessel, look: { ...DEFAULT_LOOK }, loadout: { ...DEFAULT_LOADOUT } };
-  for (const type of Object.keys(QUEST_GEAR)) questEquip(result, profile, `${type}:${vessel.loadout?.[type]}`);
-  for (const [type, key] of Object.entries(QUEST_LOOK)) questEquip(result, profile, `${type}:${vessel.look?.[key]}`);
-  return result;
+export const questPier = (x) => PIER_X.includes(x);
+
+export class Tidelands {
+  constructor(seed = QUEST_SEED) {
+    this.seed = seed;
+    this.tiles = new Map();
+    this.network = questRoadNetwork(PIER_X, questShore);
+  }
+
+  tile(tx, ty) {
+    const key = questTileKey(tx, ty);
+    if (this.tiles.has(key)) return this.tiles.get(key);
+    const size = QUEST_TILE, x = tx * size, y = ty * size, centerX = x + size / 2, centerY = y + size / 2;
+    const seed = (this.seed ^ Math.imul(tx + 51, 73856093) ^ Math.imul(ty + 57, 19349663)) >>> 0;
+    const rng = makeRng(seed);
+    const region = questRegion(centerX, centerY);
+    const camps = QUEST_CAMPS.filter((p) => insideTile(p, tx, ty));
+    const landmarks = QUEST_LANDMARKS.filter((p) => insideTile(p, tx, ty));
+    const crowded = landmarks.length > 0 || (rng.chance(0.32) && camps.length === 0);
+    const solids = [];
+    const props = [];
+    const roads = questTileRoads(this.network, x, y, size);
+    const points = [];
+    const dry = (a, b) => !questWater(a, b, 44);
+    const add = (kind, x1, y1, w, h) => {
+      if (!dry(x1, y1) || QUEST_CAMPS.some((p) => within(x1, y1, p, 255))
+        || QUEST_LANDMARKS.some((p) => within(x1, y1, p, 195))) return;
+      solids.push({ kind, x: x1, y: y1, w, h, round: kind === 'boulder' });
+    };
+
+    // Tile margins keep neighboring paths connected. Long faces have open
+    // ends and central cuts, so players can see and walk around the barrier.
+    if (region === 'chalk' && rng.chance(0.78)) {
+      const ridgeY = y + rng.range(335, 710);
+      const gap = x + rng.range(370, 600);
+      add('cliff', (x + 65 + gap - 103) / 2, ridgeY, gap - x - 168, 68);
+      add('cliff', (gap + 102 + x + 959) / 2, ridgeY + 37, x + 857 - gap, 70);
+    } else if (region === 'ruins' && rng.chance(0.76)) {
+      add('wall', x + 525, y + 362, 540, 40);
+      add('wall', x + 255, y + 511, 42, 336);
+      if (rng.chance(0.5)) add('wall', x + 793, y + 468, 42, 245);
+    } else if (region === 'marsh' && rng.chance(0.7)) {
+      add('pool', x + 325, y + 465, rng.range(190, 336), rng.range(200, 430));
+      add('pool', x + 754, y + 675, rng.range(160, 240), rng.range(135, 265));
+    } else if (rng.chance(0.58)) {
+      add('boulder', x + rng.range(190, 805), y + rng.range(190, 805), 99, 89);
+    }
+
+    buildQuestScenery({
+      x, y, size, rng: makeRng(seed ^ 0x654f4c3b), habitat: questRegion,
+      camps: QUEST_CAMPS, landmarks: QUEST_LANDMARKS, piers: PIER_X, shore: questShore,
+      onRoad: (px, py, pad) => onQuestRoad(roads, px, py, pad),
+      place(prop, hit) {
+        const { x: px, y: py, setPiece } = prop;
+        const clearance = hit ? Math.max(hit.w, hit.h) * 0.5 : 8;
+        if (questWater(px, py, clearance) || blocksQuestTile(solids, px, py, clearance)) return;
+        if (!setPiece && (QUEST_CAMPS.some((p) => within(px, py, p, 215))
+          || QUEST_LANDMARKS.some((p) => within(px, py, p, 165)))) return;
+        if (hit && (px - hit.w / 2 < x || px + hit.w / 2 > x + size ||
+          py - hit.h / 2 < y || py + hit.h / 2 > y + size)) return;
+        if (hit && (QUEST_CAMPS.some((p) => within(px, py, p, 77 + clearance))
+          || QUEST_LANDMARKS.some((p) => within(px, py, p, 98 + clearance)))) return;
+        props.push({ ...prop, hit });
+        if (hit) solids.push(hit);
+      },
+    });
+    for (const [i, p] of landmarks.entries()) points.push({ ...p, key: `${key}:boss${i}`, boss: true });
+    const target = crowded ? 8 : 3;
+    const cluster = landmarks[0] || { x: x + rng.range(250, 774), y: y + rng.range(250, 774) };
+    for (let i = 0, tries = 0; i < target && tries < 40; tries++) {
+      const near = crowded && i >= 2;
+      const px = near ? clamp(cluster.x + rng.range(-365, 365), x + 45, x + 979) : x + rng.range(45, 979);
+      const py = near ? clamp(cluster.y + rng.range(-365, 365), y + 45, y + 979) : y + rng.range(45, 979);
+      if (!dry(px, py) || blocksQuestTile(solids, px, py, 36) || QUEST_CAMPS.some((p) => within(px, py, p, 440))) continue;
+      if (points.some((p) => within(px, py, p, 105))) continue;
+      const habitat = questRegion(px, py);
+      points.push({ key: `${key}:${i++}`, type: rng.pick(QUEST_REGIONS[habitat].pools), x: px, y: py, region: habitat });
+    }
+    const tile = { key, tx, ty, x, y, region, seed, solids, props, points, roads, bins: hitBins(solids, x, y) };
+    this.tiles.set(key, tile);
+    return tile;
+  }
+
+  forTiles(x, y, radius, each) {
+    const { left, right, top, bottom } = questTileBounds(x, y, radius);
+    for (let ty = top; ty <= bottom; ty++) for (let tx = left; tx <= right; tx++) each(this.tile(tx, ty));
+  }
+
+  blocked(x, y, radius = 16) {
+    if (Math.abs(x) + radius >= QUEST_HALF || Math.abs(y) + radius >= QUEST_HALF || questWater(x, y, radius)) return true;
+    const tx = questTileAt(x), ty = questTileAt(y);
+    const tile = this.tile(tx, ty);
+    const ix = Math.floor((x - tile.x) / HIT_CELL), iy = Math.floor((y - tile.y) / HIT_CELL);
+    const local = radius <= HIT_PADDING ? tile.bins[iy * HIT_SIDE + ix] : tile.solids;
+    if (local && blocksQuestTile(local, x, y, radius)) return true;
+    if (x - tile.x >= radius && tile.x + QUEST_TILE - x >= radius &&
+        y - tile.y >= radius && tile.y + QUEST_TILE - y >= radius) return false;
+    const { left, right, top, bottom } = questTileBounds(x, y, radius);
+    for (let sy = top; sy <= bottom; sy++) for (let sx = left; sx <= right; sx++) {
+      if ((sx !== tx || sy !== ty) && blocksQuestTile(this.tile(sx, sy).solids, x, y, radius)) return true;
+    }
+    return false;
+  }
+
+  // Axis sliding with a small sweep also covers fast weapon knockback.
+  move(point, dx, dy, radius = 16) {
+    const n = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 15));
+    dx /= n;
+    dy /= n;
+    let x = point.x, y = point.y;
+    for (let i = 0; i < n; i++) {
+      if (!this.blocked(x + dx, y, radius)) x += dx;
+      if (!this.blocked(x, y + dy, radius)) y += dy;
+    }
+    return { x, y };
+  }
+
+  place(point, radius = 24) {
+    if (!this.blocked(point.x, point.y, radius)) return { x: point.x, y: point.y };
+    const edge = QUEST_HALF - radius - 1;
+    const x = clamp(point.x, -edge, edge);
+    const y = clamp(point.y, -edge, Math.min(edge, questShore(x) - radius - 1));
+    if (!this.blocked(x, y, radius)) return { x, y };
+    for (let r = 24; r <= 264; r += 24) for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4;
+      const nx = x + Math.cos(a) * r, ny = y + Math.sin(a) * r;
+      if (!this.blocked(nx, ny, radius)) return { x: nx, y: ny };
+    }
+    return { x, y };
+  }
+
+  cut(x1, y1, x2, y2, radius = 2) {
+    const n = Math.max(1, Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 21));
+    for (let i = 1; i <= n; i++) {
+      const t = i / n;
+      if (this.blocked(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, radius)) return (i - 1) / n;
+    }
+    return 1;
+  }
+}
+
+function hitBins(solids, x, y) {
+  const bins = Array(HIT_SIDE * HIT_SIDE);
+  for (const b of solids) {
+    const left = Math.max(0, Math.floor((b.x - b.w / 2 - HIT_PADDING - x) / HIT_CELL));
+    const top = Math.max(0, Math.floor((b.y - b.h / 2 - HIT_PADDING - y) / HIT_CELL));
+    const right = Math.min(HIT_SIDE - 1, Math.floor((b.x + b.w / 2 + HIT_PADDING - x) / HIT_CELL));
+    const bottom = Math.min(HIT_SIDE - 1, Math.floor((b.y + b.h / 2 + HIT_PADDING - y) / HIT_CELL));
+    for (let iy = top; iy <= bottom; iy++) for (let ix = left; ix <= right; ix++) {
+      (bins[iy * HIT_SIDE + ix] ??= []).push(b);
+    }
+  }
+  return bins;
+}
+
+function blocksQuestTile(solids, x, y, pad) {
+  return solids.some((b) => {
+    if (Math.abs(x - b.x) >= b.w / 2 + pad || Math.abs(y - b.y) >= b.h / 2 + pad) return false;
+    if (b.kind === 'pool') return poolContains(b, x, y, pad);
+    return !b.round || ellipseDistance(b, x, y, pad) < 1;
+  });
+}
+
+export function questMoveInput(x, y) {
+  const a = Number.isFinite(x) ? clamp(x, -1, 1) : 0;
+  const b = Number.isFinite(y) ? clamp(y, -1, 1) : 0;
+  const scale = Math.max(1, Math.hypot(a, b));
+  return { x: a / scale, y: b / scale };
+}
+
+export function questMarch(map, center, input, dt) {
+  return map.move(center, input.x * QUEST_SPEED * dt, input.y * QUEST_SPEED * dt, 23);
 }

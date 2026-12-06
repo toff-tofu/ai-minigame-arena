@@ -526,7 +526,7 @@
       </div>
     </section>
     <section class="screen" id="screen-quest" data-screen="quest" hidden>
-      <canvas id="qt-canvas" aria-label="The expedition" tabindex="-1"></canvas>
+      <canvas id="qt-canvas" aria-label="The Tidelands" tabindex="-1"></canvas>
       <div class="lobby quest-lobby" id="qt-lobby">
         <div class="lobby-left">
           <section class="lobby-panel gate frame" aria-labelledby="qt-gate-title">
@@ -536,65 +536,60 @@
                 <circle cx="100" cy="100" r="96"/><circle cx="100" cy="100" r="84"/>
                 <g id="qt-seal-ticks"></g><path d="M100 14 147 100 100 186 53 100Z M14 100H186"/>
               </svg>
-              <button class="seal-core" id="qt-go" type="button"><span class="seal-big" id="qt-go-big">Depart</span><span class="seal-small" id="qt-go-small"></span></button>
+              <button class="seal-core" id="qt-go" type="button"><span class="seal-big" id="qt-go-big">Enter world</span><span class="seal-small" id="qt-go-small"></span></button>
             </div>
-            <p class="gate-line" id="qt-line" role="status"></p>
+            <p class="gate-line" id="qt-world-status" role="status"></p>
           </section>
-          <section class="lobby-panel party frame" aria-labelledby="qt-party-title">
-            <div class="panel-head"><h3 id="qt-party-title">Party</h3><span class="party-code" id="qt-code"></span></div>
-            <div class="row party-actions" id="qt-party-actions"></div>
-            <div class="party-slots" id="qt-seats"></div>
+          <section class="lobby-panel frame quest-controls" aria-labelledby="qt-guide-title">
+            <div class="panel-head"><h3 id="qt-guide-title">Guide your squad</h3></div>
+            <p><kbd>W A S D</kbd> or arrow keys</p>
+            <p class="fine">Your vessels fight on their own and return to the circle as you travel.</p>
+            <p class="fine">Enter a camp on foot to discover it. If your squad falls, you wake at your nearest discovered camp and keep your earned XP.</p>
           </section>
         </div>
         <section class="lobby-panel frame quest-map-panel" aria-labelledby="qt-chart-title">
-          <div class="panel-head"><h3 id="qt-chart-title">The Far Coast</h3></div>
+          <div class="panel-head"><h3 id="qt-chart-title">Tidelands</h3><span class="party-code" id="qt-camp-count"></span></div>
           <div class="quest-chart">
             <canvas id="qt-chart" width="760" height="646" aria-hidden="true"></canvas>
-            <div id="qt-missions" class="quest-missions" role="group" aria-label="Charted missions"></div>
+            <div id="qt-chart-labels" class="quest-missions" aria-label="Regions and landmarks"></div>
           </div>
-          <div class="quest-mission-detail" aria-live="polite">
-            <h3 id="qt-mission-title"></h3><p id="qt-mission-line"></p><p class="fine" id="qt-mission-state"></p>
-          </div>
+          <p class="quest-legend">
+            <span><i aria-hidden="true"></i> Discovered camp</span>
+            <span class="quest-legend-locked"><i aria-hidden="true"></i> Undiscovered camp</span>
+            <span class="quest-legend-boss"><i aria-hidden="true"></i> Boss site</span>
+          </p>
+          <label class="field quest-departure">
+            <span>Departure camp</span>
+            <select id="qt-camp-select"></select>
+          </label>
         </section>
         <section class="lobby-panel lobby-right frame quest-loadout" aria-labelledby="qt-vessel-title">
-          <div class="panel-head"><h3 id="qt-vessel-title">Your vessel</h3><span class="party-code" id="qt-level"></span></div>
-          <label class="field">
-            <span>Quest vessel name</span>
-            <input id="qt-vessel-name" maxlength="18" autocomplete="off" spellcheck="false">
-          </label>
-          <div class="quest-portrait" id="qt-portrait"></div>
-          <div class="path-bar" id="qt-xp" role="progressbar" aria-label="Quest level progress" aria-valuemin="0" aria-valuemax="100"><i></i></div>
-          <p class="fine quest-lessons" id="qt-lessons"></p>
-          <div class="quest-inventory-host" id="qt-loadout"></div>
+          <div class="panel-head"><h3 id="qt-vessel-title">Your squad</h3><span class="party-code" id="qt-picks"></span></div>
+          <div class="squad-pool" id="qt-squad-pool" role="group" aria-label="Draft vessels to bring"></div>
+          <div class="row"><a class="btn btn-quiet" href="#draft">Edit in Draft</a></div>
         </section>
       </div>
       <div class="match quest-run" id="qt-run" hidden>
         <div class="dv-top quest-objective">
-          <h2 id="qt-objective"></h2>
-          <p class="clock-note" id="qt-encounter"></p>
+          <h2 id="qt-region"></h2>
+          <p class="clock-note" id="qt-region-status" role="status"></p>
           <div class="bossbar" id="qt-boss" hidden><b></b><small></small><div class="bar"><i></i></div></div>
-          <p class="target-hint" id="qt-hint" role="status"></p>
         </div>
-        <div class="dv-party" id="qt-health" aria-label="Vessel health"></div>
-        <div class="quest-run-controls">
-          <button class="btn btn-quiet" id="qt-open-pack" type="button">Inventory <kbd>I</kbd></button>
-          <div id="qt-loot" class="quest-loot" aria-live="polite"></div>
+        <div class="dv-party" id="qt-health" aria-label="Squad health"></div>
+        <div class="quest-field-stats"><p id="qt-kills"></p><p id="qt-world-xp"></p></div>
+        <div class="quest-run-controls row">
+          <button class="btn btn-quiet" id="qt-open-map" type="button">Map <kbd>M</kbd></button>
+          <button class="btn btn-quiet" id="qt-leave" type="button">Leave world</button>
         </div>
-        <div class="quest-fork frame" id="qt-fork" hidden>
-          <h3>The trail forks</h3>
-          <div class="row">
-            <button id="qt-main-route" class="btn btn-primary" type="button">Follow the lanterns</button>
-            <button id="qt-branch-route" class="btn btn-quiet" type="button">Follow the wreckage</button>
-          </div>
-          <p class="fine" id="qt-fork-line"></p>
-        </div>
-        <div class="commands" id="qt-commands" aria-label="Strategy cards"></div>
-        <div class="result" id="qt-result" hidden></div>
       </div>
-      <dialog class="frame quest-pack" id="qt-pack" aria-labelledby="qt-pack-title">
-        <div class="panel-head"><h3 id="qt-pack-title">Inventory</h3><form method="dialog"><button class="btn btn-quiet" type="submit">Close</button></form></div>
-        <p class="fine" id="qt-equip-status"></p>
-        <div class="quest-inventory-host" id="qt-pack-items"></div>
+      <dialog class="frame quest-pack" id="qt-world-map" aria-labelledby="qt-live-title">
+        <div class="panel-head"><h3 id="qt-live-title">Tidelands</h3><form method="dialog"><button class="btn btn-quiet" type="submit">Close</button></form></div>
+        <div class="quest-chart">
+          <canvas id="qt-live-chart" width="760" height="646" aria-hidden="true"></canvas>
+          <div id="qt-live-labels" class="quest-missions"></div>
+          <span id="qt-you-are-here" class="quest-player-pin" title="You are here"></span>
+        </div>
+        <p class="fine" id="qt-live-camp-count"></p>
       </dialog>
     </section>
   </main>

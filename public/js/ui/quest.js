@@ -1,707 +1,514 @@
-import { CLOAKS, KIND_NAMES, SPELLS, WEAPONS, cardTarget, cleanText } from '../sim/constants.js';
-import { ALL } from '../sim/bestiary.js';
+import { createWorld } from '../sim/sim.js';
+import { initDungeonWorld } from '../sim/monsters.js';
+import { QUEST_CAMPS, QUEST_HALF, QUEST_LANDMARKS, QUEST_REGIONS, QUEST_SEED, QUEST_SQUAD_LIMIT, QUEST_START_CAMP, Tidelands, questCampById, questCampUnlocks, questMarch, questMoveInput } from '../sim/quest-data.js';
 import { dungeonView } from '../sim/dungeon.js';
-import { QUEST_BY_ID, QUEST_GEAR, QUEST_ITEMS, QUEST_LOOK, QUEST_MISSIONS, QUEST_PARTY_LIMIT, QUEST_START, partyMissions, questEquip, questLevel, questVisible } from '../sim/quest-data.js';
-import { QuestRun, applyQuestAward } from '../sim/quest.js';
-import { captureBattle, restoreBattle } from '../sim/battle-checkpoint.js';
+import { ALL } from '../sim/bestiary.js';
+import { captureCombatContext, CombatRoster, restoreCombatContext } from '../store.js';
 import { loadActivity, newActivityId, saveActivity } from '../activity-checkpoint.js';
-import { drawSpellIcon, drawVessel, drawWeaponIcon, idlePose, portrait, CANDLE, WISP, BLOOD } from '../render/art.js';
-import { QuestArena, drawQuestChart } from '../render/quest.js';
-import { vesselForFight } from '../store.js';
-import { HORN_NAMES } from './names.js';
-import { $, $$, drawSealTicks, el, partyInviteControls, partySlot, renderCommandCards, tarotButton, toast } from './widgets.js';
+import { portrait } from '../render/art.js';
+import { drawQuestChart, QuestArena } from '../render/quest.js';
+import { $, drawSealTicks, el, toast } from './widgets.js';
 
-const SECTIONS = { weapon: 'Weapons', spell: 'Spells', cloak: 'Cloaks', looks: 'Looks', wool: 'Fur', cloakDye: 'Dyes' };
-const LOOK_SECTIONS = { kind: 'Animal', horns: 'Horns' };
-const COLOURS = {
-  '#efe4d0': 'Ivory', '#7a8a5c': 'Alder', '#9a8c86': 'Chalk', '#5b6f8c': 'Sea mist', '#2a2430': 'Blackthorn',
-  '#a8243a': 'Crimson', '#1f6b6b': 'Sea glass', '#3d5c8c': 'Deep water', '#2f2934': 'Pitch', '#6a3d7c': 'Storm', '#c08a2b': 'Beacon',
+const MOVE_KEYS = {
+  KeyW: [0, -1], ArrowUp: [0, -1], KeyS: [0, 1], ArrowDown: [0, 1],
+  KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0],
 };
-const ICONS = {
-  landing: 'M3 17h18M7 17V6h10v11M10 6V3h4v3m-4 6h4m-11 8 3 1 3-1 3 1 3-1 3 1 3-1',
-  grove: 'M12 3 5 12h4l-5 6h16l-5-6h4zM12 18v4',
-  marsh: 'M3 17q3-4 6 0t6 0 6 0M3 21q3-4 6 0t6 0 6 0M8 14V5m4 8V3m4 11V7',
-  wreck: 'M12 3v16m-4-9h8M4 14c0 5 4 7 8 7s8-2 8-7m-16 0 3 2m13-2-3 2',
-  quarry: 'm2 19 7-14 5 8 3-5 5 11zM7 9l2 2 2-2',
-  headland: 'M7 15c0-7 2-9 5-9s5 2 5 9l2 2H5zm3 5h4M12 6V3',
-  hold: 'M7 21h10l-2-13H9zm0-13h10V4H7zM2 4h3m14 0h3M10 14h4',
-  locked: 'M7 11V8a5 5 0 0 1 10 0v3M6 11h12v9H6zM12 14v3',
-};
-const displayName = (id) => {
-  const item = QUEST_ITEMS[id];
-  if (!item) return undefined;
-  if (item.type === 'horns') return HORN_NAMES[item.value];
-  return QUEST_GEAR[item.type]?.[item.value]?.name ?? KIND_NAMES[item.value] ?? COLOURS[item.value] ?? item.value;
-};
-const nodeIcon = (id) => {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  const path = document.createElementNS(ns, 'path');
-  path.setAttribute('d', ICONS[id]);
-  svg.append(path);
-  return svg;
-};
+const EMPTY_INPUT = { x: 0, y: 0 };
+const LAYOUT = { traps: [], props: [], hw: QUEST_HALF, hh: QUEST_HALF, kind: 'outdoor' };
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+function setText(selector, text) {
+  const node = $(selector);
+  if (node.textContent !== text) node.textContent = text;
+}
 
-function gearArt(ctx, size, item, vessel) {
-  const { type, value } = item;
-  if (type === 'weapon') return drawWeaponIcon(ctx, value, size);
-  if (type === 'spell') return drawSpellIcon(ctx, value, size);
-  const look = QUEST_LOOK[type] ? { ...vessel.look, [QUEST_LOOK[type]]: value } : vessel.look;
-  const loadout = type === 'cloak' ? { ...vessel.loadout, cloak: value } : vessel.loadout;
-  const p = idlePose(look, loadout, 0.5, 1);
-  p.showWeapon = false;
-  p.blink = false;
-  ctx.translate(0, size * 0.52);
-  ctx.scale(size / 74, size / 74);
-  drawVessel(ctx, p, 1.7);
+const chartPercent = (n) => (n + QUEST_HALF) / (QUEST_HALF * 2) * 100;
+
+function readClientKey() {
+  const key = 'skirry.quest.guest';
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved) return saved;
+    const id = newActivityId();
+    localStorage.setItem(key, id);
+    return id;
+  } catch { return newActivityId(); }
+}
+
+function positionMarker(node, x, y) {
+  node.style.left = `${chartPercent(x)}%`;
+  node.style.top = `${chartPercent(y)}%`;
+}
+
+function chart(canvas, markers, onCamp) {
+  drawQuestChart(canvas);
+  markers.replaceChildren();
+  if (onCamp) for (const region of Object.values(QUEST_REGIONS)) {
+    const label = el('span', { class: 'quest-region-name', text: region.name });
+    positionMarker(label, ...region.chart);
+    markers.append(label);
+  }
+  for (const boss of QUEST_LANDMARKS) {
+    const marker = el('span', { class: 'quest-landmark', title: boss.name }, el('span', { class: 'sr', text: boss.name }));
+    positionMarker(marker, boss.x, boss.y);
+    markers.append(marker);
+  }
+  return new Map(QUEST_CAMPS.map((camp) => {
+    const marker = onCamp
+      ? el('button', { class: 'quest-camp-pin', type: 'button', onclick: () => onCamp(camp.id) })
+      : el('span', { class: 'quest-camp-pin', role: 'img' });
+    positionMarker(marker, camp.x, camp.y);
+    markers.append(marker);
+    return [camp.id, marker];
+  }));
 }
 
 export class QuestScreen {
   constructor(app) {
     this.app = app;
-    this.arena = new QuestArena($('#qt-canvas'), { mine: 0 });
-    this.fps = 40;
-    this.selected = QUEST_START;
-    this.inspect = QUEST_START;
-    this.category = 'weapon';
-    this.lookCategory = 'kind';
-    this.party = null;
-    this.mode = null;
-    this.run = null;
-    this.online = null;
-    this.restored = false;
-    this.side = 0;
-    this.preview = null;
-    this.events = [];
-    this.health = [];
-    this.guestKey = this.sessionKey();
-    this.hosts = { lobby: $('#qt-lobby'), map: $('#qt-missions'), run: $('#qt-run'), pack: $('#qt-pack'),
-      loot: $('#qt-loot'), commands: $('#qt-commands'), result: $('#qt-result') };
-    this.nameInput = $('#qt-vessel-name');
-    this.nameInput.addEventListener('blur', () => this.renameVessel());
-    this.nameInput.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' && !event.isComposing) this.nameInput.blur();
-    });
+    this.fps = 60;
+    this.arena = new QuestArena($('#qt-canvas'));
+    this.map = new Tidelands();
+    this.arena.setTerrain(this.map);
+    this.clientKey = readClientKey();
+    this.roster = new CombatRoster();
+    this.contexts = new Map();
+    this.pressed = new Set();
+    this.seq = 0;
+    this.input = EMPTY_INPUT;
+    this.lobby = $('#qt-lobby');
+    this.hud = $('#qt-run');
+    this.mapDialog = $('#qt-world-map');
+    this.retry = 0;
+    this.completeXP = 0;
+    this.entities = new Map();
+    this.healthRows = new Map();
+    this.unlockedCamps = questCampUnlocks();
+    this.alive = false;
+
     drawSealTicks($('#qt-seal-ticks'));
-    $('#qt-go').addEventListener('click', () => this.depart());
-    $('#qt-open-pack').addEventListener('click', () => this.openPack());
-    $('#qt-main-route').addEventListener('click', () => this.route(false));
-    $('#qt-branch-route').addEventListener('click', () => this.route(true));
-    $('#qt-canvas').addEventListener('click', (event) => {
-      if (this.target === undefined) return;
-      const r = this.arena.canvas.getBoundingClientRect();
-      const { x, y } = this.arena.unproject(event.clientX - r.left, event.clientY - r.top);
-      this.sendCard(this.target, x, y);
-    });
-    window.addEventListener('keydown', (event) => this.keydown(event));
-    window.addEventListener('pagehide', () => this.checkpoint());
-    window.addEventListener('visibilitychange', () => { if (document.hidden) this.checkpoint(); });
+    this.campSelect = $('#qt-camp-select');
+    this.lobbyCampPins = chart($('#qt-chart'), $('#qt-chart-labels'), (id) => this.selectCamp(id));
+    this.liveCampPins = chart($('#qt-live-chart'), $('#qt-live-labels'));
+    this.campSelect.addEventListener('change', () => this.selectCamp(this.campSelect.value));
+    $('#qt-go').addEventListener('click', () => this.join());
+    $('#qt-leave').addEventListener('click', () => this.returnToPier());
+    $('#qt-open-map').addEventListener('click', () => this.showMap());
+    this.mapDialog.addEventListener('close', () => this.arena.canvas.focus({ preventScroll: true }));
+    window.addEventListener('keydown', (e) => this.key(e, true));
+    window.addEventListener('keyup', (e) => this.key(e, false));
+    window.addEventListener('blur', () => this.stop());
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.stop(); });
   }
 
-  get quest() { return this.app.state.quest; }
-  get vessel() { return this.quest.slot.vessel; }
-  get selectedMission() { return this.party?.mission ?? this.selected; }
-  get backgroundBattle() { return this.mode === 'local' && !!this.run && !this.result; }
   get active() { return this.app.active === 'quest'; }
+  get picked() {
+    const slots = this.app.state.slots;
+    const ids = this.app.state.settings.questSquad || [];
+    const picks = Array.isArray(ids) ? [...new Set(ids)].slice(0, QUEST_SQUAD_LIMIT)
+      .map((id) => slots.find((slot) => slot.vessel.id === id)).filter(Boolean) : [];
+    return picks.length ? picks : [this.app.character];
+  }
 
-  sessionKey() {
-    const key = 'skirry.quest.guest';
-    try {
-      const saved = localStorage.getItem(key);
-      if (saved) return saved;
-      const fresh = newActivityId();
-      localStorage.setItem(key, fresh);
-      return fresh;
-    } catch { return newActivityId(); }
+  get selectedCamp() {
+    const id = this.app.state.settings.questStartCamp;
+    return this.unlockedCamps.has(id) ? id : QUEST_START_CAMP.id;
+  }
+
+  selectCamp(id) {
+    if (this.pending || this.alive || !this.unlockedCamps.has(id) || this.selectedCamp === id) return;
+    this.app.state.settings.questStartCamp = id;
+    this.app.save();
+    this.paintCamps();
+  }
+
+  paintCamps() {
+    const selected = this.selectedCamp;
+    const ids = QUEST_CAMPS.filter(({ id }) => this.unlockedCamps.has(id));
+    const known = ids.map(({ id }) => id).join(',');
+    if (this.campSelect.dataset.camps !== known) {
+      this.campSelect.replaceChildren(...ids.map(({ id, name }) => el('option', { value: id, text: name })));
+      this.campSelect.dataset.camps = known;
+    }
+    this.campSelect.value = selected;
+    this.campSelect.disabled = this.pending;
+    setText('#qt-camp-count', `${ids.length} / ${QUEST_CAMPS.length} discovered`);
+    setText('#qt-live-camp-count', `${ids.length} / ${QUEST_CAMPS.length} camps discovered`);
+    for (const { id, name } of QUEST_CAMPS) {
+      const unlocked = this.unlockedCamps.has(id), picked = id === selected;
+      const label = unlocked ? name : `${name} (undiscovered)`;
+      const lobby = this.lobbyCampPins.get(id);
+      lobby.dataset.camp = picked ? 'selected' : unlocked ? 'unlocked' : 'locked';
+      lobby.disabled = !unlocked || this.pending;
+      lobby.setAttribute('aria-label', label);
+      lobby.setAttribute('aria-pressed', String(picked));
+      lobby.title = label;
+      const live = this.liveCampPins.get(id);
+      live.dataset.camp = unlocked ? 'unlocked' : 'locked';
+      live.title = label;
+      live.setAttribute('aria-label', label);
+    }
   }
 
   enter() {
-    if (!this.restored) {
-      this.restored = true;
+    if (!this.readActivity) {
+      this.readActivity = true;
       const saved = loadActivity(this.app.accountId, 'quest');
-      try {
-        if (saved?.mode === 'local') {
-          this.beginLocal(saved.mission, saved);
-        } else if (saved?.mode === 'online') this.online = { id: saved.id };
-      } catch {
-        this.mode = null;
-        this.run = null;
-        this.online = null;
-        saveActivity(this.app.accountId, 'quest', null);
+      if (saved?.world === true) {
+        this.instance = saved.instance;
+        this.completeXP = saved.xp || 0;
+        this.contexts = new Map((saved.contexts || []).map(([id, context]) => [id, restoreCombatContext(this.app.state, context)]));
       }
     }
-    this.connect();
     this.resize();
-    if (!this.mode) this.renderLobby();
-    else this.showRun();
+    this.paintLobby();
+    this.preview();
+    this.connect();
   }
 
-  leave() {
-    if (this.hosts.pack.open) this.hosts.pack.close();
-    if (this.departing) {
-      this.request = null;
-      this.send({ t: 'qCancel' });
-      this.departing = false;
-    }
-    this.checkpoint();
-  }
-
+  leave() { this.returnToPier(); }
   resize() { this.arena.resize(); }
+  characterChanged() { if (!this.alive && this.active) this.paintLobby(); }
+
+  preview() {
+    if (this.alive || this.arena.guide) return;
+    this.arena.guide = { x: 510, y: 10210 };
+    const world = createWorld({ fighters: [] });
+    world.room = LAYOUT;
+    world.borderR = QUEST_HALF * 2;
+    initDungeonWorld(world);
+    this.arena.setWorld(world);
+    this.arena.updateCamera(1, true);
+  }
 
   checkpoint() {
-    if (this.mode === 'local' && this.run) {
-      saveActivity(this.app.accountId, 'quest', { id: this.activity, mode: 'local', mission: this.mission, battle: captureBattle(this.run) });
-    } else if (this.online?.id) saveActivity(this.app.accountId, 'quest', { id: this.online.id, mode: 'online' });
+    const data = this.instance ? {
+      world: true, instance: this.instance, xp: this.completeXP,
+      contexts: [...this.contexts].filter(([, ctx]) => ctx).map(([id, ctx]) => [id, captureCombatContext(ctx)]),
+    } : null;
+    saveActivity(this.app.accountId, 'quest', data);
   }
 
   connect() {
-    if (this.ws?.readyState <= 1 || (!this.active && this.mode !== 'online')) return;
+    if (this.ws?.readyState <= 1 || !this.active) return;
     clearTimeout(this.retry);
-    try { this.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`); }
-    catch { return; }
-    this.ws.onopen = () => this.hello(true);
-    this.ws.onmessage = (event) => this.onNet(JSON.parse(event.data));
+    this.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+    this.ws.onopen = () => this.send({ t: 'qHello', key: this.clientKey, resume: !!this.instance, instance: this.instance });
+    this.ws.onmessage = ({ data }) => this.receive(JSON.parse(data));
     this.ws.onclose = () => {
       this.ws = null;
-      this.connected = false;
-      this.party = null;
-      if (this.departing && this.mode !== 'online') {
-        const mission = this.selectedMission;
-        this.departing = false;
-        this.request = null;
-        this.beginLocal(mission);
-      } else if (this.mode === 'online' && this.active && !this.result) toast('Reconnecting to the expedition…');
-      else if (this.active && !this.mode) this.renderLobby();
-      if (this.active || this.mode === 'online') this.retry = setTimeout(() => this.connect(), 1600);
+      this.ready = false;
+      this.pending = false;
+      this.stop();
+      if (!this.active) return;
+      if (this.alive) $('#qt-region-status').textContent = 'Reconnecting to Tidelands…';
+      else this.paintLobby();
+      this.retry = setTimeout(() => this.connect(), 1500);
     };
   }
 
-  send(message) {
-    if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(message));
-  }
+  send(message) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(message)); }
 
-  hello(resume = false) {
-    this.send({ t: 'qHello', key: this.guestKey, vessel: vesselForFight(this.quest.slot), progress: this.quest.progress,
-      activity: this.online?.id, resume: resume && this.mode !== 'local', lessons: this.quest.slot.mind.combat });
-  }
-
-  withServer(message, fallback = null) {
-    if (this.connected) { this.send(message); return; }
-    this.request = message;
-    this.connect();
-    clearTimeout(this.requestTimer);
-    this.requestTimer = setTimeout(() => {
-      if (!this.request) return;
-      this.request = null;
-      if (fallback) fallback();
-      else toast('Quest could not reach the party server.');
-    }, 1350);
-  }
-
-  depart() {
-    if (this.mode) return;
-    if (this.departing) {
-      this.request = null;
-      this.send({ t: 'qCancel' });
-      this.departing = false;
-      this.renderLobby();
-      return;
-    }
-    if (this.party) {
-      this.send({ t: 'qReady', ready: !this.party.ready, revision: this.party.revision });
-      return;
-    }
-    const mission = this.selected;
-    if (!partyMissions([this.quest.progress]).includes(mission)) return;
-    this.departing = true;
-    this.renderLobby();
-    this.withServer({ t: 'qQueue', mission }, () => {
-      if (this.departing && !this.mode) this.beginLocal(mission);
+  join() {
+    if (this.pending || this.alive) return;
+    if (!this.ready) { this.connect(); this.paintLobby(); return; }
+    this.pending = true;
+    this.completeXP = 0;
+    this.contexts.clear();
+    const vessels = this.picked.map((slot) => {
+      const spec = this.roster.prepare(slot);
+      this.contexts.set(spec.id, this.roster.get(spec.study));
+      return spec;
     });
+    this.paintLobby();
+    this.send({ t: 'qEnter', vessels, camp: this.selectedCamp });
   }
 
-  renderLobby() {
-    if (this.mode) return;
-    this.hosts.run.hidden = true;
-    this.hosts.lobby.hidden = false;
-    const p = this.party;
-    const progress = this.quest.progress;
-    const mission = QUEST_BY_ID[this.selectedMission];
-    const go = $('#qt-go');
-    $('#qt-seal').dataset.state = this.departing ? 'searching' : 'idle';
-    $('#qt-go-big').textContent = this.departing ? 'Cancel' : p ? 'Ready' : 'Depart';
-    $('#qt-go-small').textContent = p ? `${p.members.filter((m) => m.ready).length}/${p.members.length} ready` : mission.name;
-    go.setAttribute('aria-pressed', String(!!p?.ready));
-    $('#qt-line').textContent = this.departing ? 'Preparing to depart…' : p
-      ? p.ready ? 'Waiting for the rest of the party.' : 'The expedition starts when everyone is ready.'
-      : 'Depart for the far coast. Other vessels may sail with you.';
-    $('#qt-code').textContent = p?.code ? `Code ${p.code}` : '';
-    const members = p?.members || [{ ...this.vessel, you: true }];
-    $('#qt-seats').replaceChildren(...Array.from({ length: QUEST_PARTY_LIMIT }, (_, i) => {
-      const m = members[i];
-      return partySlot(m, m ? p ? m.ready ? 'Ready' : 'Not ready' : 'You' : '');
-    }));
-    const actions = $('#qt-party-actions');
-    const inviteCode = p?.code ?? null;
-    if (inviteCode !== this.inviteCode) {
-      this.inviteCode = inviteCode;
-      actions.replaceChildren(...partyInviteControls({
-        code: inviteCode,
-        onCreate: () => this.withServer({ t: 'qCreate', mission: this.selected }),
-        onJoin: (code) => this.withServer({ t: 'qJoin', code }),
-        onLeave: () => this.send({ t: 'qLeave' }),
-      }));
+  toggle(slot) {
+    if (this.pending || this.alive) return;
+    let selected = this.picked;
+    if (selected.includes(slot)) {
+      if (selected.length === 1) return;
+      selected = selected.filter((member) => member !== slot);
+    } else {
+      if (selected.length >= QUEST_SQUAD_LIMIT) { toast('Your circle holds five vessels.'); return; }
+      selected.push(slot);
     }
-    actions.inert = this.departing;
-    if (document.activeElement !== this.nameInput) this.nameInput.value = this.vessel.name;
-    this.nameInput.disabled = this.departing;
-    $('#qt-level').textContent = `Quest level ${questLevel(progress.xp)}`;
-    const xp = progress.xp % 100;
-    $('#qt-xp').setAttribute('aria-valuenow', xp);
-    $('#qt-xp i').style.width = `${xp}%`;
-    $('#qt-lessons').textContent = this.quest.slot.mind.combat ? `${this.quest.slot.mind.combat} encounters studied` : 'A fresh mind';
-    this.paintPortrait();
-    this.renderMap();
-    this.inventory($('#qt-loadout'));
-    if (!this.preview) this.previewLanding();
-  }
-
-  renameVessel() {
-    const name = cleanText(this.nameInput.value, this.nameInput.maxLength, this.vessel.name);
-    this.nameInput.value = name;
-    if (name === this.vessel.name) return;
-    this.vessel.name = name;
-    const seatName = $('#qt-seats .you b');
-    if (seatName) seatName.textContent = name;
+    this.app.state.settings.questSquad = selected.map((member) => member.vessel.id);
     this.app.save();
-    this.hello();
+    this.paintLobby();
   }
 
-  paintPortrait() {
-    $('#qt-portrait').replaceChildren(portrait(this.vessel.look, this.vessel.loadout, 174, 140, { scale: 1.52, feet: 15 }));
-  }
-
-  previewLanding() {
-    this.preview = new QuestRun({
-      mission: QUEST_START, seed: 48489, profiles: [this.quest.progress],
-      vessels: [{ ...this.vessel, params: this.quest.slot.mind.params, cards: [], rules: this.quest.slot.rules }],
-    });
-    this.preview.world.quest = this.preview.snapshot().q;
-    this.preview.world.phase = 'walk';
-    this.arena.opts.mine = 0;
-    this.arena.setWorld(this.preview.world);
-    this.arena.setRoom('bog', this.preview.layout(), 48489);
-  }
-
-  renderMap() {
-    const p = this.quest.progress;
-    const missions = QUEST_MISSIONS.filter((m) => questVisible(m, p));
-    const unlocked = this.party?.unlocked ?? partyMissions([p]);
-    const present = this.inspect === this.selectedMission || missions.some((m) => m.id === this.inspect);
-    const focus = present ? this.inspect : this.selectedMission;
-    drawQuestChart($('#qt-chart'), missions, unlocked, p.completed);
-    this.hosts.map.replaceChildren(...missions.map((m) => {
-      const can = unlocked.includes(m.id);
-      const cleared = p.completed.includes(m.id);
+  paintLobby() {
+    this.lobby.hidden = this.alive;
+    this.hud.hidden = !this.alive;
+    if (this.alive) return;
+    this.paintCamps();
+    const picks = this.picked;
+    $('#qt-go').disabled = this.pending;
+    $('#qt-seal').dataset.state = this.pending ? 'searching' : this.ready ? 'idle' : 'offline';
+    $('#qt-go-big').textContent = this.pending ? 'Entering' : this.ready ? 'Enter world' : 'Connect';
+    $('#qt-go-small').textContent = `${picks.length} / ${QUEST_SQUAD_LIMIT} vessels`;
+    $('#qt-world-status').textContent = this.ready
+      ? 'Shared world online'
+      : 'Connecting to the world…';
+    $('#qt-picks').textContent = `${picks.length}/${QUEST_SQUAD_LIMIT} selected`;
+    $('#qt-squad-pool').replaceChildren(...this.app.state.slots.map((slot) => {
+      const { vessel, mind } = slot;
+      const picked = picks.includes(slot);
       return el('button', {
-        type: 'button', class: `quest-node${can ? '' : ' locked'}${cleared ? ' cleared' : ''}${m.secret ? ' secret' : ''}`,
-        title: `${m.name}${cleared ? ', cleared' : can ? '' : ', locked'}`,
-        'aria-pressed': String(m.id === focus), style: `left:${m.at[0]}%;top:${m.at[1]}%`,
-        onclick: () => this.inspectMission(m.id, can),
-      }, nodeIcon(can ? m.id : 'locked'), el('small', { text: m.name }));
-    }));
-    const m = QUEST_BY_ID[focus];
-    $('#qt-mission-title').textContent = m.name;
-    $('#qt-mission-line').textContent = m.line;
-    const missing = m.needs.filter((id) => !p.completed.includes(id)).map((id) => QUEST_BY_ID[id].name);
-    $('#qt-mission-state').textContent = unlocked.includes(m.id)
-      ? m.id === this.selectedMission ? p.completed.includes(m.id) ? 'Selected · Previously cleared' : 'Selected for departure'
-        : this.party && !this.party.leader ? 'The party leader chooses the mission.' : 'Available'
-      : missing.length ? `Clear ${missing.join(' and ')} to open this route.` : 'Everyone in the party needs to unlock this route.';
-  }
-
-  inspectMission(id, can) {
-    this.inspect = id;
-    if (can && !this.departing) {
-      if (!this.party) this.selected = id;
-      else if (this.party.leader) this.send({ t: 'qSelect', mission: id });
-    }
-    $('#qt-go-small').textContent = this.party
-      ? `${this.party.members.filter((m) => m.ready).length}/${this.party.members.length} ready`
-      : QUEST_BY_ID[this.selected].name;
-    this.renderMap();
-  }
-
-  inventory(host) {
-    const live = host.id === 'qt-pack-items';
-    const f = live ? this.arena.world?.fighters[this.side] : null;
-    const base = f || this.vessel;
-    const progress = this.quest.progress;
-    const owned = live ? [...new Set([...progress.items, ...(this.runItems || [])])] : progress.items;
-    const canEquip = !live || this.snap?.q.ready;
-    const looks = this.category === 'looks';
-    const pickedType = looks ? this.lookCategory : this.category;
-    const selectors = (labels, selected, ariaLabel, choose) =>
-      el('div', { class: 'seg', role: 'group', 'aria-label': ariaLabel },
-        ...Object.entries(labels).map(([id, name]) => el('button', {
-          type: 'button', class: selected === id ? 'on' : '', 'aria-pressed': String(selected === id),
-          text: name, onclick: () => { choose(id); this.inventory(host); },
-        })));
-    const groups = selectors(SECTIONS, this.category, 'Inventory category', (id) => { this.category = id; });
-    const lookGroups = looks
-      ? [selectors(LOOK_SECTIONS, this.lookCategory, 'Appearance category', (id) => { this.lookCategory = id; })]
-      : [];
-    const cards = owned.map((id) => QUEST_ITEMS[id]).filter((item) => item?.type === pickedType).map((item) => {
-      const { id, type, value } = item;
-      const selected = QUEST_GEAR[type] ? base.loadout[type] === value : base.look[QUEST_LOOK[type]] === value;
-      const card = tarotButton({
-        w: 62, h: 85, label: displayName(id), selected,
-        accent: type === 'spell' ? WISP : type === 'cloak' ? BLOOD : CANDLE,
-        title: QUEST_GEAR[type]?.[value]?.blurb ?? displayName(id),
-        art: (ctx, size) => gearArt(ctx, size, item, base),
-        onClick: () => this.equip(id, live),
-      });
-      card.disabled = !canEquip;
-      return card;
-    });
-    const label = looks ? LOOK_SECTIONS[pickedType] : SECTIONS[pickedType];
-    host.replaceChildren(groups, ...lookGroups, el('div', { class: 'quest-tarot-grid', role: 'radiogroup', 'aria-label': label }, ...cards));
-    if (live) $('#qt-equip-status').textContent = canEquip ? 'Choose a card to equip it.' : 'Equipment can be changed between encounters.';
-  }
-
-  equip(id, live) {
-    if (live) {
-      if (this.mode === 'local') {
-        if (this.run.equip(0, id)) this.acceptLocalSnapshot();
-      } else this.sendRun({ t: 'qEquip', item: id });
-      return;
-    }
-    if (this.departing || !questEquip(this.vessel, this.quest.progress, id)) return;
-    this.app.save();
-    if (this.preview) {
-      const f = this.preview.world.fighters[0];
-      f.look = this.vessel.look; f.loadout = this.vessel.loadout;
-      f.weapon = WEAPONS[f.loadout.weapon]; f.spell = SPELLS[f.loadout.spell]; f.cloak = CLOAKS[f.loadout.cloak];
-    }
-    this.paintPortrait();
-    this.inventory($('#qt-loadout'));
-    this.hello();
-  }
-
-  openPack() {
-    if (!this.mode || this.result || this.hosts.pack.open) return;
-    this.inventory($('#qt-pack-items'));
-    this.hosts.pack.showModal();
-  }
-
-  beginLocal(mission, saved = null) {
-    const { slot, progress } = this.quest;
-    this.mode = 'local';
-    this.activity = saved?.id ?? newActivityId();
-    this.mission = mission;
-    this.side = 0;
-    this.leader = true;
-    this.group = 'seamless';
-    this.run = saved ? restoreBattle('quest', saved.battle) : new QuestRun({
-      mission, seed: Math.floor(Math.random() * 2 ** 31), profiles: [progress],
-      vessels: [{ ...vesselForFight(slot), params: slot.mind.params, lessons: slot.mind.combat }],
-    });
-    this.vessels = this.run.vessels;
-    this.runItems = this.run.earned[0].slice();
-    this.departing = false;
-    this.battleTime = performance.now();
-    this.mount(this.run.snapshot(true), this.run.seed);
-    if (this.run.result) this.finish(this.activity, this.run.award(0));
-    this.checkpoint();
-  }
-
-  acceptLocalSnapshot() {
-    this.runItems = this.run.earned[0].slice();
-    this.snap = this.run.snapshot();
-    this.arena.world.quest = this.snap.q;
-    this.arena.world.phase = this.snap.ph;
-    this.renderHud();
-  }
-
-  mount(snap, seed) {
-    this.preview = null;
-    this.target = undefined;
-    this.hosts.run.classList.remove('targeting');
-    $('#qt-hint').textContent = '';
-    this.events = [];
-    this.snap = snap;
-    this.layout = snap.L;
-    this.view = null;
-    this.hudKey = null;
-    this.lootKey = null;
-    this.inventoryKey = null;
-    this.arena.opts.mine = this.side;
-    if (this.mode === 'local') {
-      this.arena.setWorld(this.run.world);
-      this.arena.world.quest = snap.q;
-      this.arena.world.phase = snap.ph;
-    } else this.networkWorld(snap);
-    this.arena.setRoom(QUEST_BY_ID[this.mission].biome, this.layout, seed);
-    renderCommandCards(this.hosts.commands, this.vessels[this.side].cards, (card) => this.callCard(card));
-    this.buildHealth();
-    this.showRun();
-    this.renderHud();
-  }
-
-  networkWorld(snap) {
-    this.view = dungeonView(snap, this.vessels, this.layout, this.view);
-    this.view.quest = snap.q;
-    snap.q.loadouts.forEach(([look, loadout, maxHp], i) => {
-      const f = this.view.fighters[i];
-      f.look = look; f.loadout = loadout; f.maxHp = maxHp; f.weapon = WEAPONS[loadout.weapon];
-      f.spell = SPELLS[loadout.spell]; f.cloak = CLOAKS[loadout.cloak];
-    });
-    this.arena.setWorld(this.view);
-  }
-
-  showRun() {
-    this.hosts.run.hidden = false;
-    this.hosts.lobby.hidden = true;
-    this.hosts.result.hidden = !this.result;
-  }
-
-  buildHealth() {
-    this.health = [];
-    $('#qt-health').replaceChildren(...this.vessels.flatMap((v, i) => {
-      if (this.group !== 'invite' && i !== this.side) return [];
-      const fill = el('i');
-      const meter = el('div', { class: 'dv-hp', role: 'progressbar', 'aria-label': `${v.name} health`, 'aria-valuemin': 0, 'aria-valuemax': 100 }, fill);
-      const unit = el('div', { class: `dv-unit${i === this.side ? ' self' : ''}` },
-        el('span', { class: 'hud-portrait' }, portrait(v.look, v.loadout, 44, 44, { scale: 0.66, feet: -5, weapon: false })),
-        el('b', { class: 'hud-name', text: v.name }), meter);
-      this.health.push({ side: i, meter, fill, unit });
-      return [unit];
+        type: 'button', class: picked ? 'on' : '', 'aria-pressed': String(picked), disabled: this.pending,
+        onclick: () => this.toggle(slot),
+      }, portrait(vessel.look, vessel.loadout, 49, 49, { scale: 0.75, feet: -4 }),
+      el('b', { text: vessel.name }), el('small', { text: mind.rounds || mind.combat ? 'Trained' : 'Fresh mind' }));
     }));
   }
 
-  renderHud() {
-    const { q, ph } = this.snap;
-    const world = this.arena.world;
-    const player = world.fighters[this.side];
-    if (this.result) return;
-    const headline = ph === 'fork' ? 'Choose a route' : ph === 'camp' ? 'Encounter cleared' : q.objective;
-    const summary = ph === 'fight' ? `${world.fighters.filter((f) => f.mon && f.st !== 'dead').length} enemies remaining`
-      : ph === 'camp' ? 'Catch your breath and gather drops' : QUEST_BY_ID[this.mission].name;
-    const key = `${headline}|${summary}|${ph}|${this.leader}`;
-    if (key !== this.hudKey) {
-      this.hudKey = key;
-      $('#qt-objective').textContent = headline;
-      $('#qt-encounter').textContent = summary;
-      $('#qt-fork').hidden = ph !== 'fork';
-      $('#qt-fork-line').textContent = this.leader ? '' : 'Waiting for the party leader.';
-      $('#qt-main-route').disabled = !this.leader;
-      $('#qt-branch-route').disabled = !this.leader;
-    }
-    const boss = q.boss && world.fighters.find((f) => f.mon?.type === q.boss && f.st !== 'dead');
-    const bar = $('#qt-boss');
-    bar.hidden = !boss;
-    if (boss) {
-      $('b', bar).textContent = ALL[q.boss].name;
-      $('small', bar).textContent = ALL[q.boss].title;
-      $('.bar > i', bar).style.width = `${boss.hp / boss.maxHp * 100}%`;
-    }
-    for (const { side, fill, meter, unit } of this.health) {
-      const f = world.fighters[side];
-      const pct = Math.round(100 * Math.max(0, f.hp) / f.maxHp);
-      if (meter.getAttribute('aria-valuenow') === String(pct)) continue;
-      fill.style.width = `${pct}%`;
-      meter.setAttribute('aria-valuenow', pct);
-      unit.classList.toggle('low', pct < 25);
-      unit.classList.toggle('down', pct <= 0);
-    }
-    for (const cmd of $$('.cmd', this.hosts.commands)) {
-      const called = String(player.cmd) === cmd.dataset.card;
-      if (cmd.getAttribute('aria-pressed') !== String(called)) cmd.setAttribute('aria-pressed', called);
-    }
-    const drops = q.drops.filter((d) => d.side === this.side);
-    const lootKey = `${q.ready}|${drops.map((d) => d.id).join(',')}`;
-    if (lootKey !== this.lootKey) {
-      this.lootKey = lootKey;
-      this.hosts.loot.replaceChildren(...drops.map((d) => el('button', {
-        class: 'btn btn-quiet', type: 'button', text: `Collect ${displayName(d.item)}`, disabled: !q.ready,
-        onclick: () => this.mode === 'local' ? this.run.collect(0, d.id) : this.sendRun({ t: 'qCollect', drop: d.id }),
-      })));
-    }
-    const inventoryKey = JSON.stringify([player.look, player.loadout, q.ready, this.runItems]);
-    if (inventoryKey !== this.inventoryKey) {
-      this.inventoryKey = inventoryKey;
-      if (this.hosts.pack.open) this.inventory($('#qt-pack-items'));
-    }
+  showMap() {
+    if (!this.alive || this.mapDialog.open) return;
+    this.stop();
+    if (this.guide) positionMarker($('#qt-you-are-here'), this.guide.x, this.guide.y);
+    this.mapDialog.showModal();
   }
 
-  keydown(event) {
-    if (!this.active || !this.mode || this.result || event.repeat || /INPUT|SELECT|TEXTAREA/.test(event.target?.tagName)) return;
-    if (event.key.toLowerCase() === 'i') {
+  key(event, pressed) {
+    if (!this.alive || !this.active) return;
+    if (pressed && (event.metaKey || event.ctrlKey || event.altKey || event.target?.matches?.('input, textarea, select, [contenteditable]'))) return;
+    if (pressed && event.code === 'KeyM' && !event.repeat) {
       event.preventDefault();
-      if (this.hosts.pack.open) this.hosts.pack.close();
-      else this.openPack();
-    } else if (!this.hosts.pack.open && /^[0-4]$/.test(event.key)) this.callCard(Number(event.key) - 1);
-  }
-
-  callCard(card) {
-    if (this.result) return;
-    if (card >= 0 && cardTarget(this.vessels[this.side].cards[card]) === 'spot') {
-      this.target = card;
-      this.hosts.run.classList.add('targeting');
-      $('#qt-hint').textContent = 'Choose a spot for the marker.';
+      if (this.mapDialog.open) this.mapDialog.close();
+      else this.showMap();
       return;
     }
-    this.sendCard(card);
+    if (!MOVE_KEYS[event.code] || this.mapDialog.open) return;
+    event.preventDefault();
+    if (pressed) this.pressed.add(event.code);
+    else this.pressed.delete(event.code);
+    let x = 0, y = 0;
+    for (const code of this.pressed) { x += MOVE_KEYS[code][0]; y += MOVE_KEYS[code][1]; }
+    const next = questMoveInput(x, y);
+    if (next.x === this.input.x && next.y === this.input.y) return;
+    this.input = next;
+    this.sendInput();
   }
 
-  sendCard(card, x, y) {
-    this.target = undefined;
-    this.hosts.run.classList.remove('targeting');
-    $('#qt-hint').textContent = '';
-    if (this.mode === 'local') this.run.command(0, card, x, y);
-    else this.sendRun({ t: 'qCard', card, x, y });
+  sendInput() {
+    if (!this.alive) return;
+    this.lastSend = performance.now();
+    this.send({ t: 'qMove', seq: ++this.seq, ...this.input });
   }
 
-  route(branch) {
-    if (!this.leader) return;
-    if (this.mode === 'local') {
-      this.run.chooseRoute(branch);
-      this.acceptLocalSnapshot();
-    } else this.sendRun({ t: 'qRoute', branch });
+  stop() {
+    this.pressed.clear();
+    if (this.input.x === 0 && this.input.y === 0) return;
+    this.input = EMPTY_INPUT;
+    this.sendInput();
   }
 
-  sendRun(message) { this.send({ ...message, id: this.activity }); }
-
-  onNet(message) {
-    switch (message.t) {
+  receive(msg) {
+    switch (msg.t) {
       case 'qWelcome':
-        this.connected = true;
-        if (this.request) { this.send(this.request); this.request = null; }
+        this.ready = true;
+        this.unlockedCamps = questCampUnlocks(msg.camps);
+        if (this.alive) this.paintCamps();
+        else this.paintLobby();
         break;
-      case 'qParty':
-        this.connected = true;
-        this.party = message.code ? message : null;
-        if (!this.mode && this.active) this.renderLobby();
+      case 'qCamps': {
+        this.unlockedCamps = questCampUnlocks(msg.camps);
+        this.paintCamps();
+        const camp = questCampById(msg.discovered);
+        if (camp && this.active) toast(`Discovered ${camp.name}`);
         break;
-      case 'qDeparting':
-        this.departing = message.active;
-        if (!this.mode && this.active) this.renderLobby();
-        break;
-      case 'qMissing':
-        this.online = null;
-        if (this.mode === 'online') this.returnToPier();
-        saveActivity(this.app.accountId, 'quest', null);
-        if (this.active) toast('That expedition has ended.');
-        break;
+      }
       case 'qStart':
-        if (this.mode === 'local') return;
-        this.connected = true;
-        if (message.completed && !this.online?.id && this.quest.progress.receipts.includes(message.id)) {
-          this.send({ t: 'qAck', id: message.id });
-          this.hello();
-          break;
+        if (!this.active) { this.send({ t: 'qLeave' }); return; }
+        this.pending = false;
+        this.alive = true;
+        this.instance = msg.instance;
+        this.seq = Math.max(0, msg.seq);
+        this.view = null;
+        this.ids = [];
+        this.spawn = null;
+        this.map = new Tidelands(msg.seed ?? QUEST_SEED);
+        this.arena.setTerrain(this.map);
+        this.entities.clear();
+        for (const { study, botId } of msg.roster) {
+          if (!this.contexts.has(botId) && this.roster.get(study)) this.contexts.set(botId, this.roster.get(study));
         }
-        this.departing = false;
-        this.mode = 'online';
-        this.activity = message.id;
-        this.online = { id: message.id };
-        this.side = message.side;
-        this.mission = message.mission;
-        this.leader = message.leader;
-        this.group = message.group;
-        this.vessels = message.vessels;
-        this.runItems = message.snap.q.earned?.[this.side] || [];
-        this.mount(message.snap, message.seed);
+        this.accept(msg);
+        this.paintLobby();
+        this.arena.canvas.focus({ preventScroll: true });
         this.checkpoint();
         break;
-      case 'qLeader':
-        this.leader = message.leader;
-        break;
       case 'qSnap':
-        if (this.mode !== 'online' || message.id !== this.activity || this.result) return;
-        this.snap = message.snap;
-        this.runItems = this.snap.q.earned?.[this.side] || this.runItems;
-        this.networkWorld(this.snap);
-        this.processEvents(message.events, this.active);
+        if (this.alive) this.accept(msg);
         break;
-      case 'qEnd':
-        if (this.mode === 'online' && message.id === this.activity) this.finish(message.id, message.award);
+      case 'qReward': {
+        const receipt = this.app.settleBattle(`quest-field:${msg.id}`, () => {
+          for (const [id, lessons] of msg.lessons) this.app.learnCombat(this.contexts.get(id), lessons);
+          const xp = this.app.gainXp(msg.xp, 'quest');
+          this.completeXP += xp;
+          return { xp };
+        });
+        this.send({ t: 'qAck', id: msg.id });
+        if (receipt.xp) this.paintXP();
+        this.checkpoint();
+        break;
+      }
+      case 'qExit':
+        this.reset();
         break;
       case 'qError':
-        if (this.departing) { this.departing = false; this.renderLobby(); }
-        toast(message.text);
+        this.pending = false;
+        if (this.alive) this.reset();
+        else this.paintLobby();
+        toast(msg.text);
         break;
     }
   }
 
-  processEvents(events, present) {
-    if (!events.length) return;
-    this.arena.onEvents(events, { sound: present });
-    if (!present) return;
-    for (const event of events) if (event.type === 'questLoot' && event.side === this.side) {
-      toast(`Picked up ${displayName(event.item)}`);
+  accept(msg) {
+    for (const [id, data] of msg.metadata) this.entities.set(id, data);
+    const index = new Map(msg.ids.map((id, i) => [id, i]));
+    const previous = new Map((this.ids || []).map((id, i) => [id, i]));
+    const respawn = msg.spawn !== this.spawn;
+    const oldFighters = this.view?.fighters;
+    const oldAnim = this.arena.anim;
+    const from = new Map(oldFighters?.map((f, i) => [this.ids[i], { x: f.x, y: f.y, aim: f.aim }]) || []);
+    if (this.view && !respawn) this.view.fighters = msg.ids.map((id) => oldFighters[previous.get(id)]);
+    else this.view = null;
+    const vessels = msg.ids.map((id, i) => this.entities.get(id) || (msg.snap.f[i][22] ? null : { name: 'Vessel', look: {}, loadout: {} }));
+    this.arena.anim = respawn ? [] : msg.ids.map((id) => oldAnim[previous.get(id)]);
+    this.remapEffects(msg.snap, index);
+    this.view = dungeonView(msg.snap, vessels, LAYOUT, this.view);
+    this.targets = this.view.fighters.map((f, i) => {
+      f.side = i;
+      const target = { x: f.x, y: f.y, aim: f.aim };
+      const old = from.get(msg.ids[i]);
+      if (!respawn && old && Math.hypot(f.x - old.x, f.y - old.y) < 185) Object.assign(f, old);
+      return target;
+    });
+    this.ids = msg.ids;
+    this.arena.setWorld(this.view);
+    this.arena.guides = msg.guides;
+    this.authority = { x: msg.center[0], y: msg.center[1], at: performance.now() };
+    if (respawn || !this.guide || Math.hypot(this.authority.x - this.guide.x, this.authority.y - this.guide.y) > 500) {
+      this.guide = { x: this.authority.x, y: this.authority.y };
+      this.arena.guide = this.guide;
+      this.arena.reset(false);
+      this.arena.updateCamera(1, true);
+    }
+    this.spawn = msg.spawn;
+    this.respawn = msg.respawn;
+    this.arena.opts.mine = index.get(msg.mine[0]) ?? 0;
+    this.paintHud(msg, index);
+    const events = msg.events.flatMap((e) => {
+      const event = { ...e };
+      for (const key of ['who', 'to', 'by']) {
+        if (!Number.isInteger(e[key]) || e[key] < 0) continue;
+        if (!index.has(e[key])) return [];
+        event[key] = index.get(e[key]);
+      }
+      return [event];
+    });
+    if (this.active && events.length) this.arena.onEvents(events);
+    for (const id of this.entities.keys()) if (!index.has(id)) this.entities.delete(id);
+  }
+
+  remapEffects(s, index) {
+    const id = (side) => index.get(side) ?? -1;
+    for (const a of s.ar) { a[7] = id(a[7]); a[11] = id(a[11]); }
+    for (const a of s.h) a[5] = id(a[5]);
+    for (const a of s.wl) a[7] = id(a[7]);
+    for (const a of s.sh) a[4] = id(a[4]);
+  }
+
+  paintHud(msg, index) {
+    const region = QUEST_REGIONS[msg.region];
+    setText('#qt-region', region.name);
+    const camp = questCampById(msg.respawnCamp);
+    setText('#qt-region-status', msg.respawn && camp ? `Respawning at ${camp.name} in ${msg.respawn}…` : '');
+    setText('#qt-kills', `${msg.kills} defeated${msg.bosses ? ` · ${msg.bosses} ${msg.bosses === 1 ? 'boss' : 'bosses'}` : ''}`);
+    this.paintXP();
+    const host = $('#qt-health');
+    if (msg.mine.some((id) => !this.healthRows.has(id)) || msg.mine.length !== this.healthRows.size) {
+      this.healthRows.clear();
+      host.replaceChildren(...msg.mine.map((id) => {
+        const f = this.view.fighters[index.get(id)];
+        const fill = el('i');
+        const bar = el('div', { class: 'dv-hp', role: 'progressbar', 'aria-label': `${f.name} health`, 'aria-valuemin': 0, 'aria-valuemax': 100 }, fill);
+        const node = el('div', { class: 'dv-unit self' },
+          el('span', { class: 'hud-portrait' }, portrait(f.look, f.loadout, 44, 44, { scale: 0.66, feet: -5, weapon: false })),
+          el('b', { class: 'hud-name', text: f.name }), bar);
+        this.healthRows.set(id, { node, bar, fill });
+        return node;
+      }));
+    }
+    for (const id of msg.mine) {
+      const f = this.view.fighters[index.get(id)], { node, bar, fill } = this.healthRows.get(id);
+      const hp = Math.round(clamp(f.hp / f.maxHp * 100, 0, 100));
+      if (bar.getAttribute('aria-valuenow') === String(hp)) continue;
+      bar.setAttribute('aria-valuenow', hp);
+      fill.style.width = `${hp}%`;
+      node.classList.toggle('down', hp === 0);
+      node.classList.toggle('low', hp > 0 && hp < 28);
+    }
+    const f = this.view.fighters.filter((f) => f.mon && f.mon.boss && f.st !== 'dead'
+      && f.hp < f.maxHp && Math.hypot(f.x - this.guide.x, f.y - this.guide.y) < 850)
+      .sort((a, b) => Math.hypot(a.x - this.guide.x, a.y - this.guide.y) - Math.hypot(b.x - this.guide.x, b.y - this.guide.y))[0];
+    const boss = $('#qt-boss');
+    boss.hidden = !f;
+    if (f) {
+      $('b', boss).textContent = f.name;
+      $('small', boss).textContent = ALL[f.mon.type].title;
+      $('.bar > i', boss).style.width = `${Math.round(f.hp / f.maxHp * 100)}%`;
     }
   }
 
-  stepBattle(dt, present) {
-    if (!this.backgroundBattle) return;
-    this.events.length = 0;
-    this.run.update(dt, this.events);
-    this.processEvents(this.events, present);
-    if (this.run.result) {
-      this.acceptLocalSnapshot();
-      this.finish(this.activity, this.run.award(0));
-    }
+  paintXP() { setText('#qt-world-xp', this.completeXP ? `+${this.completeXP.toLocaleString()} XP` : ''); }
+
+  returnToPier() {
+    if (this.mapDialog.open) this.mapDialog.close();
+    this.stop();
+    if (this.alive || this.pending || this.instance) this.send({ t: 'qLeave' });
+    this.reset();
+  }
+
+  reset() {
+    this.alive = false;
+    this.pending = false;
+    this.instance = null;
+    this.guide = null;
+    this.arena.guide = null;
+    this.arena.guides = [];
+    this.view = null;
+    this.healthRows.clear();
+    this.pressed.clear();
+    this.input = EMPTY_INPUT;
+    this.arena.reset(false);
+    this.checkpoint();
+    this.paintLobby();
+    if (this.active) this.preview();
   }
 
   frame(dt) {
-    if (this.mode === 'local' && !this.result) this.acceptLocalSnapshot();
-    else if (this.mode === 'online' && this.snap && !this.result) this.renderHud();
-    this.arena.frame(dt);
-    if (this.mode === 'local' && !this.result && performance.now() - (this.lastCheckpoint || 0) > 5000) {
-      this.lastCheckpoint = performance.now();
-      this.checkpoint();
+    if (this.alive && this.guide && this.view) {
+      if ((this.input.x || this.input.y) && performance.now() - (this.lastSend || 0) > 105) this.sendInput();
+      const input = this.respawn || performance.now() - this.authority.at > 400 ? EMPTY_INPUT : this.input;
+      const drift = input.x || input.y ? clamp((performance.now() - this.authority.at) / 1000, 0, 0.12) : 0;
+      const target = questMarch(this.map, this.authority, input, drift);
+      const estimate = questMarch(this.map, this.guide, input, dt);
+      const correction = 1 - Math.exp(-dt * 9);
+      this.guide.x = estimate.x + (target.x - estimate.x) * correction;
+      this.guide.y = estimate.y + (target.y - estimate.y) * correction;
+      if (this.mapDialog.open) positionMarker($('#qt-you-are-here'), this.guide.x, this.guide.y);
+      const k = 1 - Math.exp(-dt * 18);
+      this.view.fighters.forEach((f, i) => {
+        const target = this.targets[i];
+        f.x += (target.x - f.x) * k;
+        f.y += (target.y - f.y) * k;
+        f.aim += Math.atan2(Math.sin(target.aim - f.aim), Math.cos(target.aim - f.aim)) * k;
+      });
     }
-  }
-
-  finish(id, award) {
-    if (this.result) return;
-    const { gained, xp } = this.app.settleBattle(`quest:${id}`, () => {
-      const gained = applyQuestAward(this.quest, id, award);
-      const xp = gained && award.won ? this.app.gainXp(award.xp, 'quest') : 0;
-      return { gained, xp };
-    });
-    this.result = award;
-    this.checkpoint();
-    if (this.hosts.pack.open) this.hosts.pack.close();
-    this.hosts.result.hidden = false;
-    this.hosts.result.replaceChildren(el('div', { class: 'result-box frame quest-result' },
-      el('h2', { class: award.won ? 'win' : 'lose', text: award.won ? 'Mission cleared' : 'Expedition ended' }),
-      el('p', { class: 'why', text: QUEST_BY_ID[award.mission].name }),
-      el('p', { class: 'delta up' }, el('b', { text: `+${award.xp} Quest XP` })),
-      xp > 0 ? el('p', { class: 'delta up' }, el('b', { text: `+${xp} Account XP` })) : null,
-      gained?.level > gained?.before ? el('p', { text: `Quest level ${gained.level}` }) : null,
-      award.found ? el('p', { text: `Charted ${QUEST_BY_ID[award.found].name}` }) : null,
-      award.items.length ? el('p', { text: award.items.map(displayName).join(' · ') }) : null,
-      el('button', { type: 'button', class: 'btn btn-primary', text: 'Return to the pier', onclick: () => this.returnToPier() }),
-    ));
-  }
-
-  returnToPier() {
-    if (this.mode === 'online') this.sendRun({ t: 'qAck' });
-    this.mode = null;
-    this.run = null;
-    this.online = null;
-    this.activity = null;
-    this.result = null;
-    this.snap = null;
-    this.preview = null;
-    this.hosts.run.classList.remove('targeting');
-    this.hosts.result.replaceChildren();
-    saveActivity(this.app.accountId, 'quest', null);
-    this.hello();
-    this.renderLobby();
+    this.arena.frame(dt);
   }
 }

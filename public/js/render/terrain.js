@@ -194,6 +194,7 @@ export function paintTerrain(g, size, half, scale, opts) {
   const w = Math.max(16, Math.round(size * res));
   const N = makeNoise(opts.seed ?? 7);
   const M = materialFor(opts.id);
+  const sampleX = opts.sampleX ?? 0, sampleY = opts.sampleY ?? 0;
   const unit = (half * 2) / w; // world units per shaded pixel
   // Heights first, then light them with their neighbors' slopes.
   const H = new Float32Array(w * w), C = new Float32Array(w * w * 3), E = new Float32Array(w * w), K = new Float32Array(w * w);
@@ -207,7 +208,7 @@ export function paintTerrain(g, size, half, scale, opts) {
       K[p] = inside;
       if (inside <= 0.001) { H[p] = 0; continue; }
       M.emit = 0;
-      H[p] = M.shade(N, x, y, out);
+      H[p] = M.shade(N, x + sampleX, y + sampleY, out);
       C[p * 3] = out[0]; C[p * 3 + 1] = out[1]; C[p * 3 + 2] = out[2];
       E[p] = M.emit || 0;
     }

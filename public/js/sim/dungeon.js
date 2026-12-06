@@ -546,38 +546,42 @@ export class Dungeon {
   }
 
   snapshot(withLayout = false) {
-    const w = this.world;
-    const snap = {
-      k: w.tick, ph: this.phase, ri: this.roomIndex, tl: r1(this.timeLeft), br: r1(w.borderR), wt: r2(w.time),
-      f: w.fighters.map((f) => {
-        const a = [r1(f.x), r1(f.y), r2(f.aim), r1(f.hp), STATE_CODE_OF(f.st) ?? 0, r2(f.stT), f.atk.i, f.atk.phase, r2(f.atk.t),
-          f.cast.phase, r1(f.spirit), f.cmd, r2(Math.max(0, f.flash)), (f.hidden ? 1 : 0) | (f.air ? 2 : 0),
-          r1(f.vx + f.kx), r1(f.vy + f.ky), r2(f.rollDir.x), r2(f.rollDir.y), r2(f.moveX), r2(f.moveY), r2(f.cast.t),
-          f.mark ? [r1(f.mark.x), r1(f.mark.y)] : 0];
-        if (f.mon) {
-          const m = f.mon;
-          a.push([TYPE_INDEX[m.type], f.maxHp, m.move ? m.move.id : 0, m.mp, r2(m.mt), r2(m.spawnT), m.phase, r2(m.roar), r1(f.z || 0), m.lurking ? 1 : 0, r2(m.hop)]);
-        }
-        return a;
-      }),
-      b: w.bolts.map((b) => [b.id, r1(b.x), r1(b.y), r2(b.ang), b.r, b.look]),
-      s: w.strikes.map((s) => [s.id, s.shape === 'line' ? 1 : 0, r1(s.x), r1(s.y), s.r || 0, r1(s.x2 || 0), r1(s.y2 || 0), s.w || 0, r2(s.t), r2(s.delay), s.look, s.trap ? 1 : 0]),
-      tl2: w.tells.map((t) => [r1(t.x), r1(t.y), r1(t.x2), r1(t.y2), t.w, r2(t.k), t.look]),
-      wv: w.waves.map((x) => [x.id, r1(x.x), r1(x.y), r1(x.r), x.width, x.look]),
-      bm: w.beams.map((x) => [x.id, (x.segs || []).map((s) => s.map(r1)), x.width, r2(x.t), r2(x.dur), x.look]),
-      z: w.zones.map((x) => [x.id, r1(x.x), r1(x.y), x.r, r2(x.t), x.life, x.look]),
-      lb: w.lobs.map((x) => [x.id, r1(x.x0), r1(x.y0), r1(x.x1), r1(x.y1), r2(x.t), r2(x.dur), x.look, Math.round(x.h)]),
-      pk: w.pickups.map((p) => [p.id, r1(p.x), r1(p.y)]),
-      pb: w.props.filter((p) => p.broken).map((p) => p.id),
-      h: w.hazards.map((h) => [r1(h.x), r1(h.y), h.r, r2(h.t), h.delay, h.owner]),
-      wl: w.walls.map((x) => [x.id, r1(x.x1), r1(x.y1), r1(x.x2), r1(x.y2), r2(x.t), x.life, x.owner, x.thick, x.len]),
-      sh: w.shots.map((x) => [x.id, r1(x.x), r1(x.y), r2(x.ang), x.owner]),
-      ar: packArcana(w),
-      fs: w.fighters.map(packStatus),
+    return {
+      ...packDungeonWorld(this.world), ph: this.phase, ri: this.roomIndex, tl: r1(this.timeLeft),
+      ...(withLayout && { L: this.layout() }),
     };
-    if (withLayout) snap.L = this.layout();
-    return snap;
   }
+}
+
+export function packDungeonWorld(w) {
+  return {
+    k: w.tick, br: r1(w.borderR), wt: r2(w.time),
+    f: w.fighters.map((f) => {
+      const a = [r1(f.x), r1(f.y), r2(f.aim), r1(f.hp), STATE_CODE_OF(f.st) ?? 0, r2(f.stT), f.atk.i, f.atk.phase, r2(f.atk.t),
+        f.cast.phase, r1(f.spirit), f.cmd, r2(Math.max(0, f.flash)), (f.hidden ? 1 : 0) | (f.air ? 2 : 0),
+        r1(f.vx + f.kx), r1(f.vy + f.ky), r2(f.rollDir.x), r2(f.rollDir.y), r2(f.moveX), r2(f.moveY), r2(f.cast.t),
+        f.mark ? [r1(f.mark.x), r1(f.mark.y)] : 0];
+      if (f.mon) {
+        const m = f.mon;
+        a.push([TYPE_INDEX[m.type], f.maxHp, m.move ? m.move.id : 0, m.mp, r2(m.mt), r2(m.spawnT), m.phase, r2(m.roar), r1(f.z || 0), m.lurking ? 1 : 0, r2(m.hop)]);
+      }
+      return a;
+    }),
+    b: w.bolts.map((b) => [b.id, r1(b.x), r1(b.y), r2(b.ang), b.r, b.look]),
+    s: w.strikes.map((s) => [s.id, s.shape === 'line' ? 1 : 0, r1(s.x), r1(s.y), s.r || 0, r1(s.x2 || 0), r1(s.y2 || 0), s.w || 0, r2(s.t), r2(s.delay), s.look, s.trap ? 1 : 0]),
+    tl2: w.tells.map((t) => [r1(t.x), r1(t.y), r1(t.x2), r1(t.y2), t.w, r2(t.k), t.look]),
+    wv: w.waves.map((x) => [x.id, r1(x.x), r1(x.y), r1(x.r), x.width, x.look]),
+    bm: w.beams.map((x) => [x.id, (x.segs || []).map((s) => s.map(r1)), x.width, r2(x.t), r2(x.dur), x.look]),
+    z: w.zones.map((x) => [x.id, r1(x.x), r1(x.y), x.r, r2(x.t), x.life, x.look]),
+    lb: w.lobs.map((x) => [x.id, r1(x.x0), r1(x.y0), r1(x.x1), r1(x.y1), r2(x.t), r2(x.dur), x.look, Math.round(x.h)]),
+    pk: w.pickups.map((p) => [p.id, r1(p.x), r1(p.y)]),
+    pb: w.props.filter((p) => p.broken).map((p) => p.id),
+    h: w.hazards.map((h) => [r1(h.x), r1(h.y), h.r, r2(h.t), h.delay, h.owner]),
+    wl: w.walls.map((x) => [x.id, r1(x.x1), r1(x.y1), r1(x.x2), r1(x.y2), r2(x.t), x.life, x.owner, x.thick, x.len]),
+    sh: w.shots.map((x) => [x.id, r1(x.x), r1(x.y), r2(x.ang), x.owner]),
+    ar: packArcana(w),
+    fs: w.fighters.map(packStatus),
+  };
 }
 
 // ---------------------------------------------------------------- client view
@@ -667,7 +671,7 @@ export function dungeonCardPick(world, side, vessel) {
   if (!f || f.st === 'dead') return null;
   const cards = (vessel.cards || []).slice(0, MAX_CARDS);
   const find = (...names) => cards.findIndex((c) => names.includes(c.name));
-  const live = world.fighters.filter((o) => o.mon && o.st !== 'dead' && !o.hidden);
+  const live = (world.nearby?.(f.x, f.y, 450) || world.fighters).filter((o) => o.mon && o.st !== 'dead' && !o.hidden);
   const near = live.filter((o) => Math.hypot(o.x - f.x, o.y - f.y) < 220).length;
   const hp = f.hp / f.maxHp;
   let pick = -1;

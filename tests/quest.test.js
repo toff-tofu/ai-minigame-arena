@@ -1,174 +1,309 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createQuest } from '../server/quest.js';
-import { captureBattle, restoreBattle } from '../public/js/sim/battle-checkpoint.js';
+import { ALL } from '../public/js/sim/bestiary.js';
 import { createMind, decodeParams } from '../public/js/sim/brain.js';
-import { LOOK } from '../public/js/sim/constants.js';
 import { dungeonView } from '../public/js/sim/dungeon.js';
-import { QuestRun, applyQuestAward } from '../public/js/sim/quest.js';
-import { QUEST_BY_ID, QUEST_MISSIONS, QUEST_ITEMS, partyMissions, questEquip, questLoadout, questProgress } from '../public/js/sim/quest-data.js';
+import { spawnMonster } from '../public/js/sim/monsters.js';
+import { QUEST_CAMPS, QUEST_CAMP_RADIUS, QUEST_HALF, QUEST_LANDMARKS, QUEST_RADIUS, QUEST_REGIONS, QUEST_START_CAMP, QUEST_TILE, Tidelands, questCamp, questCampById, questMoveInput, questRegion, questShore } from '../public/js/sim/quest-data.js';
+import { QUEST_PROPS, QUEST_PROP_VARIANTS } from '../public/js/sim/quest-scenery.js';
+import { QuestWorld } from '../public/js/sim/quest.js';
 import { makeRng } from '../public/js/sim/rng.js';
-import { loadState, vesselForFight } from '../public/js/store.js';
+import { applyDamage } from '../public/js/sim/sim.js';
+import { battleReceipt, combatContext, learnFromCombat, loadState, vesselForFight } from '../public/js/store.js';
 
-function profile() {
-  const state = loadState(null);
-  const { slot } = state.quest;
-  slot.mind.params = createMind(makeRng(10));
-  return state;
+const length = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const state = loadState(null);
+const spec = (i = 1) => {
+  const draft = vesselForFight(state.slots[0]);
+  return { ...draft, name: `Vessel ${i}`, botId: String(i), study: `study-${i}`, params: decodeParams(draft.params) };
+};
+
+function occupy(field, squad, x, y) {
+  squad.center = { x, y };
+  for (const unit of squad.members) field.restoreUnit(squad, unit);
+  field.world.indexBodies();
 }
 
-const vessel = (state) => ({ ...vesselForFight(state.quest.slot), params: state.quest.slot.mind.params });
-
-function reach(run, predicate) {
-  for (let i = 0; i < 18_000 && !predicate(); i++) run.tick([]);
-  assert.ok(predicate());
+function drive(field, squad, x, y, ticks) {
+  for (let i = 0; i < ticks; i++) {
+    if (i % 12 === 0) field.input(squad.key, squad.seq + 1, x, y);
+    field.tick();
+  }
 }
 
-test('Quest keeps separate progression, learns from combat, and rewards the wreckage route once', () => {
-  const state = profile();
-  const { quest } = state;
-  const accountXp = state.progress.xp;
-  const accountMind = state.slots[0].mind.params.slice();
-  const questMind = quest.slot.mind.params.slice();
-  assert.deepEqual(partyMissions([quest.progress]), ['landing']);
-  const run = new QuestRun({ mission: 'landing', seed: 412, vessels: [vessel(state)], profiles: [quest.progress] });
-  reach(run, () => run.phase === 'fork');
-  assert.ok(run.lessons[0].length);
-  assert.ok(run.chooseRoute(true));
-  reach(run, () => !!run.result);
-  assert.equal(run.result.won, true);
-  const award = run.award(0);
-  assert.equal(award.found, 'wreck');
-  assert.deepEqual(applyQuestAward(quest, 'test-run', award), { before: 0, level: 1 });
-  assert.equal(applyQuestAward(quest, 'test-run', award), null);
-  assert.deepEqual(partyMissions([quest.progress]), ['landing', 'grove', 'marsh', 'wreck']);
-  assert.notDeepEqual(quest.slot.mind.params, questMind);
-  assert.equal(state.progress.xp, accountXp);
-  assert.deepEqual(state.slots[0].mind.params, accountMind);
-
-  const hidden = new QuestRun({ mission: 'wreck', seed: 42, vessels: [vessel(state)], profiles: [quest.progress] });
-  reach(hidden, () => !!hidden.result);
-  assert.equal(hidden.result.won, true);
-  const reward = QUEST_BY_ID.wreck.reward;
-  assert.ok(hidden.award(0).items.includes(reward));
-  assert.equal(questEquip(quest.slot.vessel, quest.progress, reward), false);
-  applyQuestAward(quest, 'hidden-run', hidden.award(0));
-  assert.equal(questEquip(quest.slot.vessel, quest.progress, reward), true);
-  assert.equal(quest.slot.vessel.loadout.weapon, 'harpoon');
-  assert.equal(state.slots[0].vessel.loadout.weapon, 'sword');
-  assert.ok(QUEST_MISSIONS.every((m) => m.loot.every((id) => QUEST_ITEMS[id])));
+test('Tidelands has continuous paths, solid terrain, and regional populations', () => {
+  const map = new Tidelands();
+  const tiles = [];
+  map.forTiles(0, 0, QUEST_HALF, (tile) => tiles.push(tile));
+  assert.equal(tiles.length, 24 * 24);
+  assert.ok(QUEST_CAMPS.every(({ x, y }) => !map.blocked(x, y, 30)));
+  assert.ok(QUEST_LANDMARKS.every((site) => questRegion(site.x, site.y) === site.region && ALL[site.type].boss));
+  assert.ok(tiles.some(({ points }) => points.length === 3));
+  assert.ok(tiles.some(({ points }) => points.length >= 8));
+  assert.ok(tiles.every(({ points }) => points.every(({ type, boss, region }) => boss || QUEST_REGIONS[region].pools.includes(type))));
+  for (const kind of ['wall', 'cliff', 'pool']) {
+    const solid = tiles.flatMap((tile) => tile.solids).find((b) => b.kind === kind && b.w > 150);
+    const start = { x: solid.x, y: solid.y - solid.h / 2 - 55 };
+    const moved = map.move(start, 0, solid.h + 110, 23);
+    assert.ok(moved.y >= start.y && moved.y < solid.y - solid.h / 2, kind);
+    assert.ok(map.cut(start.x, start.y, solid.x, solid.y + solid.h / 2 + 55) < 1, kind);
+  }
+  const coast = questShore(0);
+  assert.ok(map.move({ x: 0, y: coast - 60 }, 0, 200, 23).y < coast);
+  const pier = questShore(512);
+  assert.ok(map.move({ x: 512, y: pier - 65 }, 0, 210, 23).y > pier);
+  assert.equal(Math.hypot(...Object.values(questMoveInput(1, 1))), 1);
+  const landed = map.place({ x: 0, y: coast + 1400 }, 23);
+  assert.ok(!map.blocked(landed.x, landed.y, 23));
 });
 
-test('Quest horn choices work for older saves and persist through expedition results', () => {
-  const state = profile();
-  const { quest } = state;
-  const oldProgress = { ...quest.progress, items: quest.progress.items.filter((id) => !id.startsWith('horns:')) };
-  assert.ok(LOOK.horns.every((style) => questProgress(oldProgress).items.includes(`horns:${style}`)));
-  assert.ok(questEquip(quest.slot.vessel, quest.progress, 'horns:antler'));
-  assert.equal(questLoadout(vessel(state), quest.progress).look.horns, 'antler');
-
-  const run = new QuestRun({ mission: 'landing', seed: 41, vessels: [vessel(state)], profiles: [quest.progress] });
-  run.profiles[0] = oldProgress;
-  assert.ok(run.equip(0, 'horns:moth'));
-  assert.equal(run.snapshot().q.loadouts[0][0].horns, 'moth');
-  run.finishQuest(false, []);
-  applyQuestAward(quest, 'horn-check', run.award(0));
-  assert.equal(quest.slot.vessel.look.horns, 'moth');
-  assert.equal(state.slots[0].vessel.look.horns, 'curl');
+test('scenery uses all ten variants per family and solid footprints match the shared map', () => {
+  const world = new Tidelands(), client = new Tidelands(), variants = new Map(), tiles = [];
+  world.forTiles(0, 0, QUEST_HALF, (tile) => tiles.push(tile));
+  let edgeRock = null;
+  for (const tile of tiles) for (const p of tile.props) {
+    const kind = QUEST_PROPS[p.kind];
+    if (!variants.has(p.kind)) variants.set(p.kind, new Set());
+    variants.get(p.kind).add(p.variant);
+    if (!kind.w) {
+      assert.equal(p.hit, null);
+      continue;
+    }
+    assert.ok(tile.solids.includes(p.hit));
+    assert.ok(world.blocked(p.x, p.y, 0), p.kind);
+    if (!edgeRock && p.kind === 'rock' && tile.tx > -12 && p.x - p.hit.w / 2 - tile.x < 19) {
+      edgeRock = { p, tile };
+    }
+  }
+  assert.equal(variants.size, Object.keys(QUEST_PROPS).length);
+  for (const [kind, used] of variants) assert.equal(used.size, QUEST_PROP_VARIANTS, kind);
+  assert.ok(edgeRock, 'the generated map includes a rock beside a chunk boundary');
+  if (edgeRock) {
+    const { p, tile } = edgeRock;
+    assert.ok(world.blocked(tile.x - 1, p.y, 23), 'a rock blocks from the neighboring chunk');
+    assert.ok(world.cut(p.x - p.hit.w, p.y, p.x + p.hit.w, p.y) < 1);
+    assert.ok(world.move({ x: p.x - p.hit.w - 23, y: p.y }, p.hit.w * 2 + 46, 0, 23).x < p.x);
+  }
+  for (const [x, y] of [[0, 0], [0, 10], [9, 3], [-8, -6]]) {
+    const a = world.tile(x, y), b = client.tile(x, y);
+    assert.deepEqual(b.props, a.props);
+    assert.deepEqual(b.roads, a.roads);
+    assert.equal(b.x, x * QUEST_TILE);
+    assert.equal(b.y, y * QUEST_TILE);
+  }
 });
 
-test('Quest checkpoints preserve an active encounter and encode a drawable server layout', () => {
-  const state = profile();
-  const run = new QuestRun({ mission: 'landing', seed: 17, vessels: [vessel(state)], profiles: [state.quest.progress] });
-  reach(run, () => run.phase === 'fight' && run.world.tick > 100);
-  const restored = restoreBattle('quest', structuredClone(captureBattle(run)));
-  const snap = restored.snapshot(true);
-  assert.deepEqual(snap, run.snapshot(true));
-  assert.equal(dungeonView(snap, restored.vessels, snap.L).fighters.length, snap.f.length);
-  for (let i = 0; i < 300; i++) { run.tick([]); restored.tick([]); }
-  assert.deepEqual(restored.snapshot(true), run.snapshot(true));
+test('five Draft vessels follow the circle across a region edge and regroup', () => {
+  const field = new QuestWorld();
+  const squad = field.addSquad('captain', Array.from({ length: 5 }, (_, i) => spec(i + 1)));
+  const start = { x: 3330, y: 0 };
+  occupy(field, squad, start.x, start.y);
+  const before = questRegion(start.x, start.y);
+  // The circle crosses from Alderwood into Reedwater on the same world clock.
+  drive(field, squad, 1, 0, 265);
+  const after = field.snapshot(squad);
+  assert.notEqual(after.region, before);
+  assert.equal(after.spawn, 1);
+  assert.equal(after.mine.length, 5);
+  assert.ok(field.world.tick >= 265);
+  assert.ok(length(squad.center, start) > 800);
+  // Simulate enemies no longer being near the center, so every mind regroups.
+  for (const f of field.actors) if (f.mon) { f.st = 'dead'; f.hp = 0; }
+  const refreshSpawns = field.refreshSpawns;
+  field.refreshSpawns = () => {};
+  drive(field, squad, 0, 0, 180);
+  field.refreshSpawns = refreshSpawns;
+  assert.ok(squad.members.every(({ f }) => length(f, squad.center) < QUEST_RADIUS + 35));
 });
 
-function hub() {
+test('nearby players see the same enemy health and both contributors earn regular XP', () => {
+  const field = new QuestWorld(10);
+  const a = field.addSquad('a', [spec(1)]);
+  const b = field.addSquad('b', [spec(2)]);
+  const far = field.addSquad('far', [spec(3)]);
+  occupy(field, a, 0, 0);
+  occupy(field, b, 180, 40);
+  occupy(field, far, -8000, 8000);
+  const m = spawnMonster(field.world, 'saltcrab', 95, 0, 0);
+  field.world.indexBodies();
+  const hpOn = (s) => s.snap.f[s.ids.indexOf(m.side)][3];
+  const before = hpOn(field.snapshot(a));
+  applyDamage(field.world, m, a.members[0].f, 11, 1, 0, 0, 0, 'sword');
+  field.studyCombat(field.world.events.splice(0));
+  const actual = field.snapshot(a);
+  assert.ok(hpOn(actual) < before);
+  assert.equal(hpOn(actual), hpOn(field.snapshot(b)));
+  assert.ok(!field.snapshot(far).ids.includes(m.side));
+  assert.ok(actual.ids.includes(b.members[0].f.side));
+  assert.equal(actual.guides.length, 1);
+
+  const roster = new Map(actual.metadata);
+  const view = dungeonView(actual.snap, actual.ids.map((id) => roster.get(id)), { hw: QUEST_HALF, hh: QUEST_HALF, props: [], traps: [] });
+  assert.equal(view.fighters[actual.ids.indexOf(m.side)].hp, hpOn(actual));
+
+  applyDamage(field.world, m, b.members[0].f, 9000, 1, 0, 0, 0, 'sword');
+  field.studyCombat(field.world.events.splice(0));
+  const reward = field.takeRewards(a);
+  assert.ok(reward.xp > 0);
+  assert.equal(field.takeRewards(b).xp, reward.xp);
+  assert.equal(field.takeRewards(far).xp, 0);
+  assert.equal(field.takeRewards(a).xp, 0);
+
+  const save = loadState({ progress: { xp: 700 }, quest: { xp: 10_000 } });
+  const settle = () => { save.progress.xp += reward.xp; return { xp: reward.xp }; };
+  battleReceipt(save, 'quest-field:test', settle);
+  battleReceipt(save, 'quest-field:test', settle);
+  assert.equal(save.progress.xp, 700 + reward.xp);
+  assert.equal(save.quest, undefined);
+});
+
+test('ordinary Quest combat improves the deployed vessel’s existing Draft mind', () => {
+  const save = loadState(null);
+  const slot = save.slots[0];
+  slot.mind.params = createMind(makeRng(20));
+  const fieldspec = { ...vesselForFight(slot), botId: slot.vessel.id, params: slot.mind.params };
+  const field = new QuestWorld(90);
+  const squad = field.addSquad('a', [fieldspec]);
+  field.refreshSpawns = () => {};
+  for (const f of field.actors) if (f.mon) field.remove(f.side);
+  occupy(field, squad, 0, 0);
+  spawnMonster(field.world, 'saltcrab', 0, -103, 0);
+  const before = slot.mind.params.slice();
+  for (let i = 0; !squad.killed && i < 3000; i++) field.tick();
+  const trained = field.takeRewards(squad);
+  assert.ok(trained.xp > 0);
+  const [[id, lessons]] = trained.lessons;
+  assert.equal(id, slot.vessel.id);
+  assert.ok(learnFromCombat(save, combatContext(slot), lessons));
+  assert.notDeepEqual(slot.mind.params, before);
+});
+
+function approachCamp(field, squad, camp) {
+  const distance = QUEST_CAMP_RADIUS + 75;
+  const approach = [[0, 1], [1, 0], [0, -1], [-1, 0]].find(([dx, dy]) =>
+    field.map.cut(camp.x + dx * distance, camp.y + dy * distance, camp.x, camp.y, 24) === 1);
+  assert.ok(approach, 'camp has a clear approach');
+  const [dx, dy] = approach;
+  occupy(field, squad, camp.x + dx * distance, camp.y + dy * distance);
+  assert.ok(!squad.camps.has(camp.id));
+  drive(field, squad, -dx, -dy, 48);
+  assert.ok(squad.camps.has(camp.id));
+}
+
+test('a wipe uses the nearest discovered camp and keeps earned XP', () => {
+  const found = [];
+  const field = new QuestWorld(42, (s, camp) => found.push([s.key, camp.id]));
+  const haven = questCampById('reedcross');
+  const locked = questCampById('herons-rest');
+  assert.equal(field.addSquad('locked', [spec()], '', { start: haven.id }), null);
+  const squad = field.addSquad('a', [spec()]);
+  assert.deepEqual(squad.center, { x: QUEST_START_CAMP.x, y: QUEST_START_CAMP.y });
+  assert.deepEqual([...squad.camps], [QUEST_START_CAMP.id]);
+  const fighter = squad.members[0].f;
+  applyDamage(field.world, fighter, null, 9000, 1, 0, 0, 0, 'sword');
+  assert.ok(fighter.hp > 0, 'camps shelter their occupants');
+
+  approachCamp(field, squad, haven);
+  assert.deepEqual(found, [['a', haven.id]]);
+  const fallen = field.map.place({ x: locked.x - QUEST_CAMP_RADIUS - 85, y: locked.y });
+  assert.ok(!questCamp(fallen.x, fallen.y));
+  occupy(field, squad, fallen.x, fallen.y);
+  squad.xp = 41;
+  applyDamage(field.world, squad.members[0].f, null, 9000, 1, 0, 0, 0, 'sword');
+  field.tick();
+  assert.equal(field.snapshot(squad).respawnCamp, haven.id);
+  field.input(squad.key, squad.seq + 1, 1, 0);
+  for (let i = 0; i < 240; i++) field.tick();
+  assert.equal(squad.spawnCount, 2);
+  assert.deepEqual(squad.center, { x: haven.x, y: haven.y });
+  assert.deepEqual([...squad.camps], [QUEST_START_CAMP.id, haven.id]);
+  assert.equal(field.takeRewards(squad).xp, 41);
+  assert.ok(squad.members[0].f.hp > 0);
+});
+
+test('Quest rejects a locked departure and restores camp discoveries from the player journal', () => {
+  const journal = new Map(), wire = [];
+  const makeServer = () => createQuest({
+    send: (client, message) => wire.push({ client, ...message }),
+    cleanVessel: (v) => v,
+    campStore: { load: (key) => journal.get(key), save: (key, ids) => journal.set(key, ids) },
+    pump: false,
+  });
+  const account = { ws: { open: true }, account: 'test-account' };
+  const camp = questCampById('reedcross');
+  const fakeDiscovery = [QUEST_START_CAMP.id, camp.id];
+  const hello = { t: 'qHello', key: 'a'.repeat(32), camps: fakeDiscovery };
+  const enter = { t: 'qEnter', vessels: [spec()], camps: fakeDiscovery };
+  const first = makeServer();
+  first.onMessage(account, hello);
+  assert.deepEqual(wire.at(-1).camps, [QUEST_START_CAMP.id]);
+  first.onMessage(account, { t: 'qCamps', camps: fakeDiscovery });
+  first.onMessage(account, { ...enter, camp: camp.id });
+  assert.equal(wire.at(-1).t, 'qError');
+  assert.equal(first.world.players.size, 0);
+
+  first.onMessage(account, enter);
+  assert.equal(wire.at(-1).t, 'qStart');
+  approachCamp(first.world, account.questSession.squad, camp);
+  assert.equal(wire.at(-1).t, 'qCamps');
+  assert.equal(wire.at(-1).discovered, camp.id);
+  first.onMessage(account, { t: 'qLeave' });
+
+  const restarted = makeServer();
+  const guest = { ws: { open: true } }, sameAccount = { ws: { open: true }, account: account.account };
+  restarted.onMessage(guest, hello);
+  assert.deepEqual(wire.at(-1).camps, [QUEST_START_CAMP.id]);
+  restarted.onMessage(sameAccount, { ...hello, key: 'b'.repeat(32) });
+  assert.deepEqual(wire.at(-1).camps, fakeDiscovery);
+  restarted.onMessage(sameAccount, { ...enter, camp: camp.id });
+  assert.equal(wire.at(-1).t, 'qStart');
+  assert.deepEqual(wire.at(-1).center, [camp.x, camp.y]);
+});
+
+test('Quest keeps the same squad on reconnect and resends earned XP until acknowledged', () => {
   let now = 0;
-  const host = createQuest({
-    send: (client, msg) => { if (client.ws.open) client.inbox.push(structuredClone(msg)); },
-    makeCode: () => 'PIER',
-    cleanVessel: (v) => ({ ...v, params: decodeParams(v.params) }),
+  const wire = [];
+  const quest = createQuest({
+    send: (client, message) => wire.push({ client, ...message }),
+    cleanVessel: (v) => v,
     clock: () => now,
     pump: false,
   });
-  let next = 0;
-  const make = (account, progress = {}, previous = null) => {
-    const client = { id: ++next, account, ws: { open: true }, inbox: [] };
-    const tell = (msg) => host.onMessage(client, msg);
-    const last = (t) => client.inbox.findLast((msg) => msg.t === t);
-    tell({ t: 'qHello', vessel: vesselForFight(profile().quest.slot), progress, resume: !!previous, activity: previous });
-    return { client, tell, last };
-  };
-  function until(predicate, limit = 12000) {
-    for (let i = 0; i < limit && !predicate(); i++) host.advance(now += 17);
-    assert.ok(predicate());
-  }
-  return { host, make, until };
-}
+  const hello = (client, extra = {}) => quest.onMessage(client, { t: 'qHello', key: 'a'.repeat(32), ...extra });
+  const first = { ws: { open: true } };
+  hello(first);
+  quest.onMessage(first, { t: 'qEnter', vessels: [spec(1), spec(1)] });
+  assert.equal(wire.at(-1).t, 'qError');
+  quest.onMessage(first, { t: 'qEnter', vessels: [spec()] });
+  const entry = wire.at(-1);
+  assert.equal(entry.t, 'qStart');
+  assert.equal(entry.mine.length, 1);
+  assert.equal(entry.roster[0].botId, '1');
+  const original = first.questSession.squad;
+  original.xp = 17;
+  quest.onClose(first);
+  const second = { ws: { open: true } };
+  hello(second, { resume: true, instance: entry.instance });
+  const resume = wire.at(-2), reward = wire.at(-1);
+  assert.equal(resume.t, 'qStart');
+  assert.equal(resume.instance, entry.instance);
+  assert.equal(second.questSession.squad, original);
+  assert.equal(reward.t, 'qReward');
+  assert.equal(reward.xp, 17);
+  quest.onMessage(second, { t: 'qAck', id: reward.id });
+  hello(second);
+  assert.equal(wire.at(-1).t, 'qWelcome');
 
-test('Quest invite parties intersect unlocks, wait for Ready, and give each member a completion', () => {
-  const s = hub();
-  const a = s.make('a', { completed: ['landing'] });
-  const b = s.make('b', questProgress());
-  a.tell({ t: 'qCreate', mission: 'grove' });
-  b.tell({ t: 'qJoin', code: a.last('qParty').code });
-  assert.deepEqual(a.last('qParty').unlocked, ['landing']);
-  assert.equal(a.last('qParty').mission, 'landing');
-  a.tell({ t: 'qSelect', mission: 'grove' });
-  assert.equal(b.last('qParty').mission, 'landing');
-  const revision = a.last('qParty').revision;
-  a.tell({ t: 'qReady', ready: true, revision });
-  a.tell({ t: 'qHello', vessel: { ...a.client.quest.vessel, params: vesselForFight(profile().quest.slot).params, name: 'Tideglass' },
-    progress: a.client.quest.progress });
-  assert.equal(b.last('qParty').members[0].name, 'Tideglass');
-  assert.equal(b.last('qParty').members[0].ready, true);
-  assert.equal(b.last('qParty').revision, revision);
-  b.tell({ t: 'qReady', ready: true, revision: revision - 1 });
-  assert.equal(a.last('qStart'), undefined);
-  b.tell({ t: 'qReady', ready: true, revision });
-  const started = a.last('qStart');
-  assert.equal(started.group, 'invite');
-  assert.equal(started.vessels[0].name, 'Tideglass');
-  assert.equal(started.id, b.last('qStart').id);
-  s.until(() => a.last('qSnap')?.snap.ph === 'fork');
-  b.tell({ t: 'qRoute', id: started.id, branch: false });
-  assert.equal(a.client.qSeat.run.game.phase, 'fork');
-  a.tell({ t: 'qRoute', id: started.id, branch: false });
-  s.until(() => !!b.last('qEnd'));
-  assert.equal(a.last('qEnd').award.won, true);
-  assert.equal(b.last('qEnd').award.won, true);
-  a.tell({ t: 'qAck', id: started.id });
-  b.tell({ t: 'qAck', id: started.id });
-  assert.deepEqual(a.last('qParty').unlocked, ['landing', 'grove', 'marsh']);
-});
-
-test('same-mission departures share enemy health and a disconnected vessel can rejoin', () => {
-  const s = hub();
-  const a = s.make('a');
-  const b = s.make('b');
-  const c = s.make('c', { completed: ['landing'] });
-  for (const player of [a, b]) player.tell({ t: 'qQueue', mission: 'landing' });
-  c.tell({ t: 'qQueue', mission: 'grove' });
-  s.until(() => a.last('qSnap')?.events.some((e) => e.type === 'hit' && e.by === 1 && e.to >= 2));
-  const aStart = a.last('qStart');
-  assert.equal(aStart.group, 'seamless');
-  assert.equal(aStart.id, b.last('qStart').id);
-  assert.notEqual(aStart.id, c.last('qStart').id);
-  assert.deepEqual(a.last('qSnap').snap.f, b.last('qSnap').snap.f);
-  b.client.ws.open = false;
-  s.host.onClose(b.client);
-  const returned = s.make('b', {}, aStart.id);
-  assert.equal(returned.last('qStart').side, b.last('qStart').side);
-  assert.equal(returned.last('qStart').resumed, true);
-  s.until(() => a.last('qSnap')?.snap.ph === 'fork');
-  a.tell({ t: 'qRoute', id: aStart.id, branch: false });
-  s.until(() => !!returned.last('qEnd'));
-  assert.equal(returned.last('qEnd').award.won, true);
+  quest.onMessage(second, { t: 'qMove', seq: 3, x: 1, y: 0 });
+  quest.onMessage(second, { t: 'qMove', seq: 2, x: -1, y: 0 });
+  for (let i = 0; i < 10; i++) quest.advance(now += 17);
+  const next = wire.findLast(({ t }) => t === 'qSnap');
+  assert.ok(next.center[0] > entry.center[0]);
+  assert.equal(next.seq, 3);
+  assert.deepEqual(next.metadata, []);
+  quest.onMessage(second, { t: 'qLeave' });
+  assert.equal(wire.at(-1).t, 'qExit');
+  assert.equal(quest.world.players.size, 0);
+  assert.equal(quest.world.actors.size, 0);
 });

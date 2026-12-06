@@ -956,7 +956,7 @@ export function sense(world, side, mem, out, tokens = null) {
   // Dungeons: how many foes are close, and where the pack is.
   let ally = null, ad = Infinity, other = null, od = Infinity;
   let packN = 0, px = 0, py = 0;
-  for (const x of world.fighters) {
+  for (const x of world.nearby?.(f.x, f.y, 720) || world.fighters) {
     if (x === f || x.st === 'dead' || x.hidden) continue;
     const xd = Math.hypot(x.x - f.x, x.y - f.y);
     if (x.team === f.team) { if (xd < ad) { ad = xd; ally = x; } continue; }
@@ -1059,7 +1059,7 @@ function fillTokens(world, f, o, mem, n, tokens, fwd, rgt) {
   list.length = 0;
   for (let i = 0; i < n; i++) list.push(mem.pool[i]);
   let m = n;
-  for (const x of world.fighters) {
+  for (const x of world.nearby?.(f.x, f.y, 720) || world.fighters) {
     if (x.team === f.team || x.st === 'dead' || x.hidden) continue;
     const ex = x.x - f.x, ey = x.y - f.y, ed = Math.hypot(ex, ey);
     if (ed > 700) continue;
@@ -1121,7 +1121,7 @@ export function decode(outputs, act) {
 
 function weakestFoe(world, f) {
   let best = null, bh = Infinity;
-  for (const x of world.fighters) {
+  for (const x of world.nearby?.(f.x, f.y, 720) || world.fighters) {
     if (x.team === f.team || x.st === 'dead' || x.hidden) continue;
     if (Math.hypot(x.x - f.x, x.y - f.y) > 600) continue;
     const h = x.hp / x.maxHp;

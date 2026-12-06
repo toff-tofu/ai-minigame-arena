@@ -43,6 +43,7 @@ export function outOfBounds(world, x, y, pad = 0) {
   return fieldNorm(world, x, y) > EDGE_R + pad;
 }
 export function clampToBounds(world, x, y, margin = 0) {
+  if (world.terrain) return world.terrain.place({ x, y }, margin);
   const R = world.room;
   if (R) return { x: clamp(x, -R.hw + margin, R.hw - margin), y: clamp(y, -R.hh + margin, R.hh - margin) };
   const d = fieldNorm(world, x, y), lim = EDGE_R - margin;
@@ -73,6 +74,7 @@ function segmentHit(px, py, qx, qy, ax, ay, bx, by) {
 // Earliest wall crossing along p->q, as a fraction of the path (1 if clear).
 export function wallCut(world, px, py, qx, qy) {
   let best = world.pillars?.length ? fieldPillarsCut(world, px, py, qx, qy) : 1;
+  if (world.terrain) best = Math.min(best, world.terrain.cut(px, py, qx, qy));
   for (const w of world.walls) {
     // Treat the wall as its centre line plus two offset lines for thickness.
     const nx = -(w.y2 - w.y1) / w.len * (w.thick / 2), ny = (w.x2 - w.x1) / w.len * (w.thick / 2);
@@ -87,12 +89,14 @@ export function wallCut(world, px, py, qx, qy) {
 // Fighters on different teams are enemies. One-on-one bouts put each fighter
 // on its own team (its side), so fighters[1 - side] is simply the foe.
 export function enemies(world, f) {
-  return world.fighters.filter((o) => o.team !== f.team);
+  return (world.nearby?.(f.x, f.y, 1300) || world.fighters).filter((o) => o.team !== f.team);
 }
 // The nearest enemy still standing (or the nearest at all once every enemy is down).
 export function foeOf(world, f) {
-  const fs = world.fighters;
-  if (fs.length === 2) return fs[1 - f.side];
+  const focus = f.questTarget && world.fighters[f.questTarget];
+  if (focus && focus.st !== 'dead' && !focus.hidden) return focus;
+  const fs = world.nearby?.(f.x, f.y, 1040) || world.fighters;
+  if (!world.nearby && fs.length === 2) return fs[1 - f.side];
   let best = null, bd = Infinity, alive = false;
   for (const o of fs) {
     if (o.team === f.team) continue;
@@ -100,7 +104,7 @@ export function foeOf(world, f) {
     const d = Math.hypot(o.x - f.x, o.y - f.y);
     if ((live && !alive) || (live === alive && d < bd)) { best = o; bd = d; alive = live; }
   }
-  return best || fs[1 - f.side] || fs[0];
+  return best || (world.nearby ? f : fs[1 - f.side] || fs[0]);
 }
 
 export function makeFighter(side, spec, x, y, aim) {
@@ -177,7 +181,7 @@ const hitstopFor = (dmg) => (dmg >= 20 ? 0.13 : dmg >= 12 ? 0.09 : 0.055);
 export const spellCost = (f) => spellCostOf(f).spirit;
 
 export function applyDamage(world, t, src, dmg, dx, dy, kb, stun, kind) {
-  if (t.st === 'dead' || dmg <= 0) return;
+  if (t.st === 'dead' || dmg <= 0 || world.safeVessel?.(t)) return;
   dmg *= kind === 'burn' ? (t.cloak.burnMul ?? 1) : (t.cloak.dmgMul ?? 1);
   if (src && src !== t && kind !== 'burn') dmg *= outgoingMul(world, src, t, kind);
   dmg *= incomingMul(world, t, src, kind);
@@ -598,8 +602,13 @@ function physics(world) {
     let sm = (f.slowMul ?? 1) * (f.slowT > 0 ? f.slowK : 1) * (f.venomN > 0 ? 1 - (f.venomSlow || 0) * f.venomN : 1) * (f.fieldSlow ?? 1);
     if (f.delve?.slowResist) sm += (1 - sm) * f.delve.slowResist;
     if (f.rootT > 0) sm = 0;
-    f.x += (f.vx * sm + f.kx) * dt;
-    f.y += (f.vy * sm + f.ky) * dt;
+    const mx = (f.vx * sm + f.kx) * dt, my = (f.vy * sm + f.ky) * dt;
+    if (world.terrain) {
+      const next = world.terrain.move(f, mx, my, rad(f));
+      if (Math.abs(next.x - f.x - mx) > 0.1) { f.vx = 0; f.kx = 0; }
+      if (Math.abs(next.y - f.y - my) > 0.1) { f.vy = 0; f.ky = 0; }
+      f.x = next.x; f.y = next.y;
+    } else { f.x += mx; f.y += my; }
     const dec = f.iceT > 0 ? Math.exp(-KNOCK_DECAY * 0.3 * dt) : decay;
     f.kx *= dec;
     f.ky *= dec;
@@ -654,17 +663,22 @@ function physics(world) {
   }
   // Bodies push each other unless one of them is dashing through.
   const solid = (f) => f.st !== 'dead' && f.st !== 'dash' && !f.hidden && !f.air && !f.cloak.ghost && !(f.phaseT > 0);
-  for (let i = 0; i < fs.length; i++) for (let j = i + 1; j < fs.length; j++) {
-    const a = fs[i], b = fs[j];
-    if (!solid(a) || !solid(b)) continue;
-    const dx = b.x - a.x, dy = b.y - a.y;
-    const d = Math.hypot(dx, dy), min = rad(a) + rad(b);
-    if (d < min && d > 1e-4) {
+  world.indexBodies?.();
+  for (const a of fs) {
+    if (!solid(a)) continue;
+    const candidates = world.nearby?.(a.x, a.y, rad(a) + 100) || fs;
+    for (const b of candidates) {
+      if (b.side <= a.side || !solid(b)) continue;
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const d = Math.hypot(dx, dy), min = rad(a) + rad(b);
+      if (d >= min || d <= 1e-4 || world.skipBodyContact?.(a, b)) continue;
       // Heavier bodies (bigger radius) give way less.
       const ma = a.mass ?? 1, mb = b.mass ?? 1, ka = mb / (ma + mb), kb = ma / (ma + mb);
       const push = min - d, nx = dx / d, ny = dy / d;
-      a.x -= nx * push * ka; a.y -= ny * push * ka;
-      b.x += nx * push * kb; b.y += ny * push * kb;
+      const tx = a.x - nx * push * ka, ty = a.y - ny * push * ka;
+      if (!world.terrain?.blocked(tx, ty, rad(a))) { a.x = tx; a.y = ty; }
+      const ux = b.x + nx * push * kb, uy = b.y + ny * push * kb;
+      if (!world.terrain?.blocked(ux, uy, rad(b))) { b.x = ux; b.y = uy; }
     }
   }
 }
@@ -752,12 +766,11 @@ function ring(world) {
 export function step(world, actions) {
   world.events.length = 0;
   world.stop = 0;
-  const fs = world.fighters;
   const ext = world.ext;
-  for (let i = 0; i < fs.length; i++) {
-    if (world.delveFighting) delveRegen(fs[i]);
-    if (fs[i].mon && ext) ext.control(world, fs[i]);
-    else control(world, fs[i], actions[i] || {});
+  for (const f of world.fighters) {
+    if (world.delveFighting) delveRegen(f);
+    if (f.mon && ext) ext.control(world, f);
+    else control(world, f, actions[f.side] || {});
   }
   if (ext) ext.before(world);
   cloakTick(world);

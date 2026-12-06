@@ -1,301 +1,254 @@
 import { DungeonArena } from './dungeon.js';
 import { THEMES } from './arena.js';
-import { BONE, CANDLE, INK, TILT, alpha } from './art.js';
-import { blob, cel, ell, flat, glow, lines, poly, style } from './inkkit.js';
-import { paintTerrain, paintDetails } from './terrain.js';
+import { TILT, alpha } from './art.js';
+import { cel, flat, lines, poly, style, TAU } from './inkkit.js';
+import { paintQuestGround, questFloorColor } from './quest-ground.js';
+import { createQuestPropCache, drawQuestPropLife } from './quest-props.js';
 import { makeRng } from '../sim/rng.js';
-import { QUEST_BY_ID } from '../sim/quest-data.js';
+import { QUEST_HALF, QUEST_LANDMARKS, QUEST_RADIUS, QUEST_REGIONS, QUEST_TILE, questRegion, questShore, questWater } from '../sim/quest-data.js';
+import { questPropDepth, questPropWidth } from '../sim/quest-scenery.js';
 
-const HALF = 1100;
-const SCENE_SIZE = HALF * 2;
-const palette = {
-  shore: { soil: '#5d584b', shore: '#8e7b5c', trail: '#aa9a6d', water: '#254644' },
-  marsh: { soil: '#434e3d', shore: '#53624c', trail: '#81805a', water: '#263b42' },
-  woods: { soil: '#344835', shore: '#576149', trail: '#8a7950', water: '#263d31' },
-  quarry: { soil: '#5c5156', shore: '#776865', trail: '#aa9380', water: '#343139' },
-};
-
-function shoreline(x) {
-  return 635 + 54 * Math.sin(x / 250) + 18 * Math.cos(x / 90);
-}
-
-function plankFloor(ctx, rng, x, y, w, h) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.fillStyle = '#172729';
-  ctx.fillRect(-w / 2 - 7, 4, w + 14, h + 7);
-  for (let k = 0; k < h; k += 22) {
-    ctx.fillStyle = rng.pick(['#57443d', '#674f43', '#735a48', '#7e634c']);
-    ctx.fillRect(-w / 2 + rng.range(-2, 2), k, w, Math.min(20, h - k));
-    ctx.strokeStyle = '#a07d5c55'; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(-w / 2 + 4, k + 2); ctx.lineTo(w / 2 - 4, k + 2); ctx.stroke();
-    for (const x2 of [-w / 2 + 10, w / 2 - 10]) {
-      ctx.fillStyle = '#272431'; ctx.fillRect(x2, k + 8, 3, 3);
-    }
-  }
-  ctx.restore();
-}
-
-function buildExpeditionScene(layout, seed) {
-  const mission = QUEST_BY_ID[layout.mission];
-  const P = palette[mission.terrain];
-  const themeId = mission.biome === 'bog' ? 'bog' : mission.biome;
-  const theme = THEMES[themeId];
-  const rng = makeRng(seed ^ 0x6f3a23);
-  const floor = document.createElement('canvas');
-  floor.width = floor.height = SCENE_SIZE;
-  const ctx = floor.getContext('2d');
-  const W = (n) => n + HALF, S = (n) => n;
-  const shore = mission.terrain === 'shore';
-  const inside = (x, y) => {
-    if (shore && y > shoreline(x)) return 0;
-    const m = 1 - Math.hypot(Math.max(0, Math.abs(x) - layout.hw), Math.max(0, Math.abs(y) - layout.hh)) / 105;
-    return Math.max(0, Math.min(1, m));
-  };
-  paintTerrain(ctx, SCENE_SIZE, HALF, 1, { id: themeId, seed, inside, res: 0.52, dark: P.water });
-  paintDetails(ctx, W, S, themeId, rng, inside, HALF);
-  ctx.save();
-  ctx.translate(HALF, HALF);
-  if (shore) {
-    const tide = ctx.createLinearGradient(0, 605, 0, 1030);
-    tide.addColorStop(0, '#69a18b58'); tide.addColorStop(1, '#12262c70');
-    ctx.fillStyle = tide;
-    ctx.beginPath(); ctx.moveTo(-HALF, HALF);
-    for (let x = -HALF; x <= HALF; x += 10) ctx.lineTo(x, shoreline(x));
-    ctx.lineTo(HALF, HALF); ctx.fill();
-    for (let j = 0; j < 7; j++) {
-      ctx.lineWidth = j === 1 ? 3 : 1;
-      ctx.strokeStyle = j < 3 ? '#b3c9a24d' : '#78a69d35';
-      ctx.beginPath();
-      for (let x = -HALF; x <= HALF; x += 10) ctx.lineTo(x, shoreline(x) + j * 15 + Math.sin((x + j * 77) / 43) * (2 + j));
-      ctx.stroke();
-    }
-    for (let i = 0; i < 390; i++) {
-      const x = rng.range(-HALF, HALF), y = rng.range(shoreline(x) + 5, HALF);
-      ctx.strokeStyle = rng.pick(['#9bbfb626', '#86a9a936', '#13292560']);
-      const len = rng.range(7, 68);
-      ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + len / 2, y - 3, x + len, y); ctx.stroke();
-    }
-    plankFloor(ctx, rng, 0, 554, 215, 305);
-    ctx.save(); ctx.translate(-183, 865); ctx.rotate(-0.12);
-    const boat = blob([[-132, -18], [43, -61], [135, -16], [97, 40], [-53, 52], [-124, 22]]);
-    ctx.lineWidth = 8; ctx.strokeStyle = '#19232b'; ctx.stroke(boat);
-    ctx.fillStyle = '#67463f'; ctx.fill(boat);
-    ctx.clip(boat);
-    plankFloor(ctx, rng, 0, -55, 271, 123);
-    ctx.restore();
-  } else {
-    ctx.fillStyle = alpha(P.soil, 0.27);
-    ctx.fillRect(-HALF, -HALF, SCENE_SIZE, SCENE_SIZE);
-  }
-
-  const route = [{ x: 0, y: shore ? 550 : 850 }, ...mission.stages];
-  const drawTrail = (points, width, color) => {
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = width; ctx.strokeStyle = color;
-    ctx.beginPath(); ctx.moveTo(points[0].x, points[0].y);
-    for (let i = 1; i < points.length; i++) {
-      const a = points[i - 1], b = points[i];
-      ctx.quadraticCurveTo(a.x * 0.65 + b.x * 0.35 + 35, (a.y + b.y) / 2, b.x, b.y);
-    }
-    ctx.stroke();
-  };
-  drawTrail(route, 125, alpha(P.shore, 0.52));
-  drawTrail(route, 83, alpha(P.trail, 0.35));
-  drawTrail(route, 24, alpha(P.trail, 0.17));
-  if (mission.branch) drawTrail([route[1], mission.branch.stage], 45, alpha(P.trail, 0.25));
-
-  for (let i = 0; i < 800; i++) {
-    const x = rng.range(-layout.hw, layout.hw), y = rng.range(-layout.hh, layout.hh);
-    if (inside(x, y) < 0.8) continue;
-    const r = rng.range(1.6, 5.1);
-    ctx.fillStyle = rng.pick([alpha(P.trail, 0.27), '#27283168', '#abad823c']);
-    ctx.beginPath(); ctx.ellipse(x, y, r, r * 0.54, rng.range(0, 3), 0, Math.PI * 2); ctx.fill();
-  }
-
-  const props = [];
-  const slot = (kind, x, y, size = 1) => props.push({ kind, x, y, size });
-  if (shore) {
-    for (const x of [-103, 103]) for (const y of [586, 658, 736, 825]) slot('pier', x, y, (y === 586 || y === 736) ? 1 : 0.75);
-    for (const x of [-503, 417, 510]) for (let i = 0; i < 3; i++) slot('reed', x + i * 21, shoreline(x) - i * 20, rng.range(0.65, 1.4));
-    slot('wreck', 493, 308, 1.25);
-    slot('wreck', -443, 585, 0.9);
-    slot('mast', -171, 852, 1);
-  }
-  for (let i = 0; i < 64; i++) {
-    const x = rng.range(-670, 670), y = rng.range(-900, 700);
-    if (inside(x, y) < 0.9 || Math.abs(x) < 140 || route.some((p) => Math.hypot(x - p.x, y - p.y) < 175)) continue;
-    const kind = mission.terrain === 'woods' ? 'alder' : mission.terrain === 'quarry' ? 'chalk' : 'reed';
-    slot(rng.chance(0.18) ? 'chalk' : kind, x, y, rng.range(0.65, 1.45));
-  }
-  for (const p of route.slice(1)) slot('beacon', p.x + 79, p.y + 100, 1);
-  return { floor, half: HALF, props, theme, outdoors: true };
-}
+const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+const CACHE_BYTES = 118 * 1024 * 1024;
+const propDepth = (p) => p.hit ? p.y + p.hit.h * 0.36 : p.y;
 
 export class QuestArena extends DungeonArena {
-  setRoom(dungeonId, layout, seed) {
-    this.dungeonId = dungeonId;
-    this.layout = layout;
-    this.scene = buildExpeditionScene(layout, seed);
-    this.reset(false);
-    this.boltTrails.clear();
-    if (this.world) this.updateCamera(1, true);
+  constructor(canvas, opts = {}) {
+    super(canvas, opts);
+    this.tiles = new Map();
+    this.guide = null;
+    this.water = [];
+    this.propSprite = createQuestPropCache(this.dpr);
+    this.scene = { props: [], theme: THEMES.bog, outdoors: true };
+  }
+
+  setTerrain(map) {
+    if (this.map?.seed === map.seed) return;
+    this.map = map;
+    this.tiles.clear();
   }
 
   updateCamera(dt, snap = false) {
-    const mine = this.world?.fighters[this.opts.mine];
-    if (!mine) return;
-    const c = this.cam;
-    const k = snap ? 1 : 1 - Math.exp(-dt * 4);
-    const zoom = Math.min(1.37, Math.max(0.68, this.W / 835), this.H / 470);
-    c.x += (mine.x - c.x) * k;
-    c.y += (mine.y - c.y - 70) * k;
+    if (!this.guide) return;
+    const c = this.cam, guide = this.guide;
+    const zoom = clamp(Math.min(this.W / 1060, this.H / 573), 0.56, 1.07);
+    const k = snap ? 1 : 1 - Math.exp(-dt * 10);
+    c.x += (guide.x - c.x) * k;
+    c.y += (guide.y - c.y) * k;
     c.zoom += (zoom - c.zoom) * k;
   }
 
-  drawGroundMarks(ctx, world) {
-    super.drawGroundMarks(ctx, world);
-    const q = world.quest;
-    if (!q) return;
-    if (world.phase === 'walk') {
-      ctx.strokeStyle = alpha(CANDLE, 0.31 + 0.12 * Math.sin(this.time * 4));
-      ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(q.x, q.y, 45, 0, Math.PI * 2); ctx.stroke();
-      ctx.strokeStyle = alpha(CANDLE, 0.16);
-      ctx.beginPath(); ctx.arc(q.x, q.y, 58, 0, Math.PI * 2); ctx.stroke();
+  drawFloor(ctx) {
+    if (!this.map) return;
+    const c = this.cam;
+    const width = this.W / (2 * c.zoom), height = this.H / (2 * c.zoom * TILT);
+    const density = Math.max(1.15, this.dpr * 1.06);
+    const wanted = [];
+    this.map.forTiles(c.x, c.y, Math.max(width, height) + QUEST_TILE * 0.78, (tile) => {
+      const dx = Math.abs(c.x - tile.x - QUEST_TILE / 2), dy = Math.abs(c.y - tile.y - QUEST_TILE / 2);
+      if (dx > width + QUEST_TILE || dy > height + QUEST_TILE) return;
+      wanted.push({ tile, distance: dx * dx + dy * dy, seen: dx < width + QUEST_TILE / 2 + 10 && dy < height + QUEST_TILE / 2 + 10 });
+    });
+    wanted.sort((a, b) => Number(b.seen) - Number(a.seen) || a.distance - b.distance);
+    const props = [], water = [];
+    const nearest = new Set();
+    let budget = this.tiles.size ? 1 : 4;
+    for (const { tile, seen } of wanted) {
+      nearest.add(tile.key);
+      let art = this.tiles.get(tile.key);
+      if (!art && budget > 0) {
+        budget--;
+        art = paintQuestGround(tile, this.map.seed, density);
+        this.tiles.set(tile.key, art);
+      }
+      if (seen) {
+        if (art) ctx.drawImage(art, tile.x, tile.y, QUEST_TILE + 0.12, QUEST_TILE + 0.12);
+        else { ctx.fillStyle = questFloorColor(tile.region); ctx.fillRect(tile.x, tile.y, QUEST_TILE, QUEST_TILE); }
+      }
+      for (const prop of tile.props) {
+        if (Math.abs(prop.x - c.x) > width + 143 || Math.abs(prop.y - c.y) > height + 256) continue;
+        props.push({ y: propDepth(prop), art: prop });
+      }
+      for (const b of tile.solids) {
+        if (b.kind === 'prop' || Math.abs(b.x - c.x) > width + b.w / 2 + 36 ||
+          Math.abs(b.y - c.y) > height + b.h / 2 + 177) continue;
+        if (b.kind === 'pool') water.push(b);
+        else props.push({ solid: b, y: b.y + b.h / 2 });
+      }
     }
-    for (const drop of q.drops) {
-      if (drop.side !== this.opts.mine) continue;
-      const g = ctx.createRadialGradient(drop.x, drop.y, 0, drop.x, drop.y, 53);
-      g.addColorStop(0, '#f7c76373'); g.addColorStop(1, '#f7c76300');
-      ctx.fillStyle = g; ctx.fillRect(drop.x - 53, drop.y - 53, 106, 106);
-      const y = drop.y - 13 + Math.sin(this.time * 5 + drop.id) * 5;
-      flat(ctx, poly([[drop.x - 9, y], [drop.x, y - 16], [drop.x + 9, y], [drop.x, y + 16]]), CANDLE, style(2, false));
-      ctx.fillStyle = BONE; ctx.fillRect(drop.x - 1, y - 6, 2, 10);
+    const cacheLimit = Math.max(9, Math.floor(CACHE_BYTES / (QUEST_TILE ** 2 * density ** 2 * TILT * 4)));
+    if (this.tiles.size > cacheLimit) {
+      for (const key of this.tiles.keys()) {
+        if (!nearest.has(key)) this.tiles.delete(key);
+        if (this.tiles.size <= cacheLimit) break;
+      }
+    }
+    this.water = water;
+    this.scene.props = props;
+    this.scene.theme = THEMES[QUEST_REGIONS[questRegion(c.x, c.y)].theme];
+  }
+
+  drawWaterLife(ctx) {
+    ctx.lineWidth = 1.75;
+    for (const pool of this.water) {
+      for (let i = 0; i < 3; i++) {
+        const phase = (this.time * 0.23 + i / 3 + (pool.x % 27 + 27) / 70) % 1;
+        const x = pool.x + (i - 1) * pool.w * 0.24, y = pool.y + Math.sin(i * 9) * pool.h * 0.21;
+        ctx.strokeStyle = alpha('#c3dfbc', Math.sin(phase * Math.PI) * 0.38);
+        ctx.beginPath();
+        ctx.ellipse(x, y, 3 + phase * 22, 2 + phase * 9, 0, 0, TAU);
+        ctx.stroke();
+      }
+    }
+    if (Math.abs(this.cam.y - questShore(this.cam.x)) > 1390) return;
+    const first = Math.floor((this.cam.x - this.W / this.cam.zoom) / 57) * 57;
+    for (let i = 0; i < this.W / this.cam.zoom / 27; i++) {
+      const x = first + i * 57;
+      const t = this.time * 0.72 + x * 0.011;
+      const y = questShore(x) + 24 + (Math.sin(t) + 1) * 23;
+      if (!questWater(x - 22, y) || !questWater(x + 26, y)) continue;
+      lines(ctx, [[x - 21, y + 3, x + 4, y - 3, x + 24, y + 1]], alpha('#b4dcc9', 0.11 + (1 + Math.sin(t)) * 0.13), 1.9, style(1, false));
     }
   }
 
-  drawProp(ctx, prop) {
-    const { kind, size, x, y } = prop;
-    const [sx, sy] = this.project(x, y, 0);
-    const z = size * this.cam.zoom;
-    if (sx < -170 || sx > this.W + 170 || sy < -70 || sy > this.H + 195) return;
-    const S = style(1.4, false);
-    ctx.save();
-    ctx.translate(sx, sy);
-    ctx.scale(z, z);
-    ctx.fillStyle = '#141b214e';
-    ctx.beginPath(); ctx.ellipse(5, 2, kind === 'alder' ? 42 : 25, 6 * TILT, 0, 0, Math.PI * 2); ctx.fill();
-    if (kind === 'pier' || kind === 'beacon' || kind === 'mast') {
-      const h = kind === 'mast' ? 105 : kind === 'beacon' ? 64 : 47;
-      cel(ctx, poly([[-7, 0], [-6, -h], [4, -h - 3], [8, 0]]), '#715747', S);
-      lines(ctx, [[-2,-4,0,-h+10], [4,-8,2,-h+7]], '#bd9267', 0.8, S);
-      if (kind === 'mast') {
-        cel(ctx, poly([[2,-99],[76,-71],[54,-47],[0,-55]]), '#837660', S);
-        lines(ctx, [[7,-96,34,-75,54,-54]], '#38343d', 1.2, S);
-      } else if (size >= 1) {
-        const flicker = 0.84 + 0.16 * Math.sin(this.time * 8 + x);
-        glow(ctx, 0, -h - 9, 76, '#f5b956', flicker * 0.78);
-        flat(ctx, poly([[-9,-h],[-7,-h-19],[6,-h-19],[9,-h]]), '#e9a951', S, 1.8);
-        cel(ctx, poly([[-11,-h-18],[0,-h-26],[10,-h-18]]), '#67473f', S);
-        lines(ctx, [[0,-h-16,0,-h-2]], INK, 1.4, S);
+  drawGroundMarks(ctx, world) {
+    this.drawWaterLife(ctx);
+    super.drawGroundMarks(ctx, world);
+    const show = (x, y, color, radius) => {
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = alpha(color, 0.78);
+      ctx.fillStyle = alpha(color, 0.07);
+      ctx.beginPath(); ctx.arc(x, y, radius, 0, TAU); ctx.fill(); ctx.stroke();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = alpha(color, 0.28);
+      ctx.beginPath(); ctx.arc(x, y, radius - 7, 0, TAU); ctx.stroke();
+    };
+    for (const [x, y, radius] of this.guides || []) show(x, y, '#a6a8ba', radius);
+    if (this.guide) {
+      const { x, y } = this.guide;
+      show(x, y, '#c2e9bb', QUEST_RADIUS);
+      ctx.fillStyle = '#d0ecb9a6';
+      ctx.beginPath(); ctx.arc(x, y, 4.5, 0, TAU); ctx.fill();
+    }
+  }
+
+  drawBarrier(ctx, b) {
+    if (b.kind === 'boulder') {
+      this.drawProp(ctx, { art: { kind: 'rock', x: b.x, y: b.y, size: 1.62, variant: Math.abs(b.x | 0) % 10 } });
+      return;
+    }
+    const cliff = b.kind === 'cliff';
+    const h = cliff ? 103 : 53, n = Math.ceil(b.w / (cliff ? 83 : 63));
+    const left = b.x - b.w / 2, front = b.y + b.h / 2, back = b.y - b.h / 2;
+    const s = style(1.35, false);
+    const paintCol = (i) => cliff ? (i % 2 ? '#736b60' : '#82796c') : (i % 2 ? '#686c64' : '#76776b');
+    for (let i = 0; i < n; i++) {
+      const x1 = left + b.w * i / n, x2 = left + b.w * (i + 1) / n;
+      const h1 = h + Math.sin(b.x + i * 13) * (cliff ? 13 : 5);
+      const h2 = h + Math.sin(b.x + (i + 1) * 13) * (cliff ? 13 : 5);
+      const a = this.project(x1, front, 0), d = this.project(x2, front, 0);
+      const u = this.project(x1, front, h1), v = this.project(x2, front, h2);
+      const t1 = this.project(x1, back, h1), t2 = this.project(x2, back, h2);
+      const color = paintCol(i);
+      cel(ctx, poly([u, v, d, a]), color, s, 3.5, 1.4);
+      cel(ctx, poly([t1, t2, v, u]), cliff ? '#a79b7f' : '#858779', s, 2.7, 1.2);
+      const along = Math.max(1, Math.ceil(b.h / 45));
+      const edgeAt = (from, to, k) => [from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * k];
+      for (let j = 0; j < along; j++) {
+        const end = (j + 1) / along, start = j / along;
+        const q = edgeAt(t1, u, start), r = edgeAt(t2, v, start), m = edgeAt(t2, v, end), p = edgeAt(t1, u, end);
+        if (!cliff || j % 2 === 0) {
+          ctx.fillStyle = (i + j) % 3 === 0 ? '#b0aa8c50' : (i - j) % 2 ? '#54595052' : '#6b775c4a';
+          ctx.fill(poly([q, r, m, p]));
+        }
+        const slip = Math.sin(b.x + i * 11 + j * 7) * 0.18;
+        const k = 0.40 + slip;
+        const seam0 = edgeAt(q, r, k), seam1 = edgeAt(p, m, k + (cliff ? 0.17 : -0.07));
+        lines(ctx, [[q[0], q[1], r[0], r[1]], [seam0[0], seam0[1], seam1[0], seam1[1]],
+          [q[0] + 3, q[1] + 3, r[0] - 4, r[1] + 3]], cliff ? '#6c65547e' : '#51594e9d', 1.18, s);
+        if ((i + j) % 3 === 1) {
+          const tip = edgeAt(seam0, seam1, 0.48);
+          ctx.fillStyle = '#667c57b0';
+          ctx.fill(poly([[q[0] + 1, q[1] + 1], [tip[0], tip[1] - 4], [tip[0] + 3, tip[1] + 5], [p[0] + 2, p[1] - 2]]));
+        }
       }
-    } else if (kind === 'alder') {
-      cel(ctx, poly([[-12,0],[-5,-41],[-8,-73],[5,-88],[9,-44],[16,-62],[23,-66],[13,-36],[11,0]]), '#5f5043', S);
-      const canopy = blob([[-56,-68],[-54,-99],[-28,-140],[12,-139],[46,-115],[54,-84],[27,-65],[-7,-66]]);
-      cel(ctx, canopy, '#415b46', S, 7, 3);
-      lines(ctx, [[1,-5,2,-66],[-44,-90,-20,-117,-2,-118],[20,-125,34,-110,42,-88]], '#82916b', 1.2, S);
-    } else if (kind === 'chalk') {
-      cel(ctx, poly([[-32,-1],[-22,-22],[-8,-41],[19,-35],[34,-14],[24,1]]), '#8a8177', S, 5, 2);
-      lines(ctx, [[-19,-20,-2,-24,12,-34],[-6,-6,11,-17,28,-14]], '#514c53', 1.1, S);
-    } else if (kind === 'wreck') {
-      cel(ctx, poly([[-47,0],[-24,-21],[9,-49],[43,-40],[31,-15],[4,-3]]), '#665042', S);
-      lines(ctx, [[-33,-4,-14,-15,24,-41],[-20,-5,12,-21,34,-37],[-3,-6,17,-15,31,-25]], '#a48161', 1.6, S);
-    } else {
-      for (let i = 0; i < 7; i++) {
-        const x = (i - 3) * 6, h = 20 + (i * 13 % 29), sway = Math.sin(this.time * 1.5 + i + prop.x) * 4;
-        lines(ctx, [[x * 0.55,0,x,-h/2,x+sway+4,-h]], i % 2 ? '#8a9260' : '#62754d', 1.75, S);
-        if (i % 3 === 0) flat(ctx, ell(x+sway+4,-h,2.7,6.8,0.25), '#635241', S, 0.7);
+      if (cliff) {
+        lines(ctx, [[u[0] + 7, u[1] + 15, v[0] - 6, v[1] + 28],
+          [u[0], u[1] + 34, v[0], v[1] + 43], [u[0] + 5, a[1] - 17, d[0] - 5, d[1] - 10],
+          [(u[0] + v[0]) / 2, u[1] + 13, (u[0] + v[0]) / 2 + 5, a[1] - 21]], '#403f3b90', 1.45, s);
+      } else {
+        for (let row = 1; row <= 3; row++) {
+          const y1 = a[1] + (u[1] - a[1]) * row / 4, y2 = d[1] + (v[1] - d[1]) * row / 4;
+          const f = (i + row) % 2 ? 0.32 : 0.66, x = a[0] + (d[0] - a[0]) * f;
+          lines(ctx, [[a[0] + 1, y1, d[0] - 1, y2], [x, y1 + (y2 - y1) * f, x + 0.6, y1 + (y2 - y1) * f - (a[1] - u[1]) / 4]], '#454944', 1.35, s);
+        }
+        lines(ctx, [[t1[0] + 2, t1[1] + 2, u[0] + 3, u[1] - 1], [t1[0] + 7, t1[1] + 2, t2[0] - 4, t2[1] + 2]], '#b0ad9590', 1.05, s);
+      }
+      if (i === n - 1) {
+        cel(ctx, poly([t2, v, d, this.project(x2, back, 0)]), color, s, 3.6, 1.5);
       }
     }
-    ctx.restore();
+  }
+
+  drawProp(ctx, entry) {
+    if (entry.solid) { this.drawBarrier(ctx, entry.solid); return; }
+    const { kind, size, variant, x, y } = entry.art;
+    const [sx, sy] = this.project(x, y, 0);
+    if (sx < -140 || sx > this.W + 140 || sy < -40 || sy > this.H + 226) return;
+    const z = size * this.cam.zoom;
+    const scaleX = z * questPropWidth(variant), scaleY = z * questPropDepth(variant);
+    const { canvas, half, height, width, fullHeight } = this.propSprite(kind, variant);
+    ctx.drawImage(canvas, sx - half * scaleX, sy - height * scaleY, width * scaleX, fullHeight * scaleY);
+    if (kind === 'lantern' || kind === 'fire' || (variant % 4 === 0 && (kind === 'fungi' || kind === 'shrub' || kind === 'reed'))) {
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.scale(scaleX, scaleY);
+      drawQuestPropLife(ctx, kind, variant, this.time, Math.abs((x * 0.031 + y * 0.073) % 37));
+      ctx.restore();
+    }
   }
 }
 
-export function drawQuestChart(canvas, missions, unlocked, completed) {
-  const g = canvas.getContext('2d');
-  const w = canvas.width, h = canvas.height;
-  const X = (p) => p * w / 100, Y = (p) => p * h / 100;
-  const rng = makeRng(1421);
-  const coast = (p) => 86 - p * 0.49 + 7 * Math.sin(p / 6.4) + 9 * Math.sin(p / 15);
-  const water = g.createLinearGradient(0, 0, w, h);
-  water.addColorStop(0, '#273936'); water.addColorStop(1, '#1b3035');
-  g.fillStyle = water; g.fillRect(0, 0, w, h);
-  for (let i = 0; i < 430; i++) {
-    const x = rng.range(0, 100), y = rng.range(0, 100);
-    const gap = coast(x);
-    if (y < gap) continue;
-    g.strokeStyle = rng.chance(0.25) ? '#91aca026' : '#adc0a114';
-    g.lineWidth = rng.range(0.8, 2);
-    g.beginPath(); g.moveTo(X(x), Y(y)); g.lineTo(X(x + rng.range(0.8, 6)), Y(y)); g.stroke();
+export function drawQuestChart(canvas) {
+  const g = canvas.getContext('2d'), edge = QUEST_HALF;
+  const w = canvas.width, h = canvas.height, rng = makeRng(92851);
+  const X = (x) => (x + edge) * w / (edge * 2);
+  const Y = (y) => (y + edge) * h / (edge * 2);
+  g.fillStyle = '#253f46'; g.fillRect(0, 0, w, h);
+  const cell = 208;
+  for (let y = -edge; y < edge; y += cell) for (let x = -edge; x < edge; x += cell) {
+    if (y > questShore(x)) continue;
+    const col = QUEST_REGIONS[questRegion(x, y)].color;
+    g.fillStyle = alpha(col, 0.70 + 0.17 * rng.next());
+    g.fillRect(X(x), Y(y), (cell + 1) * w / (edge * 2), (cell + 1) * h / (edge * 2));
   }
-  const land = g.createLinearGradient(0, 0, 0, h);
-  land.addColorStop(0, '#656457'); land.addColorStop(0.48, '#536344'); land.addColorStop(1, '#857252');
-  const marsh = blob([[X(60),Y(78)],[X(62),Y(68)],[X(71),Y(61)],[X(85),Y(64)],[X(88),Y(73)],[X(82),Y(81)],[X(68),Y(84)]]);
-  g.fillStyle = '#526b5b'; g.fill(marsh);
-  g.strokeStyle = '#aaa57b75'; g.lineWidth = 2; g.stroke(marsh);
-  g.save(); g.clip(marsh);
-  for (let i = 0; i < 78; i++) {
-    const x = X(rng.range(60, 89)), y = Y(rng.range(60, 85));
-    g.strokeStyle = rng.pick(['#293e41a1', '#96a77583', '#c1b58c50']);
-    g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 5, y - 2, x + rng.range(7, 19), y); g.stroke();
-  }
-  g.restore();
-  g.fillStyle = land;
-  g.beginPath(); g.moveTo(0, 0); g.lineTo(w, 0);
-  for (let x = 100; x >= 0; x -= 0.5) g.lineTo(X(x), Y(coast(x)));
-  g.closePath(); g.fill();
-  for (let i = -5; i <= 10; i += 2.5) {
-    g.strokeStyle = i === 0 ? '#c5ae7977' : '#a6ad7d37';
-    g.lineWidth = i === 0 ? 3 : 1.15;
+  for (let band = -3; band <= 4; band++) {
+    g.strokeStyle = band === 0 ? '#d0b47e9d' : '#a3bdad45';
+    g.lineWidth = band === 0 ? 2.8 : 1;
     g.beginPath();
-    for (let x = 0; x <= 100; x += 0.5) g.lineTo(X(x), Y(coast(x) + i + Math.sin(x * 2.1 + i) * 0.25));
+    for (let x = -edge; x <= edge; x += 129) g.lineTo(X(x), Y(questShore(x) + band * 186 + Math.sin(x / 217) * 31));
     g.stroke();
   }
-  for (let i = 0; i < 1300; i++) {
-    const x = rng.range(1, 99), y = rng.range(1, 99);
-    if (y >= coast(x) - 1) continue;
-    const r = rng.range(0.7, 2.6);
-    g.fillStyle = rng.pick(['#25232c45', '#e6c68d32', '#a7b37b48', '#192e2a34']);
-    g.beginPath(); g.ellipse(X(x), Y(y), r * 1.6, r, rng.range(0, 3), 0, Math.PI * 2); g.fill();
+  for (let i = 0; i < 1370; i++) {
+    const x = rng.range(-edge, edge), y = rng.range(-edge, edge);
+    g.fillStyle = y > questShore(x) ? '#a2c8bd32' : rng.pick(['#292d2c5f', '#e4c68933', '#bdcf8746']);
+    g.fillRect(X(x), Y(y), rng.range(1.2, y > questShore(x) ? 12 : 4), rng.range(1, 2.4));
   }
-  for (let i = 0; i < 27; i++) {
-    const x = rng.range(3, 95), y = rng.range(5, coast(x) - 5);
-    const broad = y < 30, size = rng.range(9, broad ? 30 : 19), sx = X(x), sy = Y(y);
-    g.fillStyle = broad ? '#b7a18c4b' : '#253e367d';
-    g.strokeStyle = '#293634a9'; g.lineWidth = 1.8;
-    g.beginPath(); g.moveTo(sx - size, sy); g.lineTo(sx + size * 0.14, sy - size * 1.5);
-    g.lineTo(sx + size * 0.65, sy - size * 0.72); g.lineTo(sx + size, sy); g.closePath(); g.fill(); g.stroke();
-    g.strokeStyle = '#d0bd8f44';
-    g.beginPath(); g.moveTo(sx + size * 0.14, sy - size * 1.5); g.lineTo(sx + size * 0.03, sy - size * 0.32); g.stroke();
+  for (let i = 0; i < 60; i++) {
+    const x = rng.range(-edge, edge), y = rng.range(-edge, 7100);
+    if (i % 3 === 0 && questRegion(x, y) === 'marsh') continue;
+    const sx = X(x), sy = Y(y), n = rng.range(4, questRegion(x, y) === 'chalk' ? 22 : 15);
+    flat(g, poly([[sx - n, sy], [sx - n * 0.1, sy - n * 1.3], [sx + n, sy + n * 0.1]]),
+      questRegion(x, y) === 'chalk' ? '#a79783' : '#435b4c', style(1.2, false), 1.2);
   }
-  for (const m of missions) {
-    for (const id of m.needs) {
-      const a = QUEST_BY_ID[id].at, b = m.at;
-      g.save();
-      g.strokeStyle = unlocked.includes(m.id) ? '#edc577b3' : '#d1b98b64';
-      g.lineWidth = completed.includes(m.id) ? 3.5 : 2.4;
-      if (!completed.includes(m.id)) g.setLineDash([4, 7]);
-      g.beginPath(); g.moveTo(X(a[0]), Y(a[1]));
-      g.bezierCurveTo(X(a[0] + 9), Y(a[1] - 12), X(b[0] - 12), Y(b[1] + 12), X(b[0]), Y(b[1]));
-      g.stroke(); g.restore();
-    }
+  for (const { x, y } of QUEST_LANDMARKS) {
+    const a = X(x), b = Y(y);
+    flat(g, poly([[a, b - 7], [a + 6, b], [a, b + 7], [a - 6, b]]), '#dca676', style(1.25, false), 1.2);
   }
-  const cx = X(13), cy = Y(23), r = w * 0.055;
-  g.strokeStyle = '#dfc7918a'; g.lineWidth = 1.5;
-  g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.stroke();
-  g.fillStyle = '#e4cb91ad';
-  g.beginPath(); g.moveTo(cx, cy - r * 1.42); g.lineTo(cx + r * 0.23, cy); g.lineTo(cx, cy + r); g.lineTo(cx - r * 0.23, cy); g.fill();
-  g.beginPath(); g.moveTo(cx - r * 0.77, cy); g.lineTo(cx, cy - r * 0.21); g.lineTo(cx + r * 0.77, cy); g.lineTo(cx, cy + r * 0.21); g.fill();
-  g.fillStyle = '#182425';
-  g.beginPath(); g.arc(cx, cy, 3.5, 0, Math.PI * 2); g.fill();
+  const cx = 54, cy = h - 46;
+  g.strokeStyle = '#d2c59089'; g.lineWidth = 1.5;
+  g.beginPath(); g.arc(cx, cy, 23, 0, TAU); g.stroke();
+  flat(g, poly([[cx, cy - 31], [cx + 6, cy], [cx, cy + 20], [cx - 6, cy]]), '#ead7b2', style(1.5, false), 1);
+  g.fillStyle = '#0d222d';
+  g.beginPath(); g.arc(cx, cy, 3, 0, TAU); g.fill();
 }

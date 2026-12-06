@@ -4,7 +4,7 @@
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { accountId, handleAccount, onlineAccount, railwayOrigin } from './accounts.js';
@@ -941,7 +941,19 @@ function leaveLastMatches(...group) {
 
 // Party dungeons (Delve) live in their own module.
 const delve = createDelve({ send, makeCode, cleanVessel });
-const quest = createQuest({ send, makeCode, cleanVessel });
+// Camp journals use the existing profile storage and write queue under their own ids.
+const campJournalId = (key) => `quest-${createHash('sha256').update(key).digest('base64url')}`;
+const quest = createQuest({
+  send, cleanVessel, accountName: accountUsername,
+  campStore: {
+    load: (key) => ladder[campJournalId(key)]?.questCamps,
+    save(key, ids) {
+      const id = campJournalId(key);
+      ladder[id] = { id, questCamps: ids };
+      saveLadder(id);
+    },
+  },
+});
 
 function onMessage(c, raw) {
   if (shuttingDown) return;

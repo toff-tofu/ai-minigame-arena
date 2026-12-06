@@ -75,6 +75,7 @@ const app = {
     screens.draft.characterChanged();
     screens.fight?.characterChanged();
     screens.delve?.characterChanged();
+    screens.quest?.characterChanged();
   },
   createSlot() {
     if (state.slots.length >= MAX_VESSELS) return;
@@ -273,7 +274,7 @@ for (const [name, saved] of activities?.entries ?? []) {
 // Handy for poking at the game from the browser console.
 globalThis.skirry = { app, screens };
 
-startScreenLoop(() => screens[app.active], globalThis, () => [screens.fight, screens.delve, screens.quest]);
+startScreenLoop(() => screens[app.active], globalThis, () => [screens.fight, screens.delve]);
 
 if (!state.seenIntro) {
   state.seenIntro = true;

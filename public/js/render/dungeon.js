@@ -473,6 +473,11 @@ export class DungeonArena extends Arena {
     super.frame(dt);
   }
 
+  drawFloor(ctx) {
+    ctx.drawImage(this.scene.floor, -FLOOR_HALF, -FLOOR_HALF, FLOOR_HALF * 2, FLOOR_HALF * 2);
+    ctx.drawImage(this.decals, -FLOOR_HALF, -FLOOR_HALF, FLOOR_HALF * 2, FLOOR_HALF * 2);
+  }
+
   draw() {
     this.ensureAnims();
     const ctx = this.ctx;
@@ -495,9 +500,7 @@ export class DungeonArena extends Arena {
     };
 
     ground();
-    const floorHalf = this.scene.half ?? FLOOR_HALF;
-    ctx.drawImage(this.scene.floor, -floorHalf, -floorHalf, floorHalf * 2, floorHalf * 2);
-    ctx.drawImage(this.decals, -FLOOR_HALF, -FLOOR_HALF, FLOOR_HALF * 2, FLOOR_HALF * 2);
+    this.drawFloor(ctx);
     const R = w.room;
 
     // Warm light pools from candles and braziers; cool light from the open door.

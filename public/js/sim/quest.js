@@ -1,408 +1,459 @@
-import { Dungeon, dungeonCardPick, partyScale } from './dungeon.js';
+import { createWorld, makeFighter, rad, step, angleDiff, swingReaches, wallCut, closestOnSegment } from './sim.js';
+import { DT, MAX_HP, spellKind } from './constants.js';
+import { dungeonCardPick, packDungeonWorld } from './dungeon.js';
+import { applyRules, headRules } from './rules.js';
 import { applyCombatLessons } from './combat-experience.js';
-import { DT, DECIDE_EVERY, MAX_HP, SPIRIT_MAX, WEAPONS, SPELLS, CLOAKS } from './constants.js';
-import { createWorld, angleDiff, closestOnSegment, foeOf, rad, step } from './sim.js';
-import { initDungeonWorld, liveMonsters, spawnMonster } from './monsters.js';
+import { mindController } from './brain.js';
+import { initDungeonWorld, spawnMonster, dropHeart } from './monsters.js';
 import { makeRng } from './rng.js';
 import { isWeaponKind } from './arcana.js';
-import { QUEST_BY_ID, QUEST_ITEMS, QUEST_LOOK, questEquip, questLevel, questProgress } from './quest-data.js';
+import { QUEST_HALF, QUEST_RADIUS, QUEST_SEED, QUEST_SQUAD_LIMIT, QUEST_START_CAMP, Tidelands, questCamp, questCampAt, questCampById, questCampUnlocks, questMarch, questMoveInput, questRegion } from './quest-data.js';
 
-const HW = 690, HH = 940;
-const START_Y = 803;
-const limit = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const CELL = 256;
+const BIN_STRIDE = 128;
+const WAKE_RANGE = 920;
+const SLEEP_RANGE = 1480;
+const VIEW_RANGE = 1530;
+const RESPAWN_TICKS = 210;
+const UNAVAILABLE = { x: 0, y: 0 };
+const limit = (n, a, b) => Math.min(b, Math.max(a, n));
+const d2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+const round = (v) => Math.round(v * 10) / 10;
+const binKey = (ix, iy) => ix + BIN_STRIDE * iy;
 
-function approach(f, point, pace = 1) {
-  const x = point.x - f.x, y = point.y - f.y;
-  const d = Math.max(40, Math.hypot(x, y));
-  return { aimAt: Math.atan2(y, x), mx: x / d * pace, my: y / d * pace };
+// Existing combat effects use numeric actor references. Keep those valid while
+// iterating only over bodies that are active in the open world.
+class FieldActors {
+  #actors = new Map();
+
+  [Symbol.iterator]() { return this.#actors.values(); }
+  push(f) { this[f.side] = f; this.#actors.set(f.side, f); }
+  delete(id) { delete this[id]; this.#actors.delete(id); }
+  filter(fn) { return [...this].filter(fn); }
+  some(fn) { for (const f of this) if (fn(f)) return true; return false; }
+  find(fn) { for (const f of this) if (fn(f)) return f; return undefined; }
+  get size() { return this.#actors.size; }
 }
 
-function escapeDanger(world, f, aim) {
-  let best = null;
-  let priority = 0;
+class FieldIndex {
+  bins = new Map();
+
+  rebuild(actors) {
+    this.bins.clear();
+    for (const f of actors) {
+      const key = binKey(Math.floor(f.x / CELL), Math.floor(f.y / CELL));
+      const bin = this.bins.get(key);
+      if (bin) bin.push(f);
+      else this.bins.set(key, [f]);
+    }
+  }
+
+  near(x, y, r) {
+    const result = [], rr = r * r;
+    const left = Math.floor((x - r) / CELL), right = Math.floor((x + r) / CELL);
+    const top = Math.floor((y - r) / CELL), bottom = Math.floor((y + r) / CELL);
+    for (let iy = top; iy <= bottom; iy++) for (let ix = left; ix <= right; ix++) {
+      const bin = this.bins.get(binKey(ix, iy));
+      if (!bin) continue;
+      for (const f of bin) if ((f.x - x) ** 2 + (f.y - y) ** 2 <= rr) result.push(f);
+    }
+    return result;
+  }
+}
+
+function formation(map, squad, rank, f = null) {
+  if (squad.members.length < 2) return squad.center;
+  const angle = rank * Math.PI * 2 / squad.members.length - Math.PI / 2;
+  const dist = squad.members.length === 2 ? 52 : 64;
+  const pos = { x: squad.center.x + Math.cos(angle) * dist, y: squad.center.y + Math.sin(angle) * dist };
+  return map.blocked(pos.x, pos.y, f ? rad(f) : 23) ? squad.center : pos;
+}
+
+function chase(map, f, target, trail = [], speed = 1) {
+  const r = rad(f) + 2;
+  const visible = (p) => map.cut(f.x, f.y, p.x, p.y, r) >= 1;
+  let to = target;
+  const x = target.x - f.x, y = target.y - f.y;
+  if (!visible(target)) {
+    to = trail.findLast((p) => d2(p, f) > 33 ** 2 && d2(p, f) < 400 ** 2 && visible(p));
+    if (!to) {
+      const a = Math.atan2(y, x);
+      let shortest = Infinity;
+      for (const offset of [-0.55, 0.55, -1.10, 1.10, -1.65, 1.65]) {
+        const p = { x: f.x + Math.cos(a + offset) * 85, y: f.y + Math.sin(a + offset) * 85 };
+        const distance = d2(target, p);
+        if (distance < shortest && visible(p)) { to = p; shortest = distance; }
+      }
+    }
+  }
+  if (!to) return {};
+  const dx = to.x - f.x, dy = to.y - f.y, d = Math.hypot(dx, dy);
+  if (d < 8) return {};
+  return { aimAt: Math.atan2(dy, dx), mx: dx / Math.max(37, d) * speed, my: dy / Math.max(37, d) * speed };
+}
+
+function dangerDirection(world, f, aim) {
+  let best = null, priority = 0;
   for (const h of world.dangers) {
-    if (h.team === f.team || h.ring !== undefined || h.k < 0.45) continue;
-    const point = h.x2 === undefined ? h : closestOnSegment(f.x, f.y, h.x, h.y, h.x2, h.y2, {});
-    const dx = f.x - point.x, dy = f.y - point.y;
-    const d = Math.hypot(dx, dy);
-    const padding = h.r + rad(f) + (h.bolt ? 3 : 19);
-    const weight = (1 - d / padding) * h.k;
+    if (h.team === f.team || h.ring !== undefined || h.k < 0.48) continue;
+    const near = h.x2 === undefined ? h : closestOnSegment(f.x, f.y, h.x, h.y, h.x2, h.y2, {});
+    const x = f.x - near.x, y = f.y - near.y, d = Math.hypot(x, y);
+    const weight = (1 - d / (h.r + rad(f) + 12)) * h.k;
     if (weight <= priority) continue;
     priority = weight;
-    best = d > 10 ? { x: dx / d, y: dy / d } : { x: -Math.sin(aim), y: Math.cos(aim) };
+    best = d < 5 ? { x: -Math.sin(aim), y: Math.cos(aim) } : { x: x / d, y: y / d };
   }
   return best;
 }
 
-function questPlan(mission) {
-  const room = { kind: 'outdoor', hw: HW, hh: HH, traps: [], props: [] };
-  let id = 1;
-  const row = (stage) => {
-    for (const [dx, dy, kind] of [[-96, 110, 'candles'], [96, 110, 'candles'], [-135, -70, 'urn'], [125, -100, 'urn']]) {
-      room.props.push({ id: id++, kind, x: stage.x + dx, y: stage.y + dy, r: kind === 'urn' ? 18 : 0, hp: 12 });
-    }
-  };
-  mission.stages.forEach(row);
-  if (mission.branch) row(mission.branch.stage);
-  return { dungeon: mission.biome, mission, rooms: [room] };
+function nearEffect(center, r, x, y, padding = 0) {
+  const reach = r + padding;
+  return (x - center.x) ** 2 + (y - center.y) ** 2 <= reach ** 2;
 }
 
-export class QuestRun extends Dungeon {
-  constructor({ mission, vessels, profiles, seed }) {
-    const plan = questPlan(QUEST_BY_ID[mission]);
-    const members = vessels.map((v, side) => ({
-      ...v, look: { ...v.look }, loadout: { ...v.loadout }, params: v.params.slice(),
-      health: MAX_HP + 15 * Math.min(6, questLevel(questProgress(profiles[side]).xp)),
-    }));
-    super({ vessels: members, seed, plan, learn: members.map((_, i) => i) });
-    this.profiles = profiles.map(questProgress);
-    this.earned = this.vessels.map(() => []);
-    this.lessons = this.vessels.map(() => []);
-    this.pending = this.vessels.map(() => null);
-    this.manualUntil = this.vessels.map(() => 0);
-    this.examples = this.vessels.map(() => []);
-    this.launches = this.vessels.map(() => ({}));
-    this.drops = [];
-    this.dropId = 0;
-    this.stage = 0;
-    this.sideTrail = false;
-    this.discovered = null;
-    this.kills = 0;
-    this.rng = makeRng(seed ^ 0x48bc144b);
+export class QuestWorld {
+  constructor(seed = QUEST_SEED, onCampDiscovered = () => {}) {
+    this.seed = seed;
+    this.onCampDiscovered = onCampDiscovered;
+    this.rng = makeRng(seed ^ 0x2b97ad);
+    this.map = new Tidelands(seed);
+    this.actors = new FieldActors();
+    this.index = new FieldIndex();
+    this.players = new Map();
+    this.spawns = new Map();
+    this.actions = {};
+    this.nextSide = 1;
+    const world = createWorld({ fighters: [], seed, hitstop: false });
+    world.fighters = this.actors;
+    world.room = { hw: QUEST_HALF, hh: QUEST_HALF };
+    world.borderR = QUEST_HALF * 2;
+    world.terrain = this.map;
+    world.safeVessel = (f) => !f.mon && questCamp(f.x, f.y);
+    // Several new squads can deploy at the same shelter without pushing each other out.
+    world.skipBodyContact = (a, b) => a.squad !== b.squad && world.safeVessel(a) && world.safeVessel(b);
+    world.allocateSide = () => this.nextSide++;
+    world.indexBodies = () => this.index.rebuild(this.actors);
+    world.nearby = (x, y, r) => this.index.near(x, y, r);
+    world.delveFighting = true;
+    initDungeonWorld(world, { hp: 0.91, dmg: 0.73, bossHp: 0.78, adds: 0.48, pace: 1 });
+    this.world = world;
   }
 
-  get mission() { return this.plan.mission; }
-  get waypoint() { return this.sideTrail ? this.mission.branch.stage : this.mission.stages[this.stage]; }
-  get timeLeft() { return this.phase === 'fight' ? Math.max(0, 75 - this.phaseT) : 0; }
-  get canEquip() { return !this.result && ['walk', 'fork', 'camp'].includes(this.phase); }
+  nearestUnlockedCamp(squad) {
+    let nearest = QUEST_START_CAMP, distance = d2(squad.center, nearest);
+    for (const id of squad.camps) {
+      const camp = questCampById(id);
+      const next = d2(squad.center, camp);
+      if (next < distance) { nearest = camp; distance = next; }
+    }
+    return nearest;
+  }
 
-  enterRoom(i) {
-    this.roomIndex = i;
-    const R = this.room;
-    this.roomTraps = R.traps;
-    const fighters = this.vessels.map((v, side) => ({
-      name: v.name, look: v.look, loadout: v.loadout, team: 0, hp: v.health,
-      x: (side - (this.vessels.length - 1) / 2) * 49, y: START_Y - 15 * (side % 2), aim: -Math.PI / 2,
+  addSquad(key, specs, display = '', { unlocked, start = QUEST_START_CAMP.id } = {}) {
+    const camps = questCampUnlocks(unlocked);
+    if (this.players.has(key) || !specs.length || specs.length > QUEST_SQUAD_LIMIT || !camps.has(start)) return null;
+    const { x, y } = questCampById(start);
+    const squad = {
+      key, center: { x, y }, camps, members: [], input: UNAVAILABLE,
+      lastInput: -1000, seq: -1, trail: [], respawnAt: 0, respawnCamp: null, spawnCount: 1,
+      killed: 0, bosses: 0, xp: 0, lessons: new Map(), display,
+    };
+    squad.members = specs.map((spec, rank) => ({
+      spec, rank, f: null, examples: [],
+      controller: mindController(spec.params.slice(), headRules(spec.rules, spec.cards || [])),
     }));
-    const w = createWorld({ fighters, seed: this.seed, hitstop: true });
-    w.room = { hw: R.hw, hh: R.hh };
-    w.borderR = 99999;
-    w.props = R.props.map((prop) => ({ ...prop }));
-    w.delveParty = {};
-    w.delveEnemy = {};
-    w.delveFighting = false;
-    w.delveCombatTime = 0;
-    initDungeonWorld(w, partyScale(fighters.length, { hp: 0.86, dmg: 0.78 }));
-    w.fighters.forEach((f, side) => {
-      const rank = Math.min(6, (this.vessels[side].health - MAX_HP) / 15);
-      f.delve = { damage: 1 + rank * 0.07, killHeal: rank * 2, spiritRegen: 1 + rank * 0.035 };
+    squad.members.forEach((unit) => this.restoreUnit(squad, unit));
+    this.players.set(key, squad);
+    this.refreshSpawns();
+    this.world.indexBodies();
+    return squad;
+  }
+
+  restoreUnit(squad, unit) {
+    if (unit.f) this.remove(unit.f.side);
+    const point = this.map.place(formation(this.map, squad, unit.rank), 24);
+    const side = this.world.allocateSide();
+    const f = makeFighter(side, { ...unit.spec, team: 0 }, point.x, point.y, -Math.PI / 2);
+    f.squad = squad.key;
+    f.iframes = 1.1;
+    f.delve = { speed: 1, calmRegen: 3.8 };
+    unit.f = f;
+    this.actors.push(f);
+  }
+
+  remove(side) {
+    delete this.actions[side];
+    this.actors.delete(side);
+  }
+
+  removeSquad(key) {
+    const squad = this.players.get(key);
+    if (!squad) return;
+    squad.members.forEach(({ f }) => this.remove(f.side));
+    this.players.delete(key);
+    if (!this.players.size) {
+      this.refreshSpawns();
+      for (const [point, record] of this.spawns) if (record.side) this.spawns.delete(point);
+      for (const f of this.actors) this.remove(f.side);
+      initDungeonWorld(this.world, this.world.scale);
+      for (const list of [this.world.shots, this.world.arcana, this.world.walls, this.world.hazards]) list.length = 0;
+    }
+    this.world.indexBodies();
+  }
+
+  idle(ticks) {
+    this.world.tick += ticks;
+    this.world.time += ticks * DT;
+  }
+
+  input(key, seq, x, y) {
+    const squad = this.players.get(key);
+    if (!squad || !Number.isSafeInteger(seq) || seq <= squad.seq || seq < 0) return;
+    squad.seq = seq;
+    if (!squad.respawnAt) {
+      squad.input = questMoveInput(x, y);
+      squad.lastInput = this.world.tick;
+    }
+  }
+
+  refreshSpawns() {
+    const active = new Set();
+    const squads = [...this.players.values()];
+    for (const { center } of squads) this.map.forTiles(center.x, center.y, WAKE_RANGE, (tile) => {
+      for (const point of tile.points) {
+        if (d2(point, center) > WAKE_RANGE ** 2) continue;
+        active.add(point.key);
+        const record = this.spawns.get(point.key);
+        if (record && (record.side || record.next > this.world.tick)) continue;
+        const f = spawnMonster(this.world, point.type, point.x, point.y, 0.16,
+          { home: { x: point.x, y: point.y, radius: point.boss ? 540 : 375 }, point, credit: new Map() });
+        this.spawns.set(point.key, { side: f.side, next: 0, seen: this.world.tick });
+      }
     });
-    this.world = w;
-    this.phase = 'walk';
-    this.phaseT = 0;
+
+    for (const f of this.actors) {
+      if (!f.mon) continue;
+      const m = f.mon;
+      if (f.st === 'dead' && f.stT > 1.8) {
+        this.remove(f.side);
+        continue;
+      }
+      const record = m.point && this.spawns.get(m.point.key);
+      if (squads.some((p) => d2(f, p.center) < SLEEP_RANGE ** 2) || (record && active.has(m.point.key))) {
+        if (record?.side === f.side) record.seen = this.world.tick;
+        continue;
+      }
+      if (record?.side === f.side) {
+        if (this.world.tick - record.seen < 300) continue;
+        this.spawns.delete(m.point.key);
+      }
+      this.remove(f.side);
+    }
   }
 
-  chooseRoute(takeBranch) {
-    if (this.phase !== 'fork') return false;
-    this.sideTrail = takeBranch === true;
-    if (!this.sideTrail) this.stage += 1;
-    this.setPhase('walk');
-    return true;
-  }
-
-  setPhase(phase) {
-    this.phase = phase;
-    this.phaseT = 0;
-    this.world.delveFighting = phase === 'fight';
-  }
-
-  command(side, card, x, y) {
-    this.manualUntil[side] = this.world.time + 8;
-    return this.setCommand(side, card, x, y);
-  }
-
-  equip(side, id) {
-    const v = this.vessels[side];
-    const f = this.world.fighters[side];
-    if (!this.canEquip || !v || !questEquip(v, this.profiles[side], id)) return false;
-    f.look = v.look;
-    f.loadout = v.loadout;
-    f.weapon = WEAPONS[v.loadout.weapon];
-    f.spell = SPELLS[v.loadout.spell];
-    f.cloak = CLOAKS[v.loadout.cloak];
-    return true;
-  }
-
-  drop(side, item, point) {
-    if (this.profiles[side].items.includes(item) || this.drops.some((d) => d.side === side && d.item === item)) return;
-    this.drops.push({ id: ++this.dropId, item, side, x: point.x, y: point.y });
-  }
-
-  collect(side, dropId) {
-    if (!this.canEquip) return false;
-    const drop = this.drops.find((d) => d.id === dropId && d.side === side);
-    const f = this.world.fighters[side];
-    if (!drop || !f || f.st === 'dead') return false;
-    this.pending[side] = drop.id;
-    return true;
-  }
-
-  travel(f) {
-    if (this.phase === 'fork') return {};
-    const p = this.waypoint;
-    return approach(f, { x: p.x + (f.side - (this.vessels.length - 1) / 2) * 45, y: p.y + f.side % 2 * 24 });
-  }
-
-  action(f) {
+  act(squad, unit, moving) {
+    const world = this.world, { f, controller, spec, rank } = unit;
     if (f.st === 'dead') return {};
-    const side = f.side;
-    if (this.phase !== 'fight') {
-      const loot = this.drops.find((d) => d.id === this.pending[side]);
-      if (loot) return approach(f, loot);
-      return this.phase === 'walk' ? this.travel(f) : {};
+    const spread = d2(f, squad.center), rally = moving && spread > 145 ** 2;
+    let foe = null, best = (moving ? 185 : 310) ** 2;
+    if (!rally && !world.safeVessel(f) && spread < 415 ** 2) for (const target of this.index.near(f.x, f.y, 320)) {
+      if (!target.mon || target.st === 'dead' || target.hidden || d2(target, squad.center) > 410 ** 2) continue;
+      const distance = d2(f, target);
+      if (distance >= best || this.map.cut(f.x, f.y, target.x, target.y) < 1) continue;
+      best = distance;
+      foe = target;
     }
-    if (this.world.tick % 90 === 0 && this.world.time >= this.manualUntil[side]) {
-      const pick = dungeonCardPick(this.world, side, this.vessels[side]);
-      if (pick && pick.card !== f.cmd) this.setCommand(side, pick.card);
+    if (!foe) {
+      f.questTarget = null;
+      f.delve.speed = 1.28 / Math.max(0.58, f.weapon.moveMul);
+      return chase(this.map, f, formation(this.map, squad, rank, f), squad.trail);
     }
-    this.placeMark(side);
-    return this.combatAction(this.world, side, this.controllers[side].think(this.world, side));
-  }
-
-  combatAction(world, side, action) {
-    const f = world.fighters[side];
-    const foe = foeOf(world, f);
-    if (!foe.mon || foe.st === 'dead') return {};
-    // Close to the encounter even with a fresh mind, then let learned steering,
-    // targeting and evasions take over more of the vessel's movement.
-    const d = dist(f, foe);
+    f.questTarget = foe.side;
+    f.delve.speed = 1;
+    if ((world.tick + f.side) % 90 < 5) {
+      const chosen = dungeonCardPick(world, f.side, spec);
+      if (chosen) f.cmd = chosen.card;
+    }
+    const learned = controller.think(world, f.side);
+    const distance = Math.sqrt(best);
     const aim = Math.atan2(foe.y - f.y, foe.x - f.x);
-    const gap = f.weapon.reach + rad(foe);
-    const aligned = Math.abs(angleDiff(aim, f.aim)) < f.weapon.arc * 0.45;
-    const move = d > gap * 0.88 ? approach(f, foe, 1) : {};
-    const lessons = this.vessels[side].lessons || 0;
-    const blend = Math.min(0.62, 0.16 + lessons * 0.026) * (d > gap + 60 ? 0.32 : 1);
-    const preferAim = action.aimAt ?? f.aim + (action.turn || 0);
-    const escape = escapeDanger(world, f, aim);
-    const evasive = escape ? limit(0.61 + (action.unmark || 0) * 0.24, 0.50, 0.87) : 0;
-    const ranged = f.spell.range || f.spell.r || f.spell.length || gap * 1.5;
-    const heal = f.loadout.spell === 'mend';
-    const spell = heal ? f.hp < f.maxHp * 0.57 : aligned && d <= ranged
-      && (action.cast || (foe.mon.boss && d > gap + 45 && !foe.hidden));
-    return {
-      ...action,
-      aimAt: aim + limit(angleDiff(preferAim, aim), -0.75, 0.75) * blend,
-      mx: ((move.mx || 0) * (1 - blend) + limit(action.mx || 0, -1, 1) * blend) * (1 - evasive) + (escape?.x || 0) * evasive,
-      my: ((move.my || 0) * (1 - blend) + limit(action.my || 0, -1, 1) * blend) * (1 - evasive) + (escape?.y || 0) * evasive,
-      attack: !escape && d <= gap && aligned && (action.attack || this.phaseT > 3 || lessons < 3),
-      cast: !escape && spell,
+    const off = Math.abs(angleDiff(aim, f.aim));
+    const reach = f.weapon.reach + rad(foe);
+    const desired = f.weapon.ranged ? Math.max(100, reach * 0.53) : reach * 0.83;
+    const advance = distance > desired ? chase(this.map, f, foe) : {};
+    const blend = limit(0.23 + Math.log10(1 + (spec.rounds || 0)) * 0.09, 0.23, 0.55);
+    const avoid = dangerDirection(world, f, aim);
+    const keepSafe = avoid ? limit(0.50 + (learned.evade || 0) * 0.28, 0.32, 0.78) : 0;
+    const spellRange = f.spell.range || f.spell.length || reach * 1.45;
+    const spell = spellKind(f.loadout.spell);
+    const shouldCast = spell === 'mend' ? f.hp < f.maxHp * 0.60
+      : off < 0.67 && distance < spellRange && (learned.cast || (foe.mon.boss && distance > reach + 36));
+    const action = {
+      ...learned,
+      aimAt: aim + limit(angleDiff(learned.aimAt ?? aim, aim), -0.56, 0.56) * blend,
+      mx: ((advance.mx || 0) * (1 - blend) + limit(learned.mx || 0, -1, 1) * blend) * (1 - keepSafe) + (avoid?.x || 0) * keepSafe,
+      my: ((advance.my || 0) * (1 - blend) + limit(learned.my || 0, -1, 1) * blend) * (1 - keepSafe) + (avoid?.y || 0) * keepSafe,
+      attack: (!avoid || keepSafe < 0.48) && swingReaches(f, foe, false, distance, off, 8)
+        && (learned.attack || distance < reach * 0.90 || f.weapon.ranged),
+      cast: !avoid && shouldCast,
     };
+    if (controller.rules?.[f.cmd + 1]) applyRules(world, f.side, action, controller.rules[f.cmd + 1]);
+    return action;
   }
 
-  tick(out) {
-    if (this.result) return;
+  tick() {
     const w = this.world;
-    this.totalTime += DT;
-    this.phaseT += DT;
-    if (w.tick % DECIDE_EVERY === 0) {
-      w.fighters.slice(0, this.vessels.length).forEach((f, i) => { this.acts[i] = this.action(f); });
-    }
-    if (this.phase === 'fight') {
-      w.delveCombatTime = this.phaseT;
-      this.experience.beforeStep(w, this.acts, this.controllers, this.marks,
-        (world, side, act) => this.combatAction(world, side, act));
-    }
-    const events = step(w, this.acts);
-    if (this.phase === 'fight') {
-      this.experience.afterStep(w, events);
-      this.studyEvents(events);
-    }
-    for (const event of events) {
-      this.tally(event);
-      if (event.type === 'ko' && w.fighters[event.who]?.mon) this.onKill(w.fighters[event.who]);
-      out.push(event);
-    }
-    const team = w.fighters.slice(0, this.vessels.length);
-    for (const f of team) {
-      if (f.st === 'dead') continue;
-      const nearby = this.drops.filter((drop) => drop.side === f.side && dist(f, drop) < 48);
-      for (const drop of nearby) {
-        this.profiles[f.side].items.push(drop.item);
-        this.earned[f.side].push(drop.item);
-        this.drops = this.drops.filter((d) => d !== drop);
-        if (this.pending[f.side] === drop.id) {
-          const next = this.phase === 'camp' && this.drops.filter((d) => d.side === f.side).sort((a, b) => dist(f, a) - dist(f, b))[0];
-          this.pending[f.side] = next ? next.id : null;
+    if (!this.players.size) return [];
+    if (w.tick % 15 === 0) this.refreshSpawns();
+    w.indexBodies();
+    for (const squad of this.players.values()) {
+      if (squad.respawnAt) {
+        if (w.tick < squad.respawnAt) continue;
+        const { x, y } = squad.respawnCamp;
+        squad.center = { x, y };
+        squad.trail = [];
+        squad.respawnAt = 0;
+        squad.respawnCamp = null;
+        squad.spawnCount++;
+        squad.members.forEach((unit) => this.restoreUnit(squad, unit));
+      }
+      const input = w.tick - squad.lastInput < 25 ? squad.input : UNAVAILABLE;
+      squad.walked = false;
+      const moving = input.x !== 0 || input.y !== 0;
+      if (moving) {
+        const previous = squad.center;
+        squad.center = questMarch(this.map, previous, input, DT);
+        squad.walked = d2(squad.center, previous) > 0;
+        if (!squad.trail.length || d2(squad.center, squad.trail.at(-1)) > 40 ** 2) {
+          squad.trail.push(squad.center);
+          if (squad.trail.length > 45) squad.trail.shift();
         }
-        out.push({ type: 'questLoot', side: f.side, item: drop.item });
+      }
+      for (const unit of squad.members) {
+        const f = unit.f;
+        if (f.st === 'dead' && f.stT > 8 && !this.index.near(squad.center.x, squad.center.y, 280).some((o) => o.mon && o.st !== 'dead')) {
+          this.restoreUnit(squad, unit);
+          unit.f.hp *= 0.56;
+        }
+        if ((w.tick + unit.f.side) % 5 === 0) this.actions[unit.f.side] = this.act(squad, unit, moving);
       }
     }
-    if (!team.some((f) => f.st !== 'dead') && !(this.phase === 'fight' && !liveMonsters(w).length)) {
-      this.finishQuest(false, out);
-      return;
-    }
-    if (this.phase === 'walk' && team.some((f) => f.st !== 'dead' && dist(f, this.waypoint) < 70)) {
-      this.startEncounter(out);
-    } else if (this.phase === 'fight') {
-      if (!liveMonsters(w).length) this.clearEncounter(out);
-      else if (this.timeLeft <= 0) this.finishQuest(false, out);
-    } else if (this.phase === 'camp' && (this.phaseT >= 2.5 && !this.pending.some(Boolean) || this.phaseT > 13)) {
-      this.departCamp(out);
-    }
-  }
 
-  startEncounter(out) {
-    const p = this.waypoint;
-    this.setPhase('fight');
-    const lv = this.mission.needs.length ? 1 : 0;
-    this.world.scale = partyScale(this.vessels.length, {
-      hp: 0.86 + lv * 0.08, dmg: p.boss ? 0.72 : 0.78 + lv * 0.12, pace: 1 + lv * 0.04,
-    });
-    this.world.encounter = { x: p.x, y: p.y - 100, radius: p.boss ? 415 : 310 };
-    if (p.boss) {
-      this.world.scale.bossHp *= 0.57;
-      this.world.scale.dmg *= 0.82;
-      this.world.scale.adds *= 0.54;
-    }
-    p.enemies.forEach((kind, i) => {
-      const x = p.x + (i - (p.enemies.length - 1) / 2) * 85;
-      const y = p.y - 118 - i % 2 * 50;
-      const f = spawnMonster(this.world, kind, x, y, 0.42 + i * 0.10);
-      if (kind === p.boss) out.push({ type: 'bossIntro', who: f.side, boss: kind });
-    });
-    out.push({ type: 'begin' });
-  }
-
-  onKill(f) {
-    this.kills += 1;
-    for (const [side, profile] of this.profiles.entries()) {
-      if (this.world.fighters[side].st === 'dead') continue;
-      const pool = this.mission.loot.filter((id) => QUEST_ITEMS[id] && !profile.items.includes(id) &&
-        !this.drops.some((d) => d.side === side && d.item === id));
-      profile.dry = Math.min(11, profile.dry + 1);
-      if (!pool.length || profile.dry < 3 || (profile.dry < 11 && this.rng.next() >= 0.14 + 0.027 * profile.dry)) continue;
-      profile.dry = 0;
-      this.drop(side, this.rng.pick(pool), f);
-    }
-  }
-
-  studyEvents(events) {
-    for (const event of events) {
-      const index = event.type === 'swing' ? 3 : event.type === 'cast' ? 5 : -1;
-      const controller = this.controllers[event.who];
-      if (index >= 0 && controller) {
-        const brain = controller.brain;
-        const correction = limit((0.82 - brain.out[index]) * 0.16, 0, 0.19);
-        this.launches[event.who][index] = {
-          tick: this.world.tick, lesson: [brain.head, index, correction, Array.from(brain.feat)],
-        };
+    const events = step(w, this.actions);
+    this.studyCombat(events);
+    for (const squad of this.players.values()) {
+      if (squad.respawnAt) continue;
+      if (squad.members.every(({ f }) => f.st === 'dead')) {
+        squad.respawnAt = w.tick + RESPAWN_TICKS;
+        squad.respawnCamp = this.nearestUnlockedCamp(squad);
+        squad.input = UNAVAILABLE;
+        continue;
       }
-      if (event.type !== 'hit' || !this.world.fighters[event.to]?.mon || !this.examples[event.by]) continue;
-      const action = isWeaponKind(event.kind) ? 3 : 5;
-      const launch = this.launches[event.by][action];
-      const examples = this.examples[event.by];
-      if (launch && this.world.tick - launch.tick < 180 && launch.lesson[2] > 0.01
-        && examples.length < 12 && !examples.includes(launch.lesson)) examples.push(launch.lesson);
+      if (squad.walked) {
+        const camp = questCampAt(squad.center.x, squad.center.y);
+        if (camp && !squad.camps.has(camp.id)) {
+          squad.camps.add(camp.id);
+          this.onCampDiscovered(squad, camp);
+        }
+      }
+    }
+    // The engine's pickup list is shared. Old ones are discarded so idling in
+    // a busy part of the world cannot accumulate resources without a bound.
+    w.pickups = w.pickups.filter((p) => (p.questUntil ??= w.tick + 1800) > w.tick);
+    return events;
+  }
+
+  studyCombat(events) {
+    for (const e of events) {
+      if (e.type === 'hit') {
+        const target = this.actors[e.to], source = this.actors[e.by];
+        const squad = source && this.players.get(source.squad);
+        if (!target?.mon || !squad) continue;
+        (target.mon.credit ??= new Map()).set(squad.key, this.world.tick);
+        const member = squad.members.find((unit) => unit.f === source);
+        const brain = member.controller.brain;
+        if (brain.feat && this.world.tick > (member.exampleAt ?? 0) && member.examples.length < 9) {
+          const index = isWeaponKind(e.kind) ? 3 : 5;
+          const adjustment = limit((0.78 - brain.out[index]) * 0.15, 0, 0.18);
+          if (adjustment > 0.015) {
+            member.examples.push([brain.head, index, adjustment, Array.from(brain.feat)]);
+            member.exampleAt = this.world.tick + 90;
+          }
+        }
+      } else if (e.type === 'ko') {
+        const f = this.actors[e.who], m = f?.mon;
+        if (!m) continue;
+        const boss = m.boss || m.point?.boss;
+        const record = m.point && this.spawns.get(m.point.key);
+        if (record?.side === f.side) {
+          record.side = null;
+          record.next = this.world.tick + (boss ? 10800 : 2550);
+        }
+        if (m.reinforcement && !m.credit?.size) continue;
+        for (const [key, tick] of m.credit || []) {
+          const squad = this.players.get(key);
+          if (!squad || this.world.tick - tick > 1800 || d2(squad.center, f) > 800 ** 2) continue;
+          squad.killed++;
+          if (boss) squad.bosses++;
+          squad.xp += boss ? 170 : 7 + Math.min(10, Math.ceil(f.maxHp / 12));
+          for (const unit of squad.members) this.trainUnit(squad, unit);
+        }
+        if (boss || this.rng.chance(0.23)) dropHeart(this.world, f.x, f.y);
+      }
     }
   }
 
-  train() {
-    this.experience.endStretch();
-    for (const [side, v] of this.vessels.entries()) {
-      const lessons = [...this.examples[side].splice(0), ...this.experience.lessonsFor(side).splice(0)];
-      this.launches[side] = {};
-      if (!applyCombatLessons(v.params, lessons, () => true)) continue;
-      this.lessons[side].push(lessons);
-      v.lessons = (v.lessons || 0) + 1;
-    }
+  trainUnit(squad, unit) {
+    if (!unit.examples.length) return;
+    const list = unit.examples.splice(0);
+    if (!applyCombatLessons(unit.controller.brain.params, list, () => true)) return;
+    const batch = squad.lessons.get(unit.spec.botId) || [];
+    if (batch.length < 22) batch.push(...list.slice(0, 22 - batch.length));
+    squad.lessons.set(unit.spec.botId, batch);
   }
 
-  clearEncounter(out) {
-    const w = this.world;
-    this.train();
-    this.roomsCleared += 1;
-    this.setPhase('camp');
-    for (const key of ['bolts', 'strikes', 'beams', 'tells', 'waves', 'zones', 'lobs', 'arcana', 'shots']) w[key].length = 0;
-    for (const f of w.fighters.slice(0, this.vessels.length)) {
-      if (f.st === 'dead') {
-        f.st = 'free';
-        f.stT = 0;
-        f.hp = Math.ceil(f.maxHp * 0.45);
-        f.kx = f.ky = 0;
-      } else f.hp = Math.min(f.maxHp, f.hp + 56);
-      f.spirit = SPIRIT_MAX;
-      const final = !this.sideTrail && this.stage === this.mission.stages.length - 1;
-      if (final && this.mission.reward) this.drop(f.side, this.mission.reward, { x: f.x + 14, y: f.y });
-      const nearest = this.drops.filter((d) => d.side === f.side).sort((a, b) => dist(f, a) - dist(f, b))[0];
-      if (nearest) this.pending[f.side] = nearest.id;
-    }
-    out.push({ type: 'questCamp', index: this.stage });
+  takeRewards(squad) {
+    for (const unit of squad.members) this.trainUnit(squad, unit);
+    const result = { xp: squad.xp, lessons: [...squad.lessons] };
+    squad.xp = 0;
+    squad.lessons.clear();
+    return result;
   }
 
-  departCamp(out) {
-    if (this.sideTrail) {
-      this.discovered = this.mission.branch.find;
-      this.sideTrail = false;
-      this.stage += 1;
-      this.setPhase('walk');
-      return;
-    }
-    if (this.stage === this.mission.stages.length - 1) { this.finishQuest(true, out); return; }
-    if (this.mission.branch?.after === this.stage) this.setPhase('fork');
-    else { this.stage += 1; this.setPhase('walk'); }
+  visibleEvents(center, events) {
+    return events.filter((e) => {
+      const actor = this.actors[e.to ?? e.who ?? e.by];
+      const x = e.x ?? e.x1 ?? actor?.x, y = e.y ?? e.y1 ?? actor?.y;
+      return Number.isFinite(x) && nearEffect(center, VIEW_RANGE + 110, x, y);
+    });
   }
 
-  finishQuest(won, out) {
-    if (this.result) return;
-    this.train();
-    this.setPhase('end');
-    this.result = {
-      mission: this.mission.id, won, found: this.discovered, kills: this.kills, camps: this.roomsCleared,
-      xp: this.roomsCleared * 16 + this.kills * 3 + (won ? 45 : 0),
-    };
-    out.push({ type: 'questEnd' });
-  }
-
-  award(side) {
+  snapshot(squad, events = []) {
+    const w = this.world, center = squad.center;
+    const near = (x, y, r = 0) => nearEffect(center, VIEW_RANGE, x, y, r);
+    const mine = squad.members.map(({ f }) => f);
+    const fighters = [...mine, ...this.index.near(center.x, center.y, VIEW_RANGE).filter((f) => f.squad !== squad.key)];
+    const point = ({ x, y, r }) => near(x, y, r);
+    const ends = ({ x1, y1, x2, y2 }) => near(x1, y1) || near(x2, y2);
+    const snapshot = packDungeonWorld({
+      ...w, fighters, props: [],
+      bolts: w.bolts.filter(point), strikes: w.strikes.filter((s) => point(s) || near(s.x2, s.y2)),
+      tells: w.tells.filter((s) => point(s) || near(s.x2, s.y2)), waves: w.waves.filter(point), zones: w.zones.filter(point),
+      beams: w.beams.filter((b) => b.segs?.some(([x1, y1, x2, y2]) => ends({ x1, y1, x2, y2 }))),
+      lobs: w.lobs.filter((b) => near(b.x0, b.y0) || near(b.x1, b.y1)),
+      pickups: w.pickups.filter(point), hazards: w.hazards.filter(point), walls: w.walls.filter(ends),
+      shots: w.shots.filter(point), arcana: w.arcana.filter(point),
+    });
+    const ids = fighters.map((f) => f.side);
+    const metadata = fighters.filter((f) => !f.mon).map((f) => [f.side, { name: f.name, look: f.look, loadout: f.loadout }]);
     return {
-      ...this.result, items: this.earned[side], lessons: this.lessons[side],
-      dry: this.profiles[side].dry, loadout: this.vessels[side].loadout, look: this.vessels[side].look,
+      ids, metadata, snap: { ...snapshot, ri: 0, ph: 'fight' }, events: this.visibleEvents(center, events),
+      center: [round(center.x), round(center.y)], region: questRegion(center.x, center.y),
+      mine: mine.map((f) => f.side), seq: squad.seq, spawn: squad.spawnCount, kills: squad.killed, bosses: squad.bosses,
+      respawn: squad.respawnAt ? Math.max(1, Math.ceil((squad.respawnAt - w.tick) / 60)) : 0,
+      ...(squad.respawnCamp && { respawnCamp: squad.respawnCamp.id }),
+      guides: [...this.players.values()].filter((p) => p !== squad && near(p.center.x, p.center.y)).map((p) =>
+        [round(p.center.x), round(p.center.y), QUEST_RADIUS, p.display]),
     };
   }
-
-  layout() {
-    return { ...super.layout(), terrain: this.mission.terrain, mission: this.mission.id };
-  }
-
-  snapshot(withLayout = false) {
-    const snap = super.snapshot(withLayout);
-    const p = this.waypoint;
-    snap.q = {
-      stage: this.stage, x: p.x, y: p.y, objective: p.name, branch: this.sideTrail,
-      drops: this.drops, earned: this.earned, kills: this.kills, cleared: this.roomsCleared,
-      boss: p.boss || null, found: this.discovered, ready: this.canEquip,
-      loadouts: this.vessels.map((v) => [v.look, v.loadout, v.health]),
-    };
-    return snap;
-  }
-}
-
-export function applyQuestAward(quest, id, award) {
-  const p = quest.progress;
-  if (!award || p.receipts.includes(id) || !Object.hasOwn(QUEST_BY_ID, award.mission)) return null;
-  p.receipts = [...p.receipts.slice(-49), id];
-  const before = questLevel(p.xp);
-  p.xp += award.xp;
-  p.items = [...new Set([...p.items, ...award.items])];
-  p.dry = award.dry;
-  if (award.found && !p.found.includes(award.found)) p.found.push(award.found);
-  if (award.won && !p.completed.includes(award.mission)) p.completed.push(award.mission);
-  for (const batch of award.lessons) {
-    if (applyCombatLessons(quest.slot.mind.params, batch, () => true)) quest.slot.mind.combat += 1;
-  }
-  const v = quest.slot.vessel;
-  for (const [type, value] of Object.entries(award.loadout)) questEquip(v, p, `${type}:${value}`);
-  for (const [type, key] of Object.entries(QUEST_LOOK)) questEquip(v, p, `${type}:${award.look[key]}`);
-  return { before, level: questLevel(p.xp) };
 }

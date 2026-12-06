@@ -262,7 +262,7 @@ export class Arena {
 
   ensureAnims() {
     const n = this.world?.fighters.length || 0;
-    while (this.anim.length < n) this.anim.push(newAnim());
+    for (let i = 0; i < n; i++) this.anim[i] ??= newAnim();
   }
 
   // Your team is candle gold and the other team is blood, whichever side you are on.

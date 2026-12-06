@@ -72,17 +72,18 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 - There is no dodging, here or in the ring. Red marks on the floor show where a hit will land, and minds sense them as danger.
 - Fallen vessels get back up in the next room. A run is lost only when the whole party is down at once.
 
-**Quest.** Start at level 0 with a separate vessel on the Far Coast. Pick a mission on the chart, dress and equip your vessel on the right, then depart from the pier. Solo departures share a short same-mission matching window. Matched vessels fight together in one expedition while the HUD shows your own health. An invite party uses Delve's Ready flow and can select missions unlocked by every member.
+**Quest.** Explore Tidelands, a continuous online world with five connected regions. Pick up to five of your Draft vessels and launch from the Quest tab. Lantern Landing is the first departure camp. Walk into other camps to unlock them, then choose any discovered camp on the Quest chart on your next departure.
 
-- Your vessel follows the trail and fights on its own. Call strategy cards during combat and choose a path at a fork.
-- Clear encounters to teach the Quest mind, collect personal drops, and unlock more of the coast. Open **Inventory** or press **I** to switch equipment and looks between fights.
-- Quest levels, equipment, and experience are saved with the Quest vessel. Every mission clear also awards account XP. On Lantern Landing, the wreckage trail can reveal a separate mission.
+- Use **WASD** or the **arrow keys** to steer the squad circle. Vessels handle combat and regroup after a fight. Press **M** to open the world map.
+- Walk around cliffs, walls, and marsh pools to find new territory. Enemies roam in scattered groups and gather around landmarks. Nearby squads share the same enemies and can fight bosses together.
+- Monster and boss defeats award regular account XP, and vessels learn on their existing Draft minds. If the whole squad falls, it respawns at its nearest discovered camp and keeps the XP it earned.
 
 ## How it works
 
 - `public/js/sim/` is the game itself, plain JavaScript with no DOM. It covers the fixed 60 Hz fight simulation, the mind (a neural network of a chosen shape with per-card output heads and a reflex grid), scripted partners, the reward shaping and the deathmatch rules. The same files run in the page, in Web Workers and on the server.
 - Training uses evolution strategies. Experiments come in mirrored pairs and share bouts, so each comparison is fair. They are ranked per bout, and the mind is updated with Adam. The work is split across a pool of Web Workers, so it runs many times faster than real time.
 - `public/js/sim/bestiary.js` lists every dungeon, monster and boss as data built from shared attack primitives. `monsters.js` runs them (movement, attacks, projectiles, marked strikes, shockwaves, beams, pools, traps) through a hook in the fight simulation. `dungeon.js` plans and runs a whole descent. `server/delve.js` hosts parties of up to six.
+- `server/quest.js` hosts one shared Tidelands world per running server. Nearby enemies wake as players approach, and players receive updates about the part of the world around them. Run a single Quest server instance for everyone to share a world.
 - `public/js/sim/arcana.js` runs what the higher-level weapons and spells leave in the world (arrows, ring blades, witchfire, echoes, voids, totems, wells, cages, tethers) and the conditions they cause (slowed, rooted, silenced, bleeding, chained). `public/js/render/arcana-art.js` draws them.
 - `public/js/sim/field.js` holds each arena's outline (as a distance measure, so the closing ring follows the shape), its pillars and its beat traps. `public/js/sim/cloaks.js` runs the deep cloaks.
 - `public/js/render/terrain.js` paints the ground: fractal noise lit as a height field, domain-warped patches of material and Voronoi stones, flagstones and cobbles, with grass, leaves, cinders and snow sparkle stroked on top. Arenas and dungeon rooms both use it.

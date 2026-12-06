@@ -478,7 +478,7 @@ export const BOSSES = {
   },
 };
 
-// Coast creatures are Quest encounters and stay out of Delve's decks.
+// Coast creatures live in Tidelands and stay out of Delve's decks.
 const COAST_CREATURES = {
   saltcrab: {
     name: 'Saltclaw', biome: 'bog', hp: 43, r: 17, speed: 142, move: 'chase',
@@ -492,11 +492,19 @@ const COAST_CREATURES = {
       nova({ id: 'wash', range: [0, 120], count: 7, speed: 210, look: 'bubble' })],
   },
   ballastguard: {
-    name: 'Ballast Guard', biome: 'bog', hp: 185, r: 26, speed: 105, move: 'chase',
-    keep: 65, blood: '#937459', mass: 4,
-    attacks: [slam({ id: 'anchor', r: 105, dmg: 20, windup: 0.85, cd: 2.8 }),
+    name: 'Ballast Guard', title: 'Keeper of the Black Buoy', biome: 'bog', boss: true,
+    hp: 390, r: 30, speed: 115, move: 'chase', keep: 70, blood: '#937459', mass: 12, kbMul: 0.2, stunMul: 0.15,
+    phases: [
+      { at: 1, attacks: ['anchor', 'heave', 'swell'] },
+      { at: 0.6, attacks: ['anchor', 'heave', 'swell'], adds: [['saltcrab', 3]], pace: 1.13 },
+      { at: 0.3, attacks: ['anchor', 'heave', 'undertow'], adds: [['wrackwisp', 2]], pace: 1.28 },
+    ],
+    attacks: [
+      slam({ id: 'anchor', r: 105, dmg: 20, windup: 0.85, cd: 2.8 }),
       charge({ id: 'heave', dmg: 16, speed: 345, dist: 280 }),
-      wave({ id: 'swell', r: 220, dmg: 13, look: 'water' })],
+      wave({ id: 'swell', maxR: 255, dmg: 13, look: 'water' }),
+      wave({ id: 'undertow', speed: 255, maxR: 390, width: 35, repeat: 2, gap: 0.5, dmg: 13, look: 'water' }),
+    ],
   },
 };
 export const ALL = { ...MONSTERS, ...BOSSES, ...COAST_CREATURES };

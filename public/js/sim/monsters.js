@@ -50,7 +50,7 @@ export function spawnMonster(world, type, x, y, delay = 0.9, extra = {}) {
   const def = ALL[type];
   if (!def) return null;
   const p = clampToBounds(world, x, y, def.r + 6);
-  const side = world.fighters.length;
+  const side = world.allocateSide?.() ?? world.fighters.length;
   const sc = world.scale;
   const effects = world.delveEnemy;
   delay *= effects?.spawnTime ?? 1;
@@ -145,11 +145,13 @@ function victims(world, team) {
 // ---------------------------------------------------------------- monster brain
 
 function pickTarget(world, f, m) {
-  const vs = liveVessels(world);
+  const vs = world.nearby
+    ? world.nearby(f.x, f.y, m.boss ? 650 : 485).filter((v) => !v.mon && v.st !== 'dead' && !world.safeVessel?.(v))
+    : liveVessels(world);
   if (!vs.length) return null;
   const cur = world.fighters[m.target];
   m.retarget -= DT;
-  if (cur && !cur.mon && cur.st !== 'dead' && m.retarget > 0) return cur;
+  if (cur && !cur.mon && cur.st !== 'dead' && m.retarget > 0 && (!world.nearby || vs.includes(cur))) return cur;
   m.retarget = 1.6 + world.rng.next() * 1.4;
   let best = vs[0], bd = Infinity;
   for (const v of vs) {
@@ -180,7 +182,16 @@ function locomote(world, f, m, t) {
   const def = m.def;
   const speed = def.speed * m.pace * roamingSpeed(world, f);
   let dvx = 0, dvy = 0;
-  if (!t || speed <= 0) { steer(f, 0, 0); return; }
+  if (speed <= 0 || !t) {
+    const home = !t && m.home;
+    const x = home ? home.x - f.x : 0, y = home ? home.y - f.y : 0;
+    const d = Math.hypot(x, y);
+    if (d > 42) {
+      steer(f, x / d * speed * 0.5, y / d * speed * 0.5);
+      turnTo(f, Math.atan2(y, x), 3.2);
+    } else steer(f, 0, 0);
+    return;
+  }
   const dx = t.x - f.x, dy = t.y - f.y, d = Math.hypot(dx, dy) || 1;
   const ux = dx / d, uy = dy / d, px = -uy * m.orbitDir, py = ux * m.orbitDir;
   const keep = def.keep + rad(t);
@@ -229,8 +240,8 @@ function locomote(world, f, m, t) {
     default: steer(f, 0, 0); return;
   }
   // Outdoor packs stay near their encounter instead of kiting across the map.
-  if (world.encounter) {
-    const spot = world.encounter;
+  if (m.home || world.encounter) {
+    const spot = m.home || world.encounter;
     const x = spot.x - f.x, y = spot.y - f.y;
     const d = Math.hypot(x, y);
     const leash = clamp((d - spot.radius * 0.78) / (spot.radius * 0.24), 0, 2.3);
@@ -853,10 +864,10 @@ function control(world, f) {
       for (const [type, n] of next.adds || []) {
         for (let k = 0; k < Math.round(n * (world.scale.adds || 1)); k++, i++) {
           const ang = (i / 6) * TAU + world.rng.range(-0.3, 0.3);
-          const spot = world.encounter;
+          const spot = m.home || world.encounter;
           const r = spot ? spot.radius * 0.60 : R ? Math.min(R.hw, R.hh) * 0.75 : 300;
           spawnMonster(world, type, (spot?.x ?? 0) + Math.cos(ang) * r,
-            (spot?.y ?? 0) + Math.sin(ang) * r * 0.9, 1.3 + i * 0.12);
+            (spot?.y ?? 0) + Math.sin(ang) * r * 0.9, 1.3 + i * 0.12, m.home ? { home: m.home, reinforcement: f.side } : {});
         }
       }
     }
@@ -976,7 +987,7 @@ function update(world) {
     }
     const nx = b.x + Math.cos(b.ang) * b.speed * dt, ny = b.y + Math.sin(b.ang) * b.speed * dt;
     let pop = b.t >= b.life || outOfBounds(world, nx, ny, 10);
-    if (!pop && world.walls.length && wallCut(world, b.x, b.y, nx, ny) < 1) { pop = true; emit(world, { type: 'boltBlocked', x: b.x, y: b.y }); }
+    if (!pop && (world.terrain || world.walls.length) && wallCut(world, b.x, b.y, nx, ny) < 1) { pop = true; emit(world, { type: 'boltBlocked', x: b.x, y: b.y }); }
     b.x = nx; b.y = ny;
     if (!pop) {
       for (const v of world.fighters) {
@@ -1046,7 +1057,7 @@ function update(world) {
       const x1 = o.x + ax * rad(o) * 0.7, y1 = o.y + ay * rad(o) * 0.7;
       const p = clampSegment(world, x1, y1, ax, ay, b.len);
       let x2 = p.x, y2 = p.y;
-      const cut = world.walls.length ? wallCut(world, x1, y1, x2, y2) : 1;
+      const cut = world.terrain || world.walls.length ? wallCut(world, x1, y1, x2, y2) : 1;
       x2 = x1 + (x2 - x1) * cut; y2 = y1 + (y2 - y1) * cut;
       b.segs.push([x1, y1, x2, y2]);
       for (const v of victims(world, b.team)) {
