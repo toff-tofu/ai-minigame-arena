@@ -7,6 +7,15 @@ const SNAP_EVERY = 4;
 const REJOIN_MS = 25_000;
 const REWARD_MS = 20 * 60_000;
 const PACKET_BACKLOG = 128 * 1024;
+const CHAT_GAP_MS = 900;
+const CHAT_LENGTH = 140;
+const ROSTER_EVERY = 12;
+
+// Chat is plain text: no control characters, single spaces, a short line.
+export function cleanChat(text) {
+  if (typeof text !== 'string') return '';
+  return text.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202f\ufeff]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, CHAT_LENGTH);
+}
 
 export function createQuest({ send, cleanVessel, accountName = () => '', campStore, clock = () => performance.now(), pump = true, seed = QUEST_SEED }) {
   const localCamps = new Map();
@@ -48,8 +57,11 @@ export function createQuest({ send, cleanVessel, accountName = () => '', campSto
     const all = next.metadata;
     next.metadata = all.filter(([id]) => !known.has(id));
     session.known = new Set(all.map(([id]) => id));
+    // Everyone's position is only needed for the chart, so it travels about once a second.
+    const everyone = starting || session.sent++ % ROSTER_EVERY === 0 ? world.roster(session.squad) : undefined;
     send(c, {
       t: starting ? 'qStart' : 'qSnap', ...next,
+      ...(everyone && { players: everyone }),
       ...(starting && { seed, roster, instance: session.id }),
     });
   }
@@ -149,7 +161,7 @@ export function createQuest({ send, cleanVessel, accountName = () => '', campSto
       const display = (client.account && accountName(client.account)) || 'Guest';
       const squad = world.addSquad(client.questKey, vessels, display, { unlocked, start });
       if (!squad) { error(client, 'This squad could not enter Tidelands.'); return; }
-      const joined = { id: randomUUID(), key: client.questKey, squad, phase: nextPhase++ % SNAP_EVERY, client: null, deadline: null, known: new Set() };
+      const joined = { id: randomUUID(), key: client.questKey, squad, phase: nextPhase++ % SNAP_EVERY, client: null, deadline: null, known: new Set(), sent: 0, spoke: -Infinity };
       sessions.set(client.questKey, joined);
       connect(client, joined);
       return;
@@ -157,6 +169,20 @@ export function createQuest({ send, cleanVessel, accountName = () => '', campSto
 
     if (!session || session.client !== client) return;
     if (msg.t === 'qMove') world.input(session.key, msg.seq, msg.x, msg.y);
+    else if (msg.t === 'qStance') {
+      if (!world.setStance(session.key, msg.hostile) && !msg.hostile && session.squad.hostile) send(client, { t: 'qNote', text: 'Your squad is still in a feud. Blades stay raised a little longer.' });
+    } else if (msg.t === 'qRefit') {
+      const vessel = cleanVessel(msg.vessel);
+      if (!vessel?.botId || !world.refit(session.key, vessel)) { send(client, { t: 'qNote', text: 'Loadouts can only be changed inside a camp.' }); return; }
+      session.known.clear();
+      send(client, { t: 'qRefit', botId: vessel.botId, study: vessel.study });
+    } else if (msg.t === 'qChat') {
+      const text = cleanChat(msg.text), now = clock();
+      if (!text || now - session.spoke < CHAT_GAP_MS) return;
+      session.spoke = now;
+      const line = { t: 'qChat', id: session.squad.id, name: session.squad.display || 'Vessel', text };
+      for (const other of sessions.values()) if (other.client?.ws.open) send(other.client, line);
+    }
     else if (msg.t === 'qLeave') {
       remove(session, clock());
       send(client, { t: 'qExit' });

@@ -1,3 +1,6 @@
+import { QUEST_SCALE, QUEST_STRONGHOLDS } from './quest-sites.js';
+
+// Highway waypoints in the original half-size coordinates.
 const ROUTES = [
   ['sand', 105, [[-11200, 7710], [-8640, 7570], [-6800, 8210], [-4650, 9070], [-2380, 8700], [560, 7750], [1490, 8620], [3650, 8030], [6820, 7880], [9340, 8240], [11150, 7560]]],
   ['dirt', 98, [[-8640, 7570], [-7750, 6170], [-7850, 4660], [-9480, 2710], [-10180, 670], [-7900, 200], [-6490, -910], [-5510, -1880], [-4580, -3600], [-3730, -6860]]],
@@ -27,9 +30,12 @@ function road(material, width, points) {
 }
 
 export function questRoadNetwork(piers, shore) {
-  const pierCamps = [[-4650, 9070], [560, 7750], [6820, 7880]];
+  const grow = ([x, y]) => [x * QUEST_SCALE, y * QUEST_SCALE];
+  const pierCamps = [[-4650, 9070], [560, 7750], [6820, 7880]].map(grow);
   const landings = piers.map((x, i) => ['dirt', 111, [pierCamps[i], [x + 54, shore(x) - 570], [x, shore(x) - 175]]]);
-  return [...ROUTES, ...landings].map(([material, width, points]) => road(material, width, points));
+  const highways = ROUTES.map(([material, width, points]) => [material, width, points.map(grow)]);
+  const spurs = QUEST_STRONGHOLDS.map(({ spur }) => ['cobble', 104, spur]);
+  return [...highways, ...landings, ...spurs].map(([material, width, points]) => road(material, width, points));
 }
 
 // Keep only continuous road sections visible in this chunk, with space for tapered edges.

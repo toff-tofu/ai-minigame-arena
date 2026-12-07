@@ -72,17 +72,23 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 - There is no dodging, here or in the ring. Red marks on the floor show where a hit will land, and minds sense them as danger.
 - Fallen vessels get back up in the next room. A run is lost only when the whole party is down at once.
 
-**Quest.** Explore Tidelands, a continuous online world with five connected regions. Pick up to five of your Draft vessels and launch from the Quest tab. Lantern Landing is the first departure camp. Walk into other camps to unlock them, then choose any discovered camp on the Quest chart on your next departure.
+**Quest.** Explore Tidelands, a continuous online world with five connected regions, twenty-five camps and six walled strongholds. Pick up to five of your Draft vessels and launch from the Quest tab. Lantern Landing is the first departure camp. Walk into other camps to unlock them, then choose any discovered camp on the Quest chart on your next departure.
 
-- Use **WASD** or the **arrow keys** to steer the squad circle. Vessels handle combat and regroup after a fight. Press **M** to open the world map.
-- Walk around cliffs, walls, and marsh pools to find new territory. Enemies roam in scattered groups and gather around landmarks. Nearby squads share the same enemies and can fight bosses together.
-- Monster and boss defeats award regular account XP, and vessels learn on their existing Draft minds. If the whole squad falls, it respawns at its nearest discovered camp and keeps the XP it earned.
+- Use **WASD** or the **arrow keys** to steer the squad circle. The circle is only a rally point, so it passes over rocks, walls and pools. Vessels walk around them, handle combat, and regroup after a fight. One that is cut off for a few seconds is called back to the circle.
+- Press **M** for the world map. It shows every squad in the world, the active raid, strongholds and tidestones.
+- Camps are wide safe zones. Inside one, press **L** to change a vessel's weapon, spell or cloak.
+- Press **Enter** to chat with everyone in the world. What a squad says also appears above its circle.
+- Press **F** to raise blades. A squad with raised blades fights every other squad it meets, and they fight back. Blades stay raised for ten seconds after the last blow traded. Nobody can be hurt inside a camp.
+- Goals are listed in the corner with a compass bearing: break the six strongholds and their bosses, attune the twenty tidestones (each one heals the squad), finish hunts for regional monsters, and fell the five great foes at the landmarks.
+- Every few minutes the Tide Host lands at a raid ground. Squads that hold the ground through four waves and the boss share a large XP reward.
+- Monster and boss defeats award regular account XP, and vessels learn on their existing Draft minds. If the whole squad falls, it respawns at its nearest discovered camp and keeps the XP it earned. Camp discoveries are saved. Goal progress lasts for one visit to the world.
 
 ## How it works
 
 - `public/js/sim/` is the game itself, plain JavaScript with no DOM. It covers the fixed 60 Hz fight simulation, the mind (a neural network of a chosen shape with per-card output heads and a reflex grid), scripted partners, the reward shaping and the deathmatch rules. The same files run in the page, in Web Workers and on the server.
 - Training uses evolution strategies. Experiments come in mirrored pairs and share bouts, so each comparison is fair. They are ranked per bout, and the mind is updated with Adam. The work is split across a pool of Web Workers, so it runs many times faster than real time.
 - `public/js/sim/bestiary.js` lists every dungeon, monster and boss as data built from shared attack primitives. `monsters.js` runs them (movement, attacks, projectiles, marked strikes, shockwaves, beams, pools, traps) through a hook in the fight simulation. `dungeon.js` plans and runs a whole descent. `server/delve.js` hosts parties of up to six.
+- `public/js/sim/quest-sites.js` holds the strongholds, tidestones and raid grounds as data. `public/js/sim/quest.js` runs raids, hunts and squad-against-squad fights on the same fight engine.
 - `server/quest.js` hosts one shared Tidelands world per running server. Nearby enemies wake as players approach, and players receive updates about the part of the world around them. Run a single Quest server instance for everyone to share a world.
 - `public/js/sim/arcana.js` runs what the higher-level weapons and spells leave in the world (arrows, ring blades, witchfire, echoes, voids, totems, wells, cages, tethers) and the conditions they cause (slowed, rooted, silenced, bleeding, chained). `public/js/render/arcana-art.js` draws them.
 - `public/js/sim/field.js` holds each arena's outline (as a distance measure, so the closing ring follows the shape), its pillars and its beat traps. `public/js/sim/cloaks.js` runs the deep cloaks.

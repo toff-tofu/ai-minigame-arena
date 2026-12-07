@@ -7,14 +7,22 @@ import { mindController } from './brain.js';
 import { initDungeonWorld, spawnMonster, dropHeart } from './monsters.js';
 import { makeRng } from './rng.js';
 import { isWeaponKind } from './arcana.js';
-import { QUEST_HALF, QUEST_RADIUS, QUEST_SEED, QUEST_SQUAD_LIMIT, QUEST_START_CAMP, Tidelands, questCamp, questCampAt, questCampById, questCampUnlocks, questMarch, questMoveInput, questRegion } from './quest-data.js';
+import { QUEST_HALF, QUEST_LANDMARKS, QUEST_RADIUS, QUEST_REGIONS, QUEST_SEED, QUEST_SQUAD_LIMIT, QUEST_START_CAMP, Tidelands, questCamp, questCampAt, questCampById, questCampUnlocks, questMarch, questMoveInput, questRegion } from './quest-data.js';
+import { QUEST_RAID_RADIUS, QUEST_RAID_SITES, QUEST_STONE_RADIUS, QUEST_TIDESTONES } from './quest-sites.js';
+import { ALL } from './bestiary.js';
 
 const CELL = 256;
-const BIN_STRIDE = 128;
+const BIN_STRIDE = 1024;
 const WAKE_RANGE = 920;
 const SLEEP_RANGE = 1480;
 const VIEW_RANGE = 1530;
 const RESPAWN_TICKS = 210;
+// A squad that has traded blows with another squad must wait before it can sheathe.
+export const QUEST_FEUD_TICKS = 600;
+const STONE_TICKS = 150;
+export const QUEST_RAID_WAVES = 4;
+const RAID_FIRST = 1800, RAID_GAP = 9000, RAID_LIFE = 25200;
+const XP = { stone: 60, hold: 330, raid: 450, duel: 30 };
 const UNAVAILABLE = { x: 0, y: 0 };
 const limit = (n, a, b) => Math.min(b, Math.max(a, n));
 const d2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -62,11 +70,16 @@ class FieldIndex {
 }
 
 function formation(map, squad, rank, f = null) {
-  if (squad.members.length < 2) return squad.center;
+  if (squad.members.length < 2) return rally(map, squad.center);
   const angle = rank * Math.PI * 2 / squad.members.length - Math.PI / 2;
   const dist = squad.members.length === 2 ? 52 : 64;
   const pos = { x: squad.center.x + Math.cos(angle) * dist, y: squad.center.y + Math.sin(angle) * dist };
-  return map.blocked(pos.x, pos.y, f ? rad(f) : 23) ? squad.center : pos;
+  return map.blocked(pos.x, pos.y, f ? rad(f) : 23) ? rally(map, squad.center) : pos;
+}
+
+// The circle can rest on a rock or a wall. Vessels gather at the nearest open ground.
+function rally(map, center) {
+  return map.blocked(center.x, center.y, 23) ? map.place(center, 23) : center;
 }
 
 function chase(map, f, target, trail = [], speed = 1) {
@@ -123,6 +136,10 @@ export class QuestWorld {
     this.spawns = new Map();
     this.actions = {};
     this.nextSide = 1;
+    this.nextSquad = 1;
+    this.raid = null;
+    this.nextRaid = RAID_FIRST;
+    this.lastRaidSite = -1;
     const world = createWorld({ fighters: [], seed, hitstop: false });
     world.fighters = this.actors;
     world.room = { hw: QUEST_HALF, hh: QUEST_HALF };
@@ -159,7 +176,11 @@ export class QuestWorld {
       key, center: { x, y }, camps, members: [], input: UNAVAILABLE,
       lastInput: -1000, seq: -1, trail: [], respawnAt: 0, respawnCamp: null, spawnCount: 1,
       killed: 0, bosses: 0, xp: 0, lessons: new Map(), display,
+      id: this.nextSquad++, team: 0, hostile: false, feudAt: -QUEST_FEUD_TICKS,
+      stones: new Set(), slain: new Set(), hunt: null, hunts: 0, raids: 0, duels: 0,
+      stone: null, stoneT: 0, news: [],
     };
+    this.newHunt(squad);
     squad.members = specs.map((spec, rank) => ({
       spec, rank, f: null, examples: [],
       controller: mindController(spec.params.slice(), headRules(spec.rules, spec.cards || [])),
@@ -175,7 +196,7 @@ export class QuestWorld {
     if (unit.f) this.remove(unit.f.side);
     const point = this.map.place(formation(this.map, squad, unit.rank), 24);
     const side = this.world.allocateSide();
-    const f = makeFighter(side, { ...unit.spec, team: 0 }, point.x, point.y, -Math.PI / 2);
+    const f = makeFighter(side, { ...unit.spec, team: squad.team }, point.x, point.y, -Math.PI / 2);
     f.squad = squad.key;
     f.iframes = 1.1;
     f.delve = { speed: 1, calmRegen: 3.8 };
@@ -199,6 +220,8 @@ export class QuestWorld {
       for (const f of this.actors) this.remove(f.side);
       initDungeonWorld(this.world, this.world.scale);
       for (const list of [this.world.shots, this.world.arcana, this.world.walls, this.world.hazards]) list.length = 0;
+      this.raid = null;
+      this.nextRaid = this.world.tick + RAID_FIRST;
     }
     this.world.indexBodies();
   }
@@ -216,6 +239,115 @@ export class QuestWorld {
       squad.input = questMoveInput(x, y);
       squad.lastInput = this.world.tick;
     }
+  }
+
+  tell(squad, text) {
+    squad.news.push(text);
+    if (squad.news.length > 6) squad.news.shift();
+  }
+
+  newHunt(squad) {
+    const pool = [...new Set(QUEST_REGIONS[questRegion(squad.center.x, squad.center.y)].pools)].filter((type) => type !== squad.hunt?.type);
+    squad.hunt = { type: this.rng.pick(pool), have: 0, need: 5 + this.rng.int(5) };
+  }
+
+  // Raising blades puts the squad on a team of its own, so the fight engine
+  // treats every other vessel as a foe. Sheathing returns it to the common team.
+  setStance(key, hostile) {
+    const squad = this.players.get(key);
+    hostile = !!hostile;
+    if (!squad || squad.respawnAt || squad.hostile === hostile) return false;
+    if (!hostile && this.world.tick - squad.feudAt < QUEST_FEUD_TICKS) return false;
+    squad.hostile = hostile;
+    squad.team = hostile ? 100 + squad.id : 0;
+    for (const { f } of squad.members) { f.team = squad.team; f.questTarget = null; }
+    return true;
+  }
+
+  // Camps double as armouries: a resting squad may swap a vessel's gear.
+  refit(key, spec) {
+    const squad = this.players.get(key);
+    const unit = squad?.members.find((member) => member.spec.botId === spec?.botId);
+    if (!unit || squad.respawnAt || !questCamp(squad.center.x, squad.center.y)) return false;
+    unit.spec = spec;
+    unit.examples = [];
+    unit.controller = mindController(spec.params.slice(), headRules(spec.rules, spec.cards || []));
+    this.restoreUnit(squad, unit);
+    this.world.indexBodies();
+    return true;
+  }
+
+  roster(except) {
+    return [...this.players.values()].filter((p) => p !== except)
+      .map((p) => [Math.round(p.center.x), Math.round(p.center.y), p.display, p.team !== except?.team ? 1 : 0, p.id]);
+  }
+
+  attune(squad) {
+    if (squad.respawnAt) { squad.stone = null; return; }
+    const stone = QUEST_TIDESTONES.find((p) => !squad.stones.has(p.id) && d2(p, squad.center) < QUEST_STONE_RADIUS ** 2);
+    if (stone?.id !== squad.stone) { squad.stone = stone?.id ?? null; squad.stoneT = 0; }
+    if (!stone) return;
+    squad.stoneT += 15;
+    if (squad.stoneT < STONE_TICKS) return;
+    squad.stones.add(stone.id);
+    squad.stone = null;
+    squad.xp += XP.stone;
+    for (const { f } of squad.members) if (f.st !== 'dead') f.hp = f.maxHp;
+    this.tell(squad, `Tidestone attuned. ${squad.stones.size} of ${QUEST_TIDESTONES.length} · +${XP.stone} XP`);
+  }
+
+  raidSpawn(type, extra = {}) {
+    const { site, id } = this.raid;
+    const a = this.rng.range(0, Math.PI * 2), r = this.rng.range(230, QUEST_RAID_RADIUS - 110);
+    const p = this.map.place({ x: site.x + Math.cos(a) * r, y: site.y + Math.sin(a) * r }, 40);
+    return spawnMonster(this.world, type, p.x, p.y, 0.9,
+      { home: { x: site.x, y: site.y, radius: QUEST_RAID_RADIUS }, raid: id, credit: new Map(), ...extra });
+  }
+
+  // The Tide Host lands in waves. Its soldiers only take the field while a
+  // squad is there to meet them, and the last wave brings a boss.
+  updateRaid() {
+    const tick = this.world.tick;
+    if (!this.raid) {
+      if (tick < this.nextRaid) return;
+      let pick = this.rng.int(QUEST_RAID_SITES.length - 1);
+      if (pick >= this.lastRaidSite && this.lastRaidSite >= 0) pick++;
+      this.lastRaidSite = pick;
+      this.raid = { id: tick, site: QUEST_RAID_SITES[pick], wave: 0, left: 0, until: tick + RAID_LIFE, boss: null };
+      for (const squad of this.players.values()) this.tell(squad, `The Tide Host lands at ${this.raid.site.name}. Open the map to find the raid.`);
+      return;
+    }
+    const raid = this.raid, { site } = raid;
+    const present = [...this.players.values()].filter((p) => !p.respawnAt && d2(p.center, site) < (QUEST_RAID_RADIUS + 330) ** 2);
+    if (tick > raid.until && !present.length) { this.endRaid(false, []); return; }
+    if (!present.length) return;
+    if (raid.left === 0) {
+      if (raid.wave === QUEST_RAID_WAVES) { this.endRaid(true, present); return; }
+      raid.wave++;
+      const crowd = 1 + 0.45 * (present.length - 1);
+      raid.left = raid.wave === QUEST_RAID_WAVES ? 5 : Math.min(22, Math.round((4 + 2 * raid.wave) * crowd));
+      raid.boss = raid.wave === QUEST_RAID_WAVES ? QUEST_LANDMARKS.find((p) => p.region === site.region).type : null;
+    }
+    // Soldiers that went back to sleep while the field was empty return here.
+    let standing = 0, bossUp = false;
+    for (const f of this.actors) if (f.mon?.raid === raid.id && f.st !== 'dead') { standing++; bossUp ||= f.mon.boss; }
+    const pool = QUEST_REGIONS[site.region].pools;
+    if (raid.boss && !bossUp && standing < raid.left) { this.raidSpawn(raid.boss); standing++; }
+    for (; standing < raid.left; standing++) this.raidSpawn(this.rng.pick(pool));
+  }
+
+  endRaid(won, present) {
+    const { site, id } = this.raid;
+    for (const f of this.actors) if (f.mon?.raid === id) this.remove(f.side);
+    for (const squad of this.players.values()) {
+      if (!won) { this.tell(squad, `The Tide Host has withdrawn from ${site.name}.`); continue; }
+      if (!present.includes(squad)) { this.tell(squad, `The raid at ${site.name} was broken.`); continue; }
+      squad.raids++;
+      squad.xp += XP.raid;
+      this.tell(squad, `Raid broken at ${site.name}. +${XP.raid} XP`);
+    }
+    this.raid = null;
+    this.nextRaid = this.world.tick + RAID_GAP;
   }
 
   refreshSpawns() {
@@ -259,7 +391,8 @@ export class QuestWorld {
     const spread = d2(f, squad.center), rally = moving && spread > 145 ** 2;
     let foe = null, best = (moving ? 185 : 310) ** 2;
     if (!rally && !world.safeVessel(f) && spread < 415 ** 2) for (const target of this.index.near(f.x, f.y, 320)) {
-      if (!target.mon || target.st === 'dead' || target.hidden || d2(target, squad.center) > 410 ** 2) continue;
+      if (target.team === f.team || target.st === 'dead' || target.hidden || d2(target, squad.center) > 410 ** 2) continue;
+      if (!target.mon && world.safeVessel(target)) continue;
       const distance = d2(f, target);
       if (distance >= best || this.map.cut(f.x, f.y, target.x, target.y) < 1) continue;
       best = distance;
@@ -268,8 +401,20 @@ export class QuestWorld {
     if (!foe) {
       f.questTarget = null;
       f.delve.speed = 1.28 / Math.max(0.58, f.weapon.moveMul);
-      return chase(this.map, f, formation(this.map, squad, rank, f), squad.trail);
+      const post = formation(this.map, squad, rank, f);
+      // The circle ignores terrain, so a vessel can be left behind a wall or a
+      // pool. One that stays cut off for a few seconds is called to the circle.
+      const cutOff = d2(f, post) > 250 ** 2 && this.map.cut(f.x, f.y, post.x, post.y, rad(f)) < 1;
+      unit.lost = cutOff ? (unit.lost || 0) + 5 : 0;
+      if (unit.lost >= 170 || d2(f, post) > 1500 ** 2) {
+        const spot = this.map.place(post, rad(f) + 1);
+        Object.assign(f, { x: spot.x, y: spot.y, vx: 0, vy: 0, kx: 0, ky: 0 });
+        unit.lost = 0;
+        return {};
+      }
+      return chase(this.map, f, post, squad.trail);
     }
+    unit.lost = 0;
     f.questTarget = foe.side;
     f.delve.speed = 1;
     if ((world.tick + f.side) % 90 < 5) {
@@ -289,7 +434,7 @@ export class QuestWorld {
     const spellRange = f.spell.range || f.spell.length || reach * 1.45;
     const spell = spellKind(f.loadout.spell);
     const shouldCast = spell === 'mend' ? f.hp < f.maxHp * 0.60
-      : off < 0.67 && distance < spellRange && (learned.cast || (foe.mon.boss && distance > reach + 36));
+      : off < 0.67 && distance < spellRange && (learned.cast || (foe.mon?.boss && distance > reach + 36));
     const action = {
       ...learned,
       aimAt: aim + limit(angleDiff(learned.aimAt ?? aim, aim), -0.56, 0.56) * blend,
@@ -306,7 +451,11 @@ export class QuestWorld {
   tick() {
     const w = this.world;
     if (!this.players.size) return [];
-    if (w.tick % 15 === 0) this.refreshSpawns();
+    if (w.tick % 15 === 0) {
+      this.refreshSpawns();
+      this.updateRaid();
+      for (const squad of this.players.values()) this.attune(squad);
+    }
     w.indexBodies();
     for (const squad of this.players.values()) {
       if (squad.respawnAt) {
@@ -333,7 +482,7 @@ export class QuestWorld {
       }
       for (const unit of squad.members) {
         const f = unit.f;
-        if (f.st === 'dead' && f.stT > 8 && !this.index.near(squad.center.x, squad.center.y, 280).some((o) => o.mon && o.st !== 'dead')) {
+        if (f.st === 'dead' && f.stT > 8 && !this.index.near(squad.center.x, squad.center.y, 280).some((o) => o.team !== squad.team && o.st !== 'dead')) {
           this.restoreUnit(squad, unit);
           unit.f.hp *= 0.56;
         }
@@ -349,6 +498,10 @@ export class QuestWorld {
         squad.respawnAt = w.tick + RESPAWN_TICKS;
         squad.respawnCamp = this.nearestUnlockedCamp(squad);
         squad.input = UNAVAILABLE;
+        // A fallen squad wakes with its blades sheathed.
+        squad.hostile = false;
+        squad.team = 0;
+        squad.feudAt = -QUEST_FEUD_TICKS;
         continue;
       }
       if (squad.walked) {
@@ -370,6 +523,8 @@ export class QuestWorld {
       if (e.type === 'hit') {
         const target = this.actors[e.to], source = this.actors[e.by];
         const squad = source && this.players.get(source.squad);
+        const other = target && !target.mon && this.players.get(target.squad);
+        if (squad && other && other.team !== squad.team) squad.feudAt = other.feudAt = this.world.tick;
         if (!target?.mon || !squad) continue;
         (target.mon.credit ??= new Map()).set(squad.key, this.world.tick);
         const member = squad.members.find((unit) => unit.f === source);
@@ -384,7 +539,20 @@ export class QuestWorld {
         }
       } else if (e.type === 'ko') {
         const f = this.actors[e.who], m = f?.mon;
+        if (f && !m) {
+          const victor = this.players.get(this.actors[e.by]?.squad), fallen = this.players.get(f.squad);
+          if (!victor || !fallen || victor === fallen) continue;
+          victor.duels++;
+          victor.xp += XP.duel;
+          this.tell(victor, `Your squad felled ${f.name} of ${fallen.display || 'another squad'}. +${XP.duel} XP`);
+          this.tell(fallen, `${f.name} was felled by ${victor.display || 'another squad'}.`);
+          continue;
+        }
         if (!m) continue;
+        if (this.raid && m.raid === this.raid.id) {
+          this.raid.left = Math.max(0, this.raid.left - 1);
+          if (m.boss) this.raid.boss = null;
+        }
         const boss = m.boss || m.point?.boss;
         const record = m.point && this.spawns.get(m.point.key);
         if (record?.side === f.side) {
@@ -398,6 +566,18 @@ export class QuestWorld {
           squad.killed++;
           if (boss) squad.bosses++;
           squad.xp += boss ? 170 : 7 + Math.min(10, Math.ceil(f.maxHp / 12));
+          if (m.point?.boss && !squad.slain.has(m.point.hold || m.point.name)) {
+            squad.slain.add(m.point.hold || m.point.name);
+            if (m.point.hold) squad.xp += XP.hold;
+            this.tell(squad, m.point.hold ? `${m.point.name} is broken. +${170 + XP.hold} XP` : `${f.name} falls at ${m.point.name}.`);
+          }
+          if (m.type === squad.hunt.type && ++squad.hunt.have >= squad.hunt.need) {
+            const prize = 40 + squad.hunt.need * 8;
+            squad.xp += prize;
+            squad.hunts++;
+            this.tell(squad, `Hunt complete: ${ALL[m.type].name}. +${prize} XP`);
+            this.newHunt(squad);
+          }
           for (const unit of squad.members) this.trainUnit(squad, unit);
         }
         if (boss || this.rng.chance(0.23)) dropHeart(this.world, f.x, f.y);
@@ -448,6 +628,7 @@ export class QuestWorld {
     });
     const ids = fighters.map((f) => f.side);
     const metadata = fighters.filter((f) => !f.mon).map((f) => [f.side, { name: f.name, look: f.look, loadout: f.loadout }]);
+    const raid = this.raid;
     return {
       ids, metadata, snap: { ...snapshot, ri: 0, ph: 'fight' }, events: this.visibleEvents(center, events),
       center: [round(center.x), round(center.y)], region: questRegion(center.x, center.y),
@@ -455,7 +636,18 @@ export class QuestWorld {
       respawn: squad.respawnAt ? Math.max(1, Math.ceil((squad.respawnAt - w.tick) / 60)) : 0,
       ...(squad.respawnCamp && { respawnCamp: squad.respawnCamp.id }),
       guides: [...this.players.values()].filter((p) => p !== squad && near(p.center.x, p.center.y)).map((p) =>
-        [round(p.center.x), round(p.center.y), QUEST_RADIUS, p.display]),
+        [round(p.center.x), round(p.center.y), QUEST_RADIUS, p.display, p.id, p.team !== squad.team ? 1 : 0]),
+      id: squad.id, hostile: squad.hostile ? 1 : 0,
+      feud: Math.max(0, Math.ceil((squad.feudAt + QUEST_FEUD_TICKS - w.tick) / 60)),
+      foes: fighters.filter((f) => !f.mon && f.team !== squad.team).map((f) => f.side),
+      camp: questCampAt(center.x, center.y)?.id ?? null,
+      goals: {
+        stones: [...squad.stones], slain: [...squad.slain], hunt: [squad.hunt.type, squad.hunt.have, squad.hunt.need],
+        hunts: squad.hunts, raids: squad.raids, duels: squad.duels,
+        ...(squad.stone !== null && { attune: [squad.stone, round(squad.stoneT / STONE_TICKS)] }),
+      },
+      ...(raid && { raid: [raid.site.id, raid.wave, raid.left, Math.max(0, Math.ceil((raid.until - w.tick) / 60))] }),
+      news: squad.news.splice(0),
     };
   }
 }

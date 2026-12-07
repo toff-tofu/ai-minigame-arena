@@ -7,6 +7,7 @@ import { createQuestPropCache, drawQuestPropLife } from './quest-props.js';
 import { makeRng } from '../sim/rng.js';
 import { QUEST_HALF, QUEST_LANDMARKS, QUEST_RADIUS, QUEST_REGIONS, QUEST_TILE, questRegion, questShore, questWater } from '../sim/quest-data.js';
 import { questPropDepth, questPropWidth } from '../sim/quest-scenery.js';
+import { HOLD_HALF_H, HOLD_HALF_W, QUEST_RAID_RADIUS, QUEST_RAID_SITES, QUEST_SCALE, QUEST_STONE_RADIUS, QUEST_STRONGHOLDS, QUEST_TIDESTONES } from '../sim/quest-sites.js';
 
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 const CACHE_BYTES = 118 * 1024 * 1024;
@@ -21,7 +22,11 @@ export class QuestArena extends DungeonArena {
     this.water = [];
     this.propSprite = createQuestPropCache(this.dpr);
     this.scene = { props: [], theme: THEMES.bog, outdoors: true };
+    this.quest = { id: 0, stones: new Set(), attune: null, raid: null, hostile: false };
+    this.bubbles = new Map();
   }
+
+  say(id, text) { this.bubbles.set(id, { text, until: this.time + 6.5 }); }
 
   setTerrain(map) {
     if (this.map?.seed === map.seed) return;
@@ -124,16 +129,80 @@ export class QuestArena extends DungeonArena {
       ctx.strokeStyle = alpha(color, 0.28);
       ctx.beginPath(); ctx.arc(x, y, radius - 7, 0, TAU); ctx.stroke();
     };
-    for (const [x, y, radius] of this.guides) show(x, y, '#a6a8ba', radius);
+    const q = this.quest, c = this.cam;
+    const seen = (p, r) => Math.abs(p.x - c.x) < this.W / c.zoom + r && Math.abs(p.y - c.y) < this.H / c.zoom + r;
+    for (const stone of QUEST_TIDESTONES) {
+      if (!seen(stone, 200)) continue;
+      const lit = q.stones.has(stone.id), pulse = 0.5 + 0.5 * Math.sin(this.time * 2.1 + stone.id);
+      show(stone.x, stone.y, lit ? '#9fe6d2' : '#e6d6a4', QUEST_STONE_RADIUS);
+      ctx.fillStyle = alpha(lit ? '#8fe0cc' : '#f0dc9c', lit ? 0.10 + pulse * 0.07 : 0.03 + pulse * 0.05);
+      ctx.beginPath(); ctx.arc(stone.x, stone.y, 62 + pulse * 9, 0, TAU); ctx.fill();
+      if (q.attune?.[0] === stone.id) {
+        ctx.strokeStyle = '#f6ecc4';
+        ctx.lineWidth = 7;
+        ctx.beginPath(); ctx.arc(stone.x, stone.y, QUEST_STONE_RADIUS - 16, -TAU / 4, -TAU / 4 + TAU * q.attune[1]); ctx.stroke();
+      }
+    }
+    const raid = q.raid && QUEST_RAID_SITES[q.raid[0]];
+    if (raid && seen(raid, QUEST_RAID_RADIUS)) {
+      const beat = 0.5 + 0.5 * Math.sin(this.time * 3.3);
+      show(raid.x, raid.y, '#e0606c', QUEST_RAID_RADIUS);
+      ctx.strokeStyle = alpha('#f08a8a', 0.20 + beat * 0.30);
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(raid.x, raid.y, QUEST_RAID_RADIUS - 26 - beat * 16, 0, TAU); ctx.stroke();
+    }
+    for (const [x, y, radius, , , foe] of this.guides) show(x, y, foe ? '#e8707c' : '#a6a8ba', radius);
     if (this.guide) {
       const { x, y } = this.guide;
-      show(x, y, '#c2e9bb', QUEST_RADIUS);
+      show(x, y, q.hostile ? '#f0a070' : '#c2e9bb', QUEST_RADIUS);
       ctx.fillStyle = '#d0ecb9a6';
       ctx.beginPath(); ctx.arc(x, y, 4.5, 0, TAU); ctx.fill();
     }
   }
 
+  // Speech sits above the squad that said it, in screen space.
+  drawBubbles(ctx) {
+    const circles = this.guides.map(([x, y, , , id]) => [x, y, id]);
+    if (this.guide) circles.push([this.guide.x, this.guide.y, this.quest.id]);
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.lineJoin = 'round';
+    ctx.font = '600 14px "Alegreya Sans", system-ui, sans-serif';
+    for (const [x, y, id] of circles) {
+      const bubble = this.bubbles.get(id);
+      if (!bubble) continue;
+      const left = bubble.until - this.time;
+      if (left <= 0) { this.bubbles.delete(id); continue; }
+      const [sx, bottom] = this.project(x, y, 150);
+      if (sx < -200 || sx > this.W + 200 || bottom < 0 || bottom > this.H + 120) continue;
+      const rows = [''];
+      for (const word of bubble.text.split(' ')) {
+        const next = rows.at(-1) ? `${rows.at(-1)} ${word}` : word;
+        if (ctx.measureText(next).width > 220 && rows.at(-1)) rows.push(word);
+        else rows[rows.length - 1] = next;
+      }
+      const width = Math.min(250, Math.max(...rows.map((row) => ctx.measureText(row).width))) + 22;
+      const height = rows.length * 17 + 13;
+      ctx.globalAlpha = clamp(left / 0.6, 0, 1);
+      ctx.fillStyle = '#f1e7c9';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(sx - width / 2, bottom - height, width, height, 9);
+      ctx.fill(); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(sx - 7, bottom - 1); ctx.lineTo(sx, bottom + 9); ctx.lineTo(sx + 7, bottom - 1);
+      ctx.fill(); ctx.stroke();
+      ctx.fillRect(sx - 6, bottom - 3, 12, 3);
+      ctx.fillStyle = '#231a26';
+      rows.forEach((row, i) => ctx.fillText(row, sx, bottom - height + 19 + i * 17, 250));
+    }
+    ctx.restore();
+  }
+
   drawSquadNames(ctx) {
+    this.drawBubbles(ctx);
     if (!this.guides.length) return;
     ctx.save();
     ctx.font = '700 14px "Alegreya Sans", system-ui, sans-serif';
@@ -144,8 +213,9 @@ export class QuestArena extends DungeonArena {
     ctx.lineWidth = 3.5;
     ctx.fillStyle = BONE;
     const placed = [];
-    for (const [x, y, radius, name] of this.guides) {
+    for (const [x, y, radius, name, , foe] of this.guides) {
       if (!name) continue;
+      ctx.fillStyle = foe ? '#f2a0a8' : BONE;
       const [sx, foot] = this.project(x, y + radius, 0);
       let sy = foot + 5;
       if (sx < -90 || sx > this.W + 90 || sy < -18 || sy > this.H) continue;
@@ -169,7 +239,7 @@ export class QuestArena extends DungeonArena {
       return;
     }
     const cliff = b.kind === 'cliff';
-    const h = cliff ? 103 : 53, n = Math.ceil(b.w / (cliff ? 83 : 63));
+    const h = b.high ? b.high * (cliff ? 1.25 : 1) : cliff ? 103 : 53, n = Math.ceil(b.w / (cliff ? 83 : 63));
     const left = b.x - b.w / 2, front = b.y + b.h / 2, back = b.y - b.h / 2;
     const s = style(1.35, false);
     const paintCol = (i) => cliff ? (i % 2 ? '#736b60' : '#82796c') : (i % 2 ? '#686c64' : '#76776b');
@@ -246,7 +316,7 @@ export function drawQuestChart(canvas) {
   const X = (x) => (x + edge) * w / (edge * 2);
   const Y = (y) => (y + edge) * h / (edge * 2);
   g.fillStyle = '#253f46'; g.fillRect(0, 0, w, h);
-  const cell = 208;
+  const K = QUEST_SCALE, cell = 208 * K;
   for (let y = -edge; y < edge; y += cell) for (let x = -edge; x < edge; x += cell) {
     if (y > questShore(x)) continue;
     const col = QUEST_REGIONS[questRegion(x, y)].color;
@@ -257,7 +327,7 @@ export function drawQuestChart(canvas) {
     g.strokeStyle = band === 0 ? '#d0b47e9d' : '#a3bdad45';
     g.lineWidth = band === 0 ? 2.8 : 1;
     g.beginPath();
-    for (let x = -edge; x <= edge; x += 129) g.lineTo(X(x), Y(questShore(x) + band * 186 + Math.sin(x / 217) * 31));
+    for (let x = -edge; x <= edge; x += 129 * K) g.lineTo(X(x), Y(questShore(x) + band * 186 * K + Math.sin(x / 217 / K) * 31 * K));
     g.stroke();
   }
   for (let i = 0; i < 1370; i++) {
@@ -266,11 +336,26 @@ export function drawQuestChart(canvas) {
     g.fillRect(X(x), Y(y), rng.range(1.2, y > questShore(x) ? 12 : 4), rng.range(1, 2.4));
   }
   for (let i = 0; i < 60; i++) {
-    const x = rng.range(-edge, edge), y = rng.range(-edge, 7100);
+    const x = rng.range(-edge, edge), y = rng.range(-edge, 7100 * K);
     if (i % 3 === 0 && questRegion(x, y) === 'marsh') continue;
     const sx = X(x), sy = Y(y), n = rng.range(4, questRegion(x, y) === 'chalk' ? 22 : 15);
     flat(g, poly([[sx - n, sy], [sx - n * 0.1, sy - n * 1.3], [sx + n, sy + n * 0.1]]),
       questRegion(x, y) === 'chalk' ? '#a79783' : '#435b4c', style(1.2, false), 1.2);
+  }
+  for (const { x, y } of QUEST_RAID_SITES) {
+    g.strokeStyle = '#d9838ab8'; g.lineWidth = 1.4;
+    g.setLineDash([3, 3]);
+    g.beginPath(); g.arc(X(x), Y(y), 9, 0, TAU); g.stroke();
+    g.setLineDash([]);
+  }
+  for (const { x, y } of QUEST_TIDESTONES) {
+    g.fillStyle = '#bfe9dccc';
+    g.beginPath(); g.arc(X(x), Y(y), 2.6, 0, TAU); g.fill();
+  }
+  for (const { x, y } of QUEST_STRONGHOLDS) {
+    const a = X(x), b = Y(y), rw = Math.max(9, HOLD_HALF_W * w / (edge * 2)), rh = Math.max(7, HOLD_HALF_H * h / (edge * 2));
+    flat(g, poly([[a - rw, b - rh], [a + rw, b - rh], [a + rw, b + rh], [a - rw, b + rh]]), '#5b4a52', style(1.4, false), 1.2);
+    flat(g, poly([[a - rw * 0.45, b - rh * 0.6], [a + rw * 0.45, b - rh * 0.6], [a + rw * 0.45, b + rh * 0.3], [a - rw * 0.45, b + rh * 0.3]]), '#d98f6c', style(1.1, false), 1);
   }
   for (const { x, y } of QUEST_LANDMARKS) {
     const a = X(x), b = Y(y);

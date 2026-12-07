@@ -1,6 +1,9 @@
 import { createWorld } from '../sim/sim.js';
 import { initDungeonWorld } from '../sim/monsters.js';
-import { QUEST_CAMPS, QUEST_HALF, QUEST_LANDMARKS, QUEST_REGIONS, QUEST_SEED, QUEST_SQUAD_LIMIT, QUEST_START_CAMP, Tidelands, questCampById, questCampUnlocks, questMarch, questMoveInput } from '../sim/quest-data.js';
+import { QUEST_CAMPS, QUEST_HALF, QUEST_LANDMARKS, QUEST_PIERS, QUEST_REGIONS, QUEST_SEED, QUEST_SQUAD_LIMIT, QUEST_START_CAMP, Tidelands, questCampById, questCampUnlocks, questMarch, questMoveInput, questShore } from '../sim/quest-data.js';
+import { QUEST_RAID_SITES, QUEST_STRONGHOLDS, QUEST_TIDESTONES } from '../sim/quest-sites.js';
+import { QUEST_RAID_WAVES } from '../sim/quest.js';
+import { CLOAKS, SPELLS, WEAPONS } from '../sim/constants.js';
 import { dungeonView } from '../sim/dungeon.js';
 import { ALL } from '../sim/bestiary.js';
 import { captureCombatContext, CombatRoster, restoreCombatContext } from '../store.js';
@@ -22,6 +25,25 @@ function setText(selector, text) {
 }
 
 const chartPercent = (n) => (n + QUEST_HALF) / (QUEST_HALF * 2) * 100;
+const ARROWS = ['→', '↘', '↓', '↙', '←', '↖', '↑', '↗'];
+const GEAR = [['weapon', WEAPONS], ['spell', SPELLS], ['cloak', CLOAKS]];
+const CHAT_LINES = 9;
+
+// A compass arrow and a rough distance from one point to another.
+function bearing(from, to) {
+  const dx = to.x - from.x, dy = to.y - from.y, d = Math.hypot(dx, dy);
+  if (d < 260) return 'here';
+  return `${ARROWS[(Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) + 8) % 8]} ${(d / 1000).toFixed(1)}k`;
+}
+
+function nearest(from, sites) {
+  let best = null, shortest = Infinity;
+  for (const site of sites) {
+    const d = (site.x - from.x) ** 2 + (site.y - from.y) ** 2;
+    if (d < shortest) { best = site; shortest = d; }
+  }
+  return best;
+}
 
 function readClientKey() {
   const key = 'skirry.quest.guest';
@@ -52,7 +74,15 @@ function chart(canvas, markers, onCamp) {
     positionMarker(marker, boss.x, boss.y);
     markers.append(marker);
   }
-  return new Map(QUEST_CAMPS.map((camp) => {
+  const pin = (cls, site, label) => {
+    const marker = el('span', { class: cls, title: label }, label && cls === 'quest-hold-pin' ? el('b', { text: label }) : null);
+    positionMarker(marker, site.x, site.y);
+    markers.append(marker);
+    return [site.id, marker];
+  };
+  const holds = new Map(QUEST_STRONGHOLDS.map((hold) => pin('quest-hold-pin', hold, hold.name)));
+  const stones = new Map(QUEST_TIDESTONES.map((stone) => pin('quest-stone-pin', stone, 'Tidestone')));
+  const camps = new Map(QUEST_CAMPS.map((camp) => {
     const marker = onCamp
       ? el('button', { class: 'quest-camp-pin', type: 'button', onclick: () => onCamp(camp.id) })
       : el('span', { class: 'quest-camp-pin', role: 'img' });
@@ -60,6 +90,7 @@ function chart(canvas, markers, onCamp) {
     markers.append(marker);
     return [camp.id, marker];
   }));
+  return { camps, holds, stones };
 }
 
 export class QuestScreen {
@@ -87,8 +118,27 @@ export class QuestScreen {
 
     drawSealTicks($('#qt-seal-ticks'));
     this.campSelect = $('#qt-camp-select');
-    this.lobbyCampPins = chart($('#qt-chart'), $('#qt-chart-labels'), (id) => this.selectCamp(id));
-    this.liveCampPins = chart($('#qt-live-chart'), $('#qt-live-labels'));
+    this.lobbyCampPins = chart($('#qt-chart'), $('#qt-chart-labels'), (id) => this.selectCamp(id)).camps;
+    this.livePins = chart($('#qt-live-chart'), $('#qt-live-labels'));
+    this.liveCampPins = this.livePins.camps;
+    this.players = [];
+    this.squadIds = [];
+    this.loadoutDialog = $('#qt-loadout');
+    this.chatInput = $('#qt-chat-input');
+    $('#qt-stance').addEventListener('click', () => this.toggleStance());
+    $('#qt-open-loadout').addEventListener('click', () => this.showLoadout());
+    this.loadoutDialog.addEventListener('close', () => this.arena.canvas.focus({ preventScroll: true }));
+    $('#qt-chat-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      const text = this.chatInput.value.trim();
+      if (text) this.send({ t: 'qChat', text });
+      this.chatInput.value = '';
+      this.arena.canvas.focus({ preventScroll: true });
+    });
+    this.chatInput.addEventListener('focus', () => this.stop());
+    this.chatInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') { this.chatInput.value = ''; this.arena.canvas.focus({ preventScroll: true }); }
+    });
     this.campSelect.addEventListener('change', () => this.selectCamp(this.campSelect.value));
     $('#qt-go').addEventListener('click', () => this.join());
     $('#qt-leave').addEventListener('click', () => this.returnToPier());
@@ -171,7 +221,7 @@ export class QuestScreen {
 
   preview() {
     if (this.alive || this.arena.guide) return;
-    this.arena.guide = { x: 510, y: 10210 };
+    this.arena.guide = { x: QUEST_PIERS[1] - 2, y: questShore(QUEST_PIERS[1]) + 60 };
     const world = createWorld({ fighters: [] });
     world.room = LAYOUT;
     world.borderR = QUEST_HALF * 2;
@@ -267,19 +317,92 @@ export class QuestScreen {
     if (!this.alive || this.mapDialog.open) return;
     this.stop();
     if (this.guide) positionMarker($('#qt-you-are-here'), this.guide.x, this.guide.y);
+    this.paintPlayers();
     this.mapDialog.showModal();
+  }
+
+  // Other squads and the raid, redrawn on the open chart about once a second.
+  paintPlayers() {
+    const pins = this.players.map(([x, y, name, foe]) => {
+      const marker = el('span', { class: 'quest-squad-pin', 'data-foe': String(foe), title: name }, el('b', { text: name }));
+      positionMarker(marker, x, y);
+      return marker;
+    });
+    const site = this.raid && QUEST_RAID_SITES[this.raid[0]];
+    if (site) {
+      const marker = el('span', { class: 'quest-raid-pin', title: `Raid at ${site.name}` }, el('b', { text: `Raid · ${site.name}` }));
+      positionMarker(marker, site.x, site.y);
+      pins.push(marker);
+    }
+    $('#qt-live-pins').replaceChildren(...pins);
+  }
+
+  toggleStance() {
+    if (!this.alive || this.respawn) return;
+    this.send({ t: 'qStance', hostile: !this.hostile });
+  }
+
+  showLoadout() {
+    if (!this.alive || this.loadoutDialog.open) return;
+    if (!this.camp) { toast('Loadouts can only be changed inside a camp.'); return; }
+    this.stop();
+    const slots = this.squadIds.map((id) => this.app.state.slots.find((slot) => slot.vessel.id === id)).filter(Boolean);
+    $('#qt-loadout-list').replaceChildren(...slots.map((slot) => {
+      const { vessel } = slot;
+      const face = el('span', { class: 'hud-portrait' }, portrait(vessel.look, vessel.loadout, 44, 44, { scale: 0.66, feet: -5, weapon: false }));
+      const picks = GEAR.map(([key, table]) => {
+        const options = Object.entries(table).filter(([id, def]) => !def.hidden && (this.app.unlocked(key, id) || vessel.loadout[key] === id));
+        const select = el('select', { 'aria-label': `${vessel.name} ${key}` },
+          options.map(([id, def]) => el('option', { value: id, text: def.name.replace(/ cloak$/, '') })));
+        select.value = vessel.loadout[key];
+        select.addEventListener('change', () => this.refit(slot, key, select.value));
+        return el('label', { class: 'field' }, el('span', { text: key[0].toUpperCase() + key.slice(1) }), select);
+      });
+      return el('div', { class: 'quest-armory-row' }, face, el('b', { text: vessel.name }), picks);
+    }));
+    this.loadoutDialog.showModal();
+  }
+
+  refit(slot, key, value) {
+    if (!this.camp || !this.alive) return;
+    slot.vessel.loadout[key] = value;
+    this.app.save(true);
+    this.app.refreshChip?.();
+    const spec = this.roster.prepare(slot);
+    this.contexts.set(spec.id, this.roster.get(spec.study));
+    this.send({ t: 'qRefit', vessel: spec });
+    this.checkpoint();
+  }
+
+  say(name, text, cls = '') {
+    const log = $('#qt-chat-log');
+    log.append(el('li', { class: cls }, name ? el('b', { text: name }) : null, text));
+    while (log.children.length > CHAT_LINES) log.firstChild.remove();
   }
 
   key(event, pressed) {
     if (!this.alive || !this.active) return;
     if (pressed && (event.metaKey || event.ctrlKey || event.altKey || event.target?.matches?.('input, textarea, select, [contenteditable]'))) return;
-    if (pressed && event.code === 'KeyM' && !event.repeat) {
+    if (pressed && event.code === 'KeyM' && !event.repeat && !this.loadoutDialog.open) {
       event.preventDefault();
       if (this.mapDialog.open) this.mapDialog.close();
       else this.showMap();
       return;
     }
-    if (!MOVE_KEYS[event.code] || this.mapDialog.open) return;
+    if (pressed && event.code === 'KeyL' && !event.repeat && !this.mapDialog.open) {
+      event.preventDefault();
+      if (this.loadoutDialog.open) this.loadoutDialog.close();
+      else this.showLoadout();
+      return;
+    }
+    const modal = this.mapDialog.open || this.loadoutDialog.open;
+    if (pressed && !event.repeat && !modal && (event.code === 'KeyF' || event.code === 'Enter')) {
+      event.preventDefault();
+      if (event.code === 'KeyF') this.toggleStance();
+      else this.chatInput.focus({ preventScroll: true });
+      return;
+    }
+    if (!MOVE_KEYS[event.code] || modal) return;
     event.preventDefault();
     if (pressed) this.pressed.add(event.code);
     else this.pressed.delete(event.code);
@@ -319,6 +442,17 @@ export class QuestScreen {
         if (camp && this.active) toast(`Discovered ${camp.name}`);
         break;
       }
+      case 'qChat':
+        if (!this.alive) break;
+        this.say(msg.name, msg.text, msg.id === this.arena.quest.id ? 'mine' : '');
+        this.arena.say(msg.id, msg.text);
+        break;
+      case 'qNote':
+        toast(msg.text);
+        break;
+      case 'qRefit':
+        toast('Loadout changed.');
+        break;
       case 'qStart':
         if (!this.active) { this.send({ t: 'qLeave' }); return; }
         this.pending = false;
@@ -331,6 +465,9 @@ export class QuestScreen {
         this.map = new Tidelands(msg.seed ?? QUEST_SEED);
         this.arena.setTerrain(this.map);
         this.entities.clear();
+        this.squadIds = msg.roster.map(({ botId }) => botId);
+        this.goalKey = '';
+        $('#qt-chat-log').replaceChildren();
         for (const { study, botId } of msg.roster) {
           if (!this.contexts.has(botId) && this.roster.get(study)) this.contexts.set(botId, this.roster.get(study));
         }
@@ -380,8 +517,11 @@ export class QuestScreen {
     this.arena.anim = respawn ? [] : msg.ids.map((id) => oldAnim[previous.get(id)]);
     this.remapEffects(msg.snap, index);
     this.view = dungeonView(msg.snap, vessels, LAYOUT, this.view);
+    // Vessels of a squad at odds with yours are drawn as the other side.
+    const foes = new Set(msg.foes);
     this.targets = this.view.fighters.map((f, i) => {
       f.side = i;
+      if (!f.mon) f.team = foes.has(msg.ids[i]) ? 2 : 0;
       const target = { x: f.x, y: f.y, aim: f.aim };
       const old = from.get(msg.ids[i]);
       if (!respawn && old && Math.hypot(f.x - old.x, f.y - old.y) < 185) Object.assign(f, old);
@@ -399,6 +539,17 @@ export class QuestScreen {
     }
     this.spawn = msg.spawn;
     this.respawn = msg.respawn;
+    this.hostile = !!msg.hostile;
+    this.raid = msg.raid || null;
+    if (this.camp && !msg.camp && this.loadoutDialog.open) this.loadoutDialog.close();
+    this.camp = msg.camp;
+    Object.assign(this.arena.quest, { id: msg.id, stones: new Set(msg.goals.stones), attune: msg.goals.attune || null, raid: this.raid, hostile: this.hostile });
+    if (msg.players) {
+      this.players = msg.players;
+      if (this.mapDialog.open) this.paintPlayers();
+    }
+    for (const line of msg.news) this.say('', line, 'news');
+    if (msg.news.length && this.active) toast(msg.news.at(-1), 4200);
     this.arena.opts.mine = index.get(msg.mine[0]) ?? 0;
     this.paintHud(msg, index);
     const events = msg.events.flatMap((e) => {
@@ -429,6 +580,7 @@ export class QuestScreen {
     setText('#qt-region-status', msg.respawn && camp ? `Respawning at ${camp.name} in ${msg.respawn}…` : '');
     setText('#qt-kills', `${msg.kills} defeated${msg.bosses ? ` · ${msg.bosses} ${msg.bosses === 1 ? 'boss' : 'bosses'}` : ''}`);
     this.paintXP();
+    this.paintGoals(msg);
     const host = $('#qt-health');
     if (msg.mine.some((id) => !this.healthRows.has(id)) || msg.mine.length !== this.healthRows.size) {
       this.healthRows.clear();
@@ -464,10 +616,45 @@ export class QuestScreen {
     }
   }
 
+  paintGoals(msg) {
+    const { goals, raid } = msg, here = this.guide;
+    setText('#qt-stance-label', this.hostile ? (msg.feud ? `Blades raised · ${msg.feud}s` : 'Blades raised') : 'Blades sheathed');
+    $('#qt-stance').setAttribute('aria-pressed', String(this.hostile));
+    $('#qt-open-loadout').disabled = !msg.camp;
+    const rows = [];
+    if (raid) {
+      const site = QUEST_RAID_SITES[raid[0]], clock = `${Math.floor(raid[3] / 60)}:${String(raid[3] % 60).padStart(2, '0')}`;
+      const stage = raid[1] ? `wave ${raid[1]}/${QUEST_RAID_WAVES} · ${raid[2]} left` : 'gathering';
+      rows.push(['raid', `Raid · ${site.name}`, `${bearing(here, site)} · ${clock}`], ['raid', stage, '']);
+    }
+    const [type, have, need] = goals.hunt;
+    rows.push(['', `Hunt · ${ALL[type].name}`, `${have}/${need}`]);
+    const stone = nearest(here, QUEST_TIDESTONES.filter(({ id }) => !goals.stones.includes(id)));
+    rows.push([stone ? '' : 'done', 'Tidestones', `${goals.stones.length}/${QUEST_TIDESTONES.length}${stone ? ` · ${bearing(here, stone)}` : ''}`]);
+    const hold = nearest(here, QUEST_STRONGHOLDS.filter(({ id }) => !goals.slain.includes(id)));
+    const broken = QUEST_STRONGHOLDS.length - QUEST_STRONGHOLDS.filter(({ id }) => !goals.slain.includes(id)).length;
+    rows.push([hold ? '' : 'done', 'Strongholds', `${broken}/${QUEST_STRONGHOLDS.length}${hold ? ` · ${bearing(here, hold)}` : ''}`]);
+    const lairs = QUEST_LANDMARKS.filter(({ name }) => !goals.slain.includes(name));
+    const lair = nearest(here, lairs);
+    rows.push([lair ? '' : 'done', 'Great foes', `${QUEST_LANDMARKS.length - lairs.length}/${QUEST_LANDMARKS.length}${lair ? ` · ${bearing(here, lair)}` : ''}`]);
+    rows.push(['', 'Camps', `${this.unlockedCamps.size}/${QUEST_CAMPS.length}`]);
+    if (goals.hunts || goals.raids || goals.duels) {
+      rows.push(['', 'Deeds', [goals.hunts && `${goals.hunts} hunts`, goals.raids && `${goals.raids} raids`, goals.duels && `${goals.duels} duels`].filter(Boolean).join(' · ')]);
+    }
+    const key = JSON.stringify(rows);
+    if (key === this.goalKey) return;
+    this.goalKey = key;
+    $('#qt-goals').replaceChildren(...rows.map(([cls, label, value]) =>
+      el('li', { class: cls }, el('span', { text: label }), el('span', { text: value }))));
+    for (const [id, pin] of this.livePins.stones) pin.dataset.lit = goals.stones.includes(id) ? '1' : '0';
+    for (const [id, pin] of this.livePins.holds) pin.dataset.broken = goals.slain.includes(id) ? '1' : '0';
+  }
+
   paintXP() { setText('#qt-world-xp', this.completeXP ? `+${this.completeXP.toLocaleString()} XP` : ''); }
 
   returnToPier() {
     if (this.mapDialog.open) this.mapDialog.close();
+    if (this.loadoutDialog.open) this.loadoutDialog.close();
     this.stop();
     if (this.alive || this.pending || this.instance) this.send({ t: 'qLeave' });
     this.reset();
@@ -480,6 +667,11 @@ export class QuestScreen {
     this.guide = null;
     this.arena.guide = null;
     this.arena.guides = [];
+    this.arena.bubbles.clear();
+    this.players = [];
+    this.raid = null;
+    this.camp = null;
+    this.hostile = false;
     this.view = null;
     this.healthRows.clear();
     this.pressed.clear();

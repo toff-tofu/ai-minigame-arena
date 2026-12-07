@@ -3,6 +3,7 @@ import { blob, flat, lines, poly, style, TAU } from './inkkit.js';
 import { makeRng, hashString } from '../sim/rng.js';
 import { QUEST_CAMP_RADIUS, QUEST_CAMPS, QUEST_LANDMARKS, QUEST_TILE, questPier, questPoolScale, questRegion, questShore } from '../sim/quest-data.js';
 import { QUEST_WAYSTATIONS } from '../sim/quest-scenery.js';
+import { HOLD_HALF_H, HOLD_HALF_W, QUEST_RAID_RADIUS, QUEST_RAID_SITES, QUEST_STONE_RADIUS, QUEST_STRONGHOLDS, QUEST_TIDESTONES, strongholdHeart } from '../sim/quest-sites.js';
 
 export const QUEST_WATER_COLOR = '#254649';
 const SWATCH = 240;
@@ -316,9 +317,11 @@ function yard(ctx, p, rx, ry, type, seed) {
 function drawSites(ctx, x, y, seed) {
   const near = (p, r) => p.x + r >= x && p.x - r <= x + QUEST_TILE && p.y + r >= y && p.y - r <= y + QUEST_TILE;
   for (const camp of QUEST_CAMPS) {
-    if (!near(camp, 254)) continue;
+    if (!near(camp, QUEST_CAMP_RADIUS + 130)) continue;
     const region = questRegion(camp.x, camp.y);
-    yard(ctx, camp, 227, 204, region === 'ruins' ? 'cobble' : region === 'marsh' ? 'silt' : 'dirt', seed ^ camp.x ^ camp.y);
+    const floor = region === 'ruins' ? 'cobble' : region === 'marsh' ? 'silt' : 'dirt';
+    yard(ctx, camp, QUEST_CAMP_RADIUS + 44, QUEST_CAMP_RADIUS + 22, floor, seed ^ camp.x ^ camp.y);
+    yard(ctx, camp, 205, 184, region === 'ruins' ? 'slabs' : region === 'shore' ? 'planks' : 'clay', seed ^ camp.y ^ 77);
     ctx.lineWidth = 2.5;
     ctx.strokeStyle = '#d4be8058';
     ctx.setLineDash([5, 8, 14, 5]);
@@ -326,6 +329,41 @@ function drawSites(ctx, x, y, seed) {
     ctx.arc(camp.x, camp.y, QUEST_CAMP_RADIUS, 0, TAU);
     ctx.stroke();
     ctx.setLineDash([]);
+  }
+  for (const hold of QUEST_STRONGHOLDS) {
+    if (!near(hold, HOLD_HALF_W + 190)) continue;
+    const paving = hold.region === 'chalk' ? 'scree' : hold.region === 'shore' ? 'shingle' : 'cobble';
+    yard(ctx, hold, HOLD_HALF_W + 120, HOLD_HALF_H + 110, paving, seed ^ hold.x ^ hold.y);
+    yard(ctx, strongholdHeart(hold), 590, 430, hold.region === 'woods' ? 'brick' : 'slabs', seed ^ hold.x ^ 913);
+    const heart = strongholdHeart(hold);
+    ctx.strokeStyle = '#c9a9785e';
+    for (const [rx, ry, width] of [[236, 190, 5], [148, 118, 2.5]]) {
+      ctx.lineWidth = width;
+      ctx.beginPath(); ctx.ellipse(heart.x, heart.y, rx, ry, 0, 0, TAU); ctx.stroke();
+    }
+  }
+  for (const site of QUEST_RAID_SITES) {
+    if (!near(site, QUEST_RAID_RADIUS + 60)) continue;
+    yard(ctx, site, QUEST_RAID_RADIUS * 0.74, QUEST_RAID_RADIUS * 0.66, site.region === 'ruins' ? 'slabs' : site.region === 'shore' ? 'shingle' : 'peat', seed ^ site.x ^ site.y);
+    ctx.strokeStyle = '#8f5a5266';
+    ctx.lineWidth = 6;
+    ctx.setLineDash([34, 22]);
+    ctx.beginPath(); ctx.arc(site.x, site.y, QUEST_RAID_RADIUS, 0, TAU); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = i * 5 * TAU / 12 - TAU / 4;
+      ctx.lineTo(site.x + Math.cos(a) * 250, site.y + Math.sin(a) * 250);
+    }
+    ctx.closePath(); ctx.stroke();
+  }
+  for (const stone of QUEST_TIDESTONES) {
+    if (!near(stone, 190)) continue;
+    yard(ctx, stone, 158, 140, 'slabs', seed ^ stone.x ^ stone.y);
+    ctx.strokeStyle = '#a9cbbd73';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(stone.x, stone.y, QUEST_STONE_RADIUS - 14, 0, TAU); ctx.stroke();
   }
   for (const site of [...QUEST_WAYSTATIONS, ...QUEST_LANDMARKS]) {
     if (!near(site, 319)) continue;

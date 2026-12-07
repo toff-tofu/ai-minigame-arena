@@ -1,4 +1,5 @@
 import { hashString } from './rng.js';
+import { QUEST_SCALE } from './quest-sites.js';
 
 // Footprints are ground-plane units. Tall props such as trees only block at their base.
 export const QUEST_PROP_VARIANTS = 10;
@@ -53,6 +54,12 @@ const CAMP_LIGHTS = {
   chalk: [['fire', -99, -75], ['banner', 100, -111], ['lantern', 135, 38], ['lantern', -139, 75], ['lantern', 6, 149]],
   ruins: [['fire', 34, -120], ['banner', -122, -41], ['lantern', 102, -79], ['lantern', -139, 66], ['lantern', 129, 115]],
 };
+// Camps are wide shelters now. The outer ring sits on the diagonals so the
+// four straight approaches stay open.
+const CAMP_RING = [['shelter', -268, -252], ['shelter', 272, -244], ['cart', -292, 218], ['rack', 284, 226, 4],
+  ['banner', -206, -318], ['banner', 216, -312], ['lantern', -338, -92], ['lantern', 338, -98],
+  ['lantern', -318, 118], ['lantern', 312, 126], ['crate', 236, 296], ['barrel', -226, 304],
+  ['rack', -212, 232, 8], ['barrel', 196, 208], ['lantern', -96, 352], ['lantern', 96, 352]];
 const COMMON_BOSS = [['banner', -83, -165], ['banner', 81, -165], ['lantern', 142, 125], ['lantern', -142, 125]];
 const HARBOR = [
   ['shelter', -229, -214], ['shelter', 235, -235], ['cart', -180, -346], ['rack', 171, -130], ['rack', -187, -73],
@@ -88,7 +95,7 @@ export const QUEST_WAYSTATIONS = [
     [3730, -5700, 'ruins'], [6590, -7300, 'ruins'], [10070, -10550, 'ruins'],
   ].map(([x, y, region], i) => ({ x, y, region, props: i % 3 === 2 ? WATCH_STOP : SUPPLY_STOP })),
   { x: -8100, y: 6930, region: 'shore', props: [['cart', -13, 49, 0], ['shelter', 78, -80, 7], ['rack', -51, 42], ['crate', 95, 57], ['fire', -17, -92, 5]] },
-];
+].map((site) => ({ ...site, x: site.x * QUEST_SCALE, y: site.y * QUEST_SCALE }));
 
 export const questPropWidth = (v) => 0.85 + (v % 5) * 0.075;
 export const questPropDepth = (v) => 0.88 + ((v * 3) % 7) * 0.04;
@@ -101,7 +108,7 @@ export function questPropFootprint(prop) {
     h: h * questPropDepth(prop.variant) * prop.size, round };
 }
 
-export function buildQuestScenery({ x, y, size, rng, habitat, camps, landmarks, piers, shore, onRoad, place }) {
+export function buildQuestScenery({ x, y, size, rng, habitat, camps, landmarks, piers, shore, onRoad, place, sets = [] }) {
   const near = (anchor, margin) => anchor.x >= x - margin && anchor.x < x + size + margin
     && anchor.y >= y - margin && anchor.y < y + size + margin;
   const propAt = (kind, px, py, scale, variant, setPiece = false) => {
@@ -114,10 +121,11 @@ export function buildQuestScenery({ x, y, size, rng, habitat, camps, landmarks, 
     propAt(kind, anchor.x + dx, anchor.y + dy, 0.93 + (variant % 4) * 0.06, variant, true);
   });
 
-  for (const [i, camp] of camps.entries()) if (near(camp, 285)) {
+  for (const [i, camp] of camps.entries()) if (near(camp, 520)) {
     const region = habitat(camp.x, camp.y);
-    set(camp, [...CAMP_LIGHTS[region], ...CAMP[region]], i);
+    set(camp, [...CAMP_LIGHTS[region], ...CAMP[region], ...CAMP_RING], i);
   }
+  for (const [i, site] of sets.entries()) if (near(site, site.reach)) set(site, site.props, 43 + i);
   for (const [i, site] of landmarks.entries()) if (near(site, 310)) set(site, [...COMMON_BOSS, ...BOSS[site.region]], 31 + i);
   for (const [i, site] of QUEST_WAYSTATIONS.entries()) if (near(site, 165)) set(site, site.props, 17 + i);
   for (const [i, pier] of piers.entries()) {

@@ -5,9 +5,10 @@ import { ALL } from '../public/js/sim/bestiary.js';
 import { createMind, decodeParams } from '../public/js/sim/brain.js';
 import { dungeonView } from '../public/js/sim/dungeon.js';
 import { spawnMonster } from '../public/js/sim/monsters.js';
-import { QUEST_CAMPS, QUEST_CAMP_RADIUS, QUEST_HALF, QUEST_LANDMARKS, QUEST_RADIUS, QUEST_REGIONS, QUEST_START_CAMP, QUEST_TILE, Tidelands, questCamp, questCampById, questMoveInput, questRegion, questShore } from '../public/js/sim/quest-data.js';
+import { QUEST_CAMPS, QUEST_CAMP_RADIUS, QUEST_HALF, QUEST_LANDMARKS, QUEST_PIERS, QUEST_RADIUS, QUEST_REGIONS, QUEST_START_CAMP, QUEST_TILE, Tidelands, questCamp, questCampById, questMarch, questMoveInput, questRegion, questShore } from '../public/js/sim/quest-data.js';
+import { QUEST_RAID_SITES, QUEST_STRONGHOLDS, QUEST_TIDESTONES, strongholdHeart, strongholdWalls } from '../public/js/sim/quest-sites.js';
 import { QUEST_PROPS, QUEST_PROP_VARIANTS } from '../public/js/sim/quest-scenery.js';
-import { QuestWorld } from '../public/js/sim/quest.js';
+import { QUEST_FEUD_TICKS, QUEST_RAID_WAVES, QuestWorld } from '../public/js/sim/quest.js';
 import { makeRng } from '../public/js/sim/rng.js';
 import { applyDamage, rad, releaseSpell, step, wallCut } from '../public/js/sim/sim.js';
 import { battleReceipt, combatContext, learnFromCombat, loadState, vesselForFight } from '../public/js/store.js';
@@ -36,7 +37,7 @@ test('Tidelands has continuous paths, solid terrain, and regional populations', 
   const map = new Tidelands();
   const tiles = [];
   map.forTiles(0, 0, QUEST_HALF, (tile) => tiles.push(tile));
-  assert.equal(tiles.length, 24 * 24);
+  assert.equal(tiles.length, 48 * 48);
   assert.ok(QUEST_CAMPS.every(({ x, y }) => !map.blocked(x, y, 30)));
   assert.ok(QUEST_LANDMARKS.every((site) => questRegion(site.x, site.y) === site.region && ALL[site.type].boss));
   assert.ok(tiles.some(({ points }) => points.length === 3));
@@ -51,8 +52,8 @@ test('Tidelands has continuous paths, solid terrain, and regional populations', 
   }
   const coast = questShore(0);
   assert.ok(map.move({ x: 0, y: coast - 60 }, 0, 200, 23).y < coast);
-  const pier = questShore(512);
-  assert.ok(map.move({ x: 512, y: pier - 65 }, 0, 210, 23).y > pier);
+  const pier = questShore(QUEST_PIERS[1]);
+  assert.ok(map.move({ x: QUEST_PIERS[1], y: pier - 65 }, 0, 210, 23).y > pier);
   assert.equal(Math.hypot(...Object.values(questMoveInput(1, 1))), 1);
   const landed = map.place({ x: 0, y: coast + 1400 }, 23);
   assert.ok(!map.blocked(landed.x, landed.y, 23));
@@ -72,7 +73,7 @@ test('scenery uses all ten variants per family and solid footprints match the sh
     }
     assert.ok(tile.solids.includes(p.hit));
     assert.ok(world.blocked(p.x, p.y, 0), p.kind);
-    if (!edgeRock && p.kind === 'rock' && tile.tx > -12 && p.x - p.hit.w / 2 - tile.x < 19) {
+    if (!edgeRock && p.kind === 'rock' && tile.tx > -24 && p.x - p.hit.w / 2 - tile.x < 19) {
       edgeRock = { p, tile };
     }
   }
@@ -154,7 +155,7 @@ test('a Wall cannot push a monster inside solid scenery', () => {
 test('five Draft vessels follow the circle across a region edge and regroup', () => {
   const field = new QuestWorld();
   const squad = field.addSquad('captain', Array.from({ length: 5 }, (_, i) => spec(i + 1)));
-  const start = { x: 3330, y: 0 };
+  const start = { x: 7210, y: 0 };
   occupy(field, squad, start.x, start.y);
   const before = questRegion(start.x, start.y);
   // The circle crosses from Alderwood into Reedwater on the same world clock.
@@ -396,4 +397,139 @@ test('Quest keeps the same squad on reconnect and resends earned XP until acknow
   assert.equal(wire.at(-1).t, 'qExit');
   assert.equal(quest.world.players.size, 0);
   assert.equal(quest.world.actors.size, 0);
+});
+
+test('the squad circle crosses solid ground while vessels still walk around it', () => {
+  const map = new Tidelands();
+  const hold = QUEST_STRONGHOLDS[0];
+  const wall = strongholdWalls(hold).find((b) => b.w > 600);
+  assert.ok(map.blocked(wall.x, wall.y, 23), 'stronghold walls are solid');
+  let center = { x: wall.x, y: wall.y - 120 };
+  for (let i = 0; i < 90; i++) center = questMarch(map, center, { x: 0, y: 1 }, 1 / 60);
+  assert.ok(center.y > wall.y + 120, 'the circle is not stopped by the wall');
+  assert.ok(map.move({ x: wall.x, y: wall.y - 120 }, 0, 300, 23).y < wall.y, 'a body is');
+  for (let i = 0; i < 9000; i++) center = questMarch(map, center, { x: 1, y: 1 }, 1 / 20);
+  assert.ok(center.x < QUEST_HALF && center.y < questShore(center.x) + 400, 'the circle stays in the world');
+
+  const heart = strongholdHeart(hold);
+  const points = [];
+  map.forTiles(hold.x, hold.y, 1500, (tile) => points.push(...tile.points.filter((p) => String(p.key).startsWith('hold:'))));
+  assert.equal(points.filter((p) => p.boss).length, 1);
+  assert.ok(points.length > 12 && points.every((p) => !map.blocked(p.x, p.y, 30)));
+  assert.ok(!map.blocked(heart.x, heart.y, 60));
+});
+
+test('raised blades let squads fight, and camps stay safe', () => {
+  const field = new QuestWorld(7);
+  field.refreshSpawns = () => {};
+  const a = field.addSquad('a', [spec(1)], 'Ash');
+  const b = field.addSquad('b', [spec(2)], 'Birch');
+  occupy(field, a, 0, 0);
+  occupy(field, b, 70, 0);
+  const [fa, fb] = [a, b].map((squad) => squad.members[0].f);
+  fa.iframes = fb.iframes = 0;
+  applyDamage(field.world, fb, fa, 5, 1, 0, 0, 0, 'sword');
+  field.studyCombat(field.world.events.splice(0));
+  assert.equal(field.snapshot(a).foes.length, 0);
+  assert.equal(a.feudAt < 0, true, 'squads at peace do not start feuds');
+
+  assert.ok(field.setStance('a', true));
+  assert.notEqual(fa.team, fb.team);
+  const view = field.snapshot(b);
+  assert.deepEqual(view.foes, [fa.side]);
+  assert.equal(view.guides[0][5], 1);
+  assert.deepEqual(field.roster(b)[0].slice(2, 4), ['Ash', 1]);
+  fa.hp = fb.hp = 30;
+  for (let i = 0; i < 9000 && fb.st !== 'dead' && fa.st !== 'dead'; i++) field.tick();
+  assert.ok(fa.st === 'dead' || fb.st === 'dead', 'the squads fight it out');
+  assert.equal(a.duels + b.duels, 1);
+  if (fa.st === 'dead') {
+    field.tick();
+    assert.equal(a.hostile, false, 'a wipe sheathes blades');
+  } else {
+    assert.ok(!field.setStance('a', false), 'a feud keeps blades raised');
+    field.world.tick += QUEST_FEUD_TICKS;
+    assert.ok(field.setStance('a', false));
+  }
+  for (let i = 0; i < 240; i++) field.tick();
+  assert.equal(a.members[0].f.team, b.members[0].f.team);
+
+  field.setStance('a', true);
+  occupy(field, b, QUEST_START_CAMP.x, QUEST_START_CAMP.y);
+  const sheltered = b.members[0].f;
+  sheltered.iframes = 0;
+  applyDamage(field.world, sheltered, a.members[0].f, 9000, 1, 0, 0, 0, 'sword');
+  assert.equal(sheltered.hp, sheltered.maxHp);
+});
+
+test('tidestones, raids and camp refits reward the squad that shows up', () => {
+  const field = new QuestWorld(11);
+  field.refreshSpawns = () => {};
+  const squad = field.addSquad('a', [spec(1)]);
+  assert.ok(!field.refit('a', { ...spec(1), loadout: { ...spec(1).loadout, weapon: 'spear' } }) === false, 'refits work in camp');
+  assert.equal(squad.members[0].f.loadout.weapon, 'spear');
+
+  const stone = QUEST_TIDESTONES[0];
+  occupy(field, squad, stone.x, stone.y);
+  assert.ok(!field.refit('a', spec(1)), 'and nowhere else');
+  squad.members[0].f.hp = 10;
+  for (let i = 0; i < 200; i++) field.tick();
+  const attuned = field.snapshot(squad);
+  assert.deepEqual(attuned.goals.stones, [stone.id]);
+  assert.ok(attuned.news.some((line) => line.startsWith('Tidestone attuned')));
+  assert.equal(squad.members[0].f.hp, squad.members[0].f.maxHp);
+  assert.ok(field.takeRewards(squad).xp >= 60);
+
+  field.world.tick = field.nextRaid;
+  field.world.tick -= field.world.tick % 15;
+  field.tick();
+  for (let i = 0; i < 15 && !field.raid; i++) field.tick();
+  assert.ok(field.raid, 'a raid is called');
+  const site = field.raid.site;
+  assert.ok(QUEST_RAID_SITES.includes(site));
+  assert.equal(field.snapshot(squad).raid[1], 0);
+  occupy(field, squad, site.x, site.y);
+  const hp = squad.members[0].f;
+  for (let wave = 1; wave <= QUEST_RAID_WAVES; wave++) {
+    for (let i = 0; i < 40 && field.raid?.wave !== wave; i++) field.updateRaid();
+    assert.equal(field.raid.wave, wave);
+    const host = [...field.actors].filter((f) => f.mon?.raid === field.raid.id && f.st !== 'dead');
+    assert.equal(host.length, field.raid.left);
+    assert.equal(host.some((f) => f.mon.boss), wave === QUEST_RAID_WAVES);
+    for (const f of host) { f.hidden = false; f.mon.spawnT = 0; applyDamage(field.world, f, hp, 90000, 1, 0, 0, 0, 'sword'); }
+    field.studyCombat(field.world.events.splice(0));
+    assert.equal(field.raid.left, 0);
+  }
+  field.updateRaid();
+  assert.equal(field.raid, null);
+  assert.equal(squad.raids, 1);
+  assert.ok(field.snapshot(squad).news.some((line) => line.startsWith('Raid broken')));
+  assert.ok(field.takeRewards(squad).xp >= 450);
+});
+
+test('world chat reaches every squad as clean text and is rate limited', () => {
+  let now = 0;
+  const wire = [];
+  const quest = createQuest({ send: (client, message) => wire.push({ client, ...message }), cleanVessel: (v) => v, clock: () => now, pump: false });
+  const a = { ws: { open: true } }, b = { ws: { open: true } };
+  quest.onMessage(a, { t: 'qHello', key: 'a'.repeat(32) });
+  quest.onMessage(a, { t: 'qEnter', vessels: [spec(1)] });
+  quest.onMessage(b, { t: 'qHello', key: 'b'.repeat(32) });
+  quest.onMessage(b, { t: 'qEnter', vessels: [spec(2)] });
+  assert.equal(wire.at(-1).players.length, 1);
+  now = 5000;
+  quest.onMessage(a, { t: 'qChat', text: '  hello\n\u0007 <b>there</b>  ' + 'x'.repeat(300) });
+  quest.onMessage(a, { t: 'qChat', text: 'too soon' });
+  quest.onMessage(a, { t: 'qChat', text: '   ' });
+  const lines = wire.filter((m) => m.t === 'qChat');
+  assert.equal(lines.length, 2);
+  assert.deepEqual(new Set(lines.map((m) => m.client)), new Set([a, b]));
+  assert.equal(lines[0].id, a.questSession.squad.id);
+  assert.ok(lines[0].text.startsWith('hello <b>there</b> x') && lines[0].text.length === 140);
+
+  quest.onMessage(a, { t: 'qStance', hostile: true });
+  assert.ok(a.questSession.squad.hostile);
+  quest.onMessage(a, { t: 'qRefit', vessel: { ...spec(1), loadout: { ...spec(1).loadout, spell: 'wall' } } });
+  assert.equal(wire.at(-1).t, 'qRefit');
+  assert.equal(a.questSession.squad.members[0].f.loadout.spell, 'wall');
 });

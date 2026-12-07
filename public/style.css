@@ -1430,6 +1430,50 @@ button.quest-camp-pin:focus-visible { outline: 2px solid #faecc0; }
 .quest-pack::backdrop { background: #110e19a9; }
 .quest-pack .panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .quest-pack .quest-chart { aspect-ratio: 1.4; }
+#qt-world-map { max-width: min(1080px, calc(100vw - 26px)); }
+#qt-world-map .quest-chart { aspect-ratio: 1.18; max-height: 68dvh; margin: 0 auto; }
+.quest-squad-pin { position: absolute; z-index: 1; width: 9px; height: 9px; border-radius: 50%; background: #c9cbe0; outline: 2px solid #263948; transform: translate(-50%, -50%); }
+.quest-squad-pin b { position: absolute; left: 50%; top: 9px; transform: translateX(-50%); font-size: 11.5px; font-weight: 700; white-space: nowrap; color: #e6e7f2; text-shadow: 0 1px 2px #10141c, 0 0 5px #10141c; }
+.quest-squad-pin[data-foe='1'] { background: #ef6f7e; box-shadow: 0 0 9px #ef6f7e; }
+.quest-squad-pin[data-foe='1'] b { color: #f6b3ba; }
+.quest-raid-pin { position: absolute; z-index: 1; width: 26px; height: 26px; border-radius: 50%; border: 2px solid #f08a8a; background: #c4263d4d; transform: translate(-50%, -50%); animation: quest-raid 1.3s ease-in-out infinite alternate; }
+.quest-raid-pin b { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); font-size: 12px; white-space: nowrap; color: #f6b3ba; text-shadow: 0 1px 2px #10141c, 0 0 5px #10141c; }
+@keyframes quest-raid { to { box-shadow: 0 0 0 9px #f08a8a00, 0 0 18px #ef6f7e; } }
+.quest-stone-pin { position: absolute; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #bfe9dc; transform: translate(-50%, -50%); }
+.quest-stone-pin[data-lit='1'] { background: #8fe0cc; box-shadow: 0 0 8px #8fe0cc; }
+.quest-hold-pin { position: absolute; width: 20px; height: 16px; transform: translate(-50%, -50%); }
+.quest-hold-pin b { position: absolute; left: 50%; top: 15px; transform: translateX(-50%); font-size: 11px; font-weight: 600; white-space: nowrap; color: #e9c9a8; text-shadow: 0 1px 2px #10141c, 0 0 5px #10141c; }
+.quest-hold-pin[data-broken='1'] b { color: #9fb59c; text-decoration: line-through; }
+.quest-legend-hold i { border-radius: 1px; width: 9px; background: #d98f6c; outline: 2px solid #5b4a52; }
+.quest-legend-stone i { background: transparent; border: 1.5px solid #bfe9dc; }
+.quest-legend-raid i { background: #c4263d80; border: 1.5px solid #f08a8a; }
+.quest-legend-you i { background: #e6f5c5; box-shadow: 0 0 6px #e0f1a0; }
+.quest-legend-ally i { background: #c9cbe0; }
+.quest-legend-foe i { background: #ef6f7e; }
+.quest-goals { margin-top: 10px; padding: 9px 12px; min-width: 216px; max-width: 280px; text-align: left; background: #1a1622b8; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line); }
+.quest-goals h3 { margin: 0 0 4px; font: 800 14px/1.2 var(--display); letter-spacing: 0.06em; color: var(--quest-accent); }
+.quest-goals ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 13.5px; }
+.quest-goals li { display: flex; justify-content: space-between; gap: 12px; color: #dce1bd; text-shadow: none; }
+.quest-goals li span:last-child { color: var(--bone-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.quest-goals li.raid { color: #f6b3ba; font-weight: 700; }
+.quest-goals li.raid span:last-child { color: #f6b3ba; }
+.quest-goals li.done span:first-child { color: #9fe6d2; }
+.quest-chat { position: absolute; left: var(--hud-inset); bottom: 14px; width: min(370px, calc(100% - 2 * var(--hud-inset))); display: grid; gap: 5px; pointer-events: auto; }
+.quest-chat ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; max-height: 172px; overflow: hidden; font-size: 13.5px; pointer-events: none; }
+.quest-chat li { padding: 2px 8px; width: fit-content; max-width: 100%; overflow-wrap: anywhere; color: #e9e3cd; background: #17121db8; border-radius: 4px; }
+.quest-chat li b { color: var(--quest-accent); margin-right: 5px; }
+.quest-chat li.mine b { color: #f0d79a; }
+.quest-chat li.news { color: #f0d79a; font-style: italic; }
+.quest-chat input { width: 100%; padding: 6px 10px; font: inherit; font-size: 14px; color: var(--bone); background: #17121d9e; border: 1px solid var(--line); border-radius: 4px; }
+.quest-chat input:focus { outline: none; background: #17121df0; border-color: var(--quest-accent); }
+.quest-chat input::placeholder { color: #b9b39f99; }
+#qt-stance[aria-pressed='true'] { --edge: #ef6f7e; color: #f6b3ba; }
+.quest-run-controls .btn:disabled { opacity: 0.45; }
+.quest-armory { max-width: min(640px, calc(100vw - 26px)); }
+.quest-armory-row { display: grid; grid-template-columns: 52px repeat(3, minmax(0, 1fr)); gap: 6px 10px; align-items: end; padding: 10px 0; border-top: 1px solid var(--line); }
+.quest-armory-row > b { grid-column: 2 / -1; font-size: 16px; color: var(--quest-accent); }
+.quest-armory-row > canvas, .quest-armory-row > .hud-portrait { grid-row: 1 / 3; }
+.quest-armory-row select { width: 100%; }
 
 @media (max-width: 1100px) {
   .quest-lobby { grid-template-columns: minmax(205px, 0.77fr) minmax(0, 1.45fr); }
@@ -1445,6 +1489,13 @@ button.quest-camp-pin:focus-visible { outline: 2px solid #faecc0; }
   .quest-run .dv-party { top: auto; bottom: 66px; }
   .quest-field-stats { top: auto; bottom: 63px; font-size: 12px; }
   .quest-run-controls { bottom: 10px; }
+  .quest-goals { display: none; }
+  .quest-chat { bottom: 112px; width: min(300px, 62%); }
+  .quest-chat ol { max-height: 80px; }
+  .quest-run .dv-party { bottom: 200px; }
+  .quest-run-controls { left: var(--hud-inset); flex-wrap: wrap; }
+  .quest-armory-row { grid-template-columns: 52px minmax(0, 1fr); }
+  .quest-armory-row > b { grid-column: 2; }
 }
 @media (max-width: 415px) {
   .topbar:has(.path a[data-screen='quest']) { padding-inline: 7px; }
