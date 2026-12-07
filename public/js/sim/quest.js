@@ -7,7 +7,7 @@ import { mindController } from './brain.js';
 import { initDungeonWorld, spawnMonster, dropHeart } from './monsters.js';
 import { makeRng } from './rng.js';
 import { isWeaponKind } from './arcana.js';
-import { QUEST_HALF, QUEST_LANDMARKS, QUEST_RADIUS, QUEST_REGIONS, QUEST_SEED, QUEST_SQUAD_LIMIT, QUEST_START_CAMP, Tidelands, questCamp, questCampAt, questCampById, questCampUnlocks, questMarch, questMoveInput, questRegion } from './quest-data.js';
+import { QUEST_HALF, QUEST_LANDMARKS, QUEST_RADIUS, QUEST_REGIONS, QUEST_SEED, QUEST_SQUAD_LIMIT, QUEST_START_CAMP, Tidelands, questCamp, questCampAt, questCampById, questCampUnlocks, questEnemiesAt, questMarch, questMoveInput, questRegion } from './quest-data.js';
 import { QUEST_RAID_RADIUS, QUEST_RAID_SITES, QUEST_STONE_RADIUS, QUEST_TIDESTONES } from './quest-sites.js';
 import { ALL } from './bestiary.js';
 
@@ -247,7 +247,7 @@ export class QuestWorld {
   }
 
   newHunt(squad) {
-    const pool = [...new Set(QUEST_REGIONS[questRegion(squad.center.x, squad.center.y)].pools)].filter((type) => type !== squad.hunt?.type);
+    const pool = [...new Set(questEnemiesAt(squad.center.x, squad.center.y))].filter((type) => type !== squad.hunt?.type);
     squad.hunt = { type: this.rng.pick(pool), have: 0, need: 5 + this.rng.int(5) };
   }
 
@@ -293,7 +293,7 @@ export class QuestWorld {
     squad.stone = null;
     squad.xp += XP.stone;
     for (const { f } of squad.members) if (f.st !== 'dead') f.hp = f.maxHp;
-    this.tell(squad, `Tidestone attuned. ${squad.stones.size} of ${QUEST_TIDESTONES.length} · +${XP.stone} XP`);
+    this.tell(squad, `${stone.name ?? 'Tidestone'} attuned. ${squad.stones.size} of ${QUEST_TIDESTONES.length} · +${XP.stone} XP`);
   }
 
   raidSpawn(type, extra = {}) {

@@ -18,6 +18,8 @@
 // a half of a heart, and two or three good combos fell most of them. Bosses
 // hit for a heart or more and change pattern as they weaken.
 
+import { QUEST_ENCOUNTERS, questCreatureType } from './quest-encounters.js';
+
 // ---------------------------------------------------------------- dungeons
 
 export const DUNGEONS = [
@@ -507,9 +509,78 @@ const COAST_CREATURES = {
     ],
   },
 };
-export const ALL = { ...MONSTERS, ...BOSSES, ...COAST_CREATURES };
+const QUEST_ATTACKS = { bite, charge, leap, bolt, lob, nova, spiral, slam, wave, spikes, rain, beam, zone, burrow, cone, lance };
+const QUEST_IMPACTS = {
+  cask: 'dust', vent: 'fire', shell: 'spike', leaf: 'thorn', honey: 'spore', fern: 'thorn',
+  lichen: 'sound', shale: 'spike', iron: 'dust', wool: 'sound', heather: 'rune', grain: 'dust',
+  ice: 'ice', pine: 'fire', bark: 'thorn', frostwater: 'ice', eddy: 'water', rope: 'reed',
+  ochre: 'dust', fruit: 'spore', straw: 'dust', lantern: 'fire', mirror: 'water', glass: 'icicle',
+};
+const QUEST_SHOTS = {
+  cask: 'arrow', vent: 'ember', shell: 'bubble', leaf: 'feather', honey: 'ember', fern: 'spore',
+  lichen: 'skull', shale: 'shard', iron: 'arrow', wool: 'orb', heather: 'feather', grain: 'arrow',
+  ice: 'shard', pine: 'magma', bark: 'spore', frostwater: 'snow', eddy: 'bubble', rope: 'arrow',
+  ochre: 'ember', fruit: 'spore', straw: 'arrow', lantern: 'ember', mirror: 'bubble', glass: 'shard',
+};
+const missiles = new Set(['bolt', 'lob', 'nova', 'spiral']);
+
+function frontierAttacks(creature, motif, boss, lair) {
+  return creature.attacks.map(([kind, name], index) => {
+    const id = name.toLowerCase().replace(/[^a-z]+/g, '-');
+    const look = missiles.has(kind) ? QUEST_SHOTS[motif] : QUEST_IMPACTS[motif];
+    const options = { id, name, look };
+    if (kind === 'charge') Object.assign(options, { range: boss ? [55, 455] : [78, 315], dist: boss ? 375 : 290, wallStun: 0.65 });
+    if (kind === 'bolt') Object.assign(options, { count: index === 0 ? 3 : 2, speed: 335, range: [72, 465], tell: 380 });
+    if (kind === 'lance') Object.assign(options, { range: [0, 380], len: boss ? 400 : 320 });
+    if (kind === 'cone') Object.assign(options, { reach: boss ? 295 : 220, range: [0, boss ? 295 : 240] });
+    if (kind === 'wave' && boss) Object.assign(options, { repeat: lair ? 2 : 1, gap: 0.58, maxR: 340 });
+    if (kind === 'rain') Object.assign(options, { count: boss ? 5 : 2, scatter: boss ? 110 : 64 });
+    if (kind === 'beam') Object.assign(options, { arms: name.startsWith('Twin') || name.startsWith('Crossed') ? 2 : 1, len: boss ? 490 : 290 });
+    if (kind === 'spikes' && boss) Object.assign(options, { dirs: 3, fan: 0.4, n: 7 });
+    if (kind === 'nova' && boss) Object.assign(options, { count: 12, waves: lair ? 2 : 1 });
+    if (kind === 'lob' && boss) Object.assign(options, { count: 3, scatter: 94 });
+    if (kind === 'slam' && boss) Object.assign(options, { r: 108, range: [0, 146], at: 30 });
+    if (kind === 'zone') Object.assign(options, { look: motif === 'ice' || motif === 'frostwater' ? 'ice' : motif === 'vent' || motif === 'lantern' ? 'fire' : 'web',
+      r: boss ? 103 : 63, life: boss ? 4.7 : 3.2 });
+    const attack = QUEST_ATTACKS[kind](options);
+    if (boss && attack.dmg) attack.dmg *= 1.4;
+    if (boss && index === 2) attack.weight = 1.5;
+    return attack;
+  });
+}
+
+export const FRONTIER_CREATURES = Object.fromEntries(Object.entries(QUEST_ENCOUNTERS).flatMap(([id, area]) => {
+  const { motif, colors, enemies, lair, hold } = area;
+  return [['first', enemies[0]], ['second', enemies[1]], ['lair', lair.creature], ['hold', hold.creature]].map(([role, creature]) => {
+    const lairBoss = role === 'lair', boss = lairBoss || role === 'hold';
+    const { name, shape, move } = creature;
+    const ranged = move === 'kite' || move === 'orbit';
+    const heavy = ['golem', 'crab', 'beetle', 'boar'].includes(shape);
+    const attacks = frontierAttacks(creature, motif, boss, lairBoss);
+    const def = {
+      name, biome: 'bog', boss, move, r: boss ? (lairBoss ? 44 : 37) : heavy ? 19 : 15,
+      hp: boss ? (lairBoss ? 595 : 450) : heavy ? 56 : 37, keep: ranged ? (boss ? 220 : 185) : 58,
+      speed: boss ? (heavy ? 91 : 124) : heavy ? 111 : 151,
+      flies: ['bird', 'moth', 'ray', 'jelly'].includes(shape), blood: colors[1],
+      line: creature.attacks.map(([, label]) => label).join(' · '),
+      art: { shape, motif, colors, role },
+      attacks,
+    };
+    if (boss) Object.assign(def, {
+      title: lairBoss ? lair.name : hold.name, mass: 32, kbMul: 0.07, stunMul: 0.07,
+      phases: [
+        { at: 1, attacks: attacks.slice(0, 2).map(({ id }) => id) },
+        { at: 0.52, attacks: attacks.map(({ id }) => id), pace: lairBoss ? 1.18 : 1.13,
+          ...(lairBoss && { adds: [[questCreatureType(id, 'first'), 2], [questCreatureType(id, 'second'), 2]] }) },
+      ],
+    });
+    return [questCreatureType(id, role), def];
+  });
+}));
+
+export const ALL = { ...MONSTERS, ...BOSSES, ...COAST_CREATURES, ...FRONTIER_CREATURES };
 export const MONSTER_IDS = Object.keys(MONSTERS);
 export const BOSS_IDS = Object.keys(BOSSES);
 // Stable type numbers for network snapshots.
-export const TYPE_LIST = [...MONSTER_IDS, ...BOSS_IDS, ...Object.keys(COAST_CREATURES)];
+export const TYPE_LIST = [...MONSTER_IDS, ...BOSS_IDS, ...Object.keys(COAST_CREATURES), ...Object.keys(FRONTIER_CREATURES)];
 export const TYPE_INDEX = Object.fromEntries(TYPE_LIST.map((t, i) => [t, i]));

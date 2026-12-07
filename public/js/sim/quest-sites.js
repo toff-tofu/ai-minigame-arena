@@ -1,3 +1,6 @@
+import { QUEST_FRONTIER, QUEST_FRONTIER_CAMPS, QUEST_SUBAREAS, questSubarea } from './quest-frontier.js';
+import { QUEST_ENCOUNTERS, questCreatureType } from './quest-encounters.js';
+
 // Fixed places in Tidelands beyond camps and landmarks: walled strongholds,
 // tidestones and raid grounds. Pure data and geometry, shared by server and page.
 
@@ -9,6 +12,30 @@ export const HOLD_HALF_W = 1200;
 export const HOLD_HALF_H = 950;
 const WALL = 56;
 const KEEP_W = 560, KEEP_H = 400, KEEP_Y = -120;
+
+const frontierSites = Object.entries(QUEST_SUBAREAS).flatMap(([region, { areas }]) =>
+  areas.map((area) => {
+    const { lair, hold, stones, colors, motif } = QUEST_ENCOUNTERS[area.id];
+    const localCamps = QUEST_FRONTIER_CAMPS.filter((camp) =>
+      camp.region === region && questSubarea(region, camp.x, camp.y) === area);
+    const camp = localCamps.reduce((a, b) =>
+      Math.hypot(hold.x - a.x, hold.y - a.y) < Math.hypot(hold.x - b.x, hold.y - b.y) ? a : b);
+    const { x, y } = hold;
+    const south = camp.y >= y;
+    const approach = y + (south ? 1 : -1) * (HOLD_HALF_H + 360);
+    const gate = y + (south ? 1 : -1) * (HOLD_HALF_H - 200);
+    const common = { region, subarea: area.id, accent: colors[2], motif };
+    return {
+      lair: { ...common, name: lair.name, x: lair.x, y: lair.y, type: questCreatureType(area.id, 'lair') },
+      hold: { ...common, id: area.id + '-hold', name: hold.name, x, y, color: colors[1],
+        material: QUEST_FRONTIER[region].road, type: questCreatureType(area.id, 'hold'),
+        spur: [[camp.x, camp.y], [x, approach], [x, gate]] },
+      stones: stones.map(([x, y], index) => ({ ...common, id: area.id + ':' + (index + 1), x, y,
+        name: area.name + ' Tidestone ' + (index + 1) })),
+    };
+  }));
+
+export const QUEST_FRONTIER_LAIRS = frontierSites.map(({ lair }) => lair);
 
 // `spur` is the road that leads from the nearest highway to a gate.
 export const QUEST_STRONGHOLDS = [
@@ -24,6 +51,7 @@ export const QUEST_STRONGHOLDS = [
     spur: [[4820, -16540], [6100, -18600], [6600, -20100], [6600, -20550]] },
   { id: 'hoarfrost-vault', name: 'The Hoarfrost Vault', type: 'colossus', region: 'woods', x: 3000, y: 5000,
     spur: [[1760, -1520], [2700, 1500], [3000, 3900], [3000, 4350]] },
+  ...frontierSites.map(({ hold }) => hold),
 ];
 
 const at = (list) => list.map(([x, y], i) => ({ id: i, x: x * QUEST_SCALE, y: y * QUEST_SCALE }));
@@ -36,7 +64,7 @@ export const QUEST_TIDESTONES = at([
   [4300, 1900], [10800, 800], [6300, 6000], [9000, -3000],
   [-10500, -7600], [-5600, -8800], [-1200, -5600], [-2800, -10900],
   [2300, -7200], [6300, -10800], [10900, -8600], [7600, -5600],
-]);
+]).concat(frontierSites.flatMap(({ stones }) => stones));
 
 // Open ground where the Tide Host lands.
 export const QUEST_RAID_RADIUS = 620;
@@ -46,8 +74,8 @@ export const QUEST_RAID_SITES = [
   ['Beacon Court', 'ruins', 6200, -5900], ['The Crossways', 'woods', -1500, -3000],
 ].map(([name, region, x, y], id) => ({ id, name, region, x: x * QUEST_SCALE, y: y * QUEST_SCALE }));
 
-export const questHoldAt = (x, y, pad = 0) => QUEST_STRONGHOLDS.find((h) =>
-  Math.abs(x - h.x) < HOLD_HALF_W + pad && Math.abs(y - h.y) < HOLD_HALF_H + pad);
+export const insideStronghold = (hold, x, y, pad = 0) =>
+  Math.abs(x - hold.x) < HOLD_HALF_W + pad && Math.abs(y - hold.y) < HOLD_HALF_H + pad;
 
 // Wall rectangles relative to the centre: an outer curtain with a gate on each
 // side, baffles in the yard, and a keep that opens to the south.
@@ -94,3 +122,17 @@ export const HOLD_PROPS = [
 ];
 
 export const STONE_PROPS = [['column', 0, -46], ['lantern', -78, 34], ['lantern', 78, 34]];
+export const FRONTIER_STONE_PROPS = [['column', 0, -66], ['lantern', -68, 40], ['lantern', 68, 40]];
+
+export function strongholdProps(hold) {
+  if (!hold.subarea) return HOLD_PROPS;
+  const { props } = QUEST_FRONTIER[hold.region];
+  const local = questSubarea(hold.region, hold.x, hold.y).prop;
+  return HOLD_PROPS.map(([kind, x, y, variant], i) => {
+    if (kind === 'cart' || kind === 'rack' || kind === 'crate' || kind === 'barrel') {
+      // Keep bulky props outside the garrison paths.
+      kind = x < 0 ? local : props[i % props.length];
+    }
+    return [kind, x, y, variant];
+  });
+}

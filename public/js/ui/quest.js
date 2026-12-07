@@ -82,14 +82,15 @@ function chart(canvas, markers, select, onCamp) {
     if (!QUEST_FRONTIER[id]) regionLabel(region.name, ...region.chart, 'core');
   }
   for (const boss of QUEST_LANDMARKS) {
-    place(el('span', { class: 'quest-landmark', title: boss.name }, el('span', { class: 'sr', text: boss.name })), boss.x, boss.y);
+    const label = `${boss.name} · ${ALL[boss.type].name}`;
+    place(el('span', { class: 'quest-landmark', title: label }, el('span', { class: 'sr', text: label })), boss.x, boss.y);
   }
   const pin = (cls, site, label) => {
     const marker = el('span', { class: cls, title: label }, cls === 'quest-hold-pin' ? el('b', { text: label }) : null);
     return [site.id, place(marker, site.x, site.y, 'detail')];
   };
   const holds = new Map(QUEST_STRONGHOLDS.map((hold) => pin('quest-hold-pin', hold, hold.name)));
-  const stones = new Map(QUEST_TIDESTONES.map((stone) => pin('quest-stone-pin', stone, 'Tidestone')));
+  const stones = new Map(QUEST_TIDESTONES.map((stone) => pin('quest-stone-pin', stone, stone.name ?? 'Tidestone')));
   const camps = new Map(QUEST_CAMPS.map((camp) => {
     const marker = onCamp
       ? el('button', { class: 'quest-camp-pin', type: 'button', onclick: () => onCamp(camp.id) })
@@ -616,7 +617,7 @@ export class QuestScreen {
     setText('#qt-region-status', msg.respawn && camp ? `Respawning at ${camp.name} in ${msg.respawn}…` : '');
     setText('#qt-kills', `${msg.kills} defeated${msg.bosses ? ` · ${msg.bosses} ${msg.bosses === 1 ? 'boss' : 'bosses'}` : ''}`);
     this.paintXP();
-    this.paintGoals(msg);
+    this.paintGoals(msg, subarea);
     const host = $('#qt-health');
     if (msg.mine.some((id) => !this.healthRows.has(id)) || msg.mine.length !== this.healthRows.size) {
       this.healthRows.clear();
@@ -647,12 +648,12 @@ export class QuestScreen {
     boss.hidden = !f;
     if (f) {
       $('b', boss).textContent = f.name;
-      $('small', boss).textContent = ALL[f.mon.type].title;
+      $('small', boss).textContent = f.mon.move?.name ?? ALL[f.mon.type].title;
       $('.bar > i', boss).style.width = `${Math.round(f.hp / f.maxHp * 100)}%`;
     }
   }
 
-  paintGoals(msg) {
+  paintGoals(msg, subarea) {
     const { goals, raid } = msg, here = this.guide;
     setText('#qt-stance-label', this.hostile ? (msg.feud ? `Blades raised · ${msg.feud}s` : 'Blades raised') : 'Blades sheathed');
     $('#qt-stance').setAttribute('aria-pressed', String(this.hostile));
@@ -665,14 +666,17 @@ export class QuestScreen {
     }
     const [type, have, need] = goals.hunt;
     rows.push(['', `Hunt · ${ALL[type].name}`, `${have}/${need}`]);
-    const stone = nearest(here, QUEST_TIDESTONES.filter(({ id }) => !goals.stones.includes(id)));
-    rows.push([stone ? '' : 'done', 'Tidestones', `${goals.stones.length}/${QUEST_TIDESTONES.length}${stone ? ` · ${bearing(here, stone)}` : ''}`]);
-    const hold = nearest(here, QUEST_STRONGHOLDS.filter(({ id }) => !goals.slain.includes(id)));
-    const broken = QUEST_STRONGHOLDS.length - QUEST_STRONGHOLDS.filter(({ id }) => !goals.slain.includes(id)).length;
-    rows.push([hold ? '' : 'done', 'Strongholds', `${broken}/${QUEST_STRONGHOLDS.length}${hold ? ` · ${bearing(here, hold)}` : ''}`]);
-    const lairs = QUEST_LANDMARKS.filter(({ name }) => !goals.slain.includes(name));
-    const lair = nearest(here, lairs);
-    rows.push([lair ? '' : 'done', 'Great foes', `${QUEST_LANDMARKS.length - lairs.length}/${QUEST_LANDMARKS.length}${lair ? ` · ${bearing(here, lair)}` : ''}`]);
+    const local = (site) => site.subarea === subarea?.id;
+    const siteGoal = (sites, label, done, named = false) => {
+      const nearby = sites.filter(local), remaining = nearby.filter((site) => !done(site));
+      const next = nearest(here, remaining);
+      const progress = `${nearby.length - remaining.length}/${nearby.length}`;
+      rows.push([next ? '' : 'done', named && subarea ? nearby[0].name : label,
+        next ? `${progress} · ${bearing(here, next)}` : progress]);
+    };
+    siteGoal(QUEST_TIDESTONES, 'Tidestones', ({ id }) => goals.stones.includes(id));
+    siteGoal(QUEST_STRONGHOLDS, 'Strongholds', ({ id }) => goals.slain.includes(id), true);
+    siteGoal(QUEST_LANDMARKS, 'Great foes', ({ name }) => goals.slain.includes(name), true);
     rows.push(['', 'Camps', `${this.unlockedCamps.size}/${QUEST_CAMPS.length}`]);
     if (goals.hunts || goals.raids || goals.duels) {
       rows.push(['', 'Deeds', [goals.hunts && `${goals.hunts} hunts`, goals.raids && `${goals.raids} raids`, goals.duels && `${goals.duels} duels`].filter(Boolean).join(' · ')]);

@@ -6,8 +6,8 @@ import { createMind, decodeParams } from '../public/js/sim/brain.js';
 import { dungeonView } from '../public/js/sim/dungeon.js';
 import { spawnMonster } from '../public/js/sim/monsters.js';
 import { QUEST_CHART_VIEWS, QUEST_FRONTIER, QUEST_FRONTIER_CAMPS, QUEST_FRONTIER_ROADS, QUEST_SUBAREAS, questSubarea } from '../public/js/sim/quest-frontier.js';
-import { QUEST_BOUNDS, QUEST_CORE_EDGE, QUEST_CAMPS, QUEST_CAMP_RADIUS, QUEST_HALF, QUEST_LANDMARKS, QUEST_PIERS, QUEST_RADIUS, QUEST_REGIONS, QUEST_START_CAMP, QUEST_TILE, Tidelands, questCamp, questCampById, questMarch, questMoveInput, questRegion, questShore } from '../public/js/sim/quest-data.js';
-import { QUEST_RAID_SITES, QUEST_STRONGHOLDS, QUEST_TIDESTONES, strongholdHeart, strongholdWalls } from '../public/js/sim/quest-sites.js';
+import { QUEST_BOUNDS, QUEST_CORE_EDGE, QUEST_CAMPS, QUEST_CAMP_RADIUS, QUEST_HALF, QUEST_LANDMARKS, QUEST_PIERS, QUEST_RADIUS, QUEST_START_CAMP, QUEST_TILE, Tidelands, questCamp, questCampById, questEnemiesAt, questMarch, questMoveInput, questRegion, questShore } from '../public/js/sim/quest-data.js';
+import { HOLD_HALF_H, QUEST_RAID_SITES, QUEST_STRONGHOLDS, QUEST_TIDESTONES, strongholdHeart, strongholdWalls } from '../public/js/sim/quest-sites.js';
 import { QUEST_PROPS, QUEST_PROP_VARIANTS } from '../public/js/sim/quest-scenery.js';
 import { QUEST_FEUD_TICKS, QUEST_RAID_WAVES, QuestWorld } from '../public/js/sim/quest.js';
 import { makeRng } from '../public/js/sim/rng.js';
@@ -45,7 +45,7 @@ test('Tidelands has continuous paths, solid terrain, and regional populations', 
   assert.ok(QUEST_LANDMARKS.every((site) => questRegion(site.x, site.y) === site.region && ALL[site.type].boss));
   assert.ok(tiles.some(({ points }) => points.length === 3));
   assert.ok(tiles.some(({ points }) => points.length >= 8));
-  assert.ok(tiles.every(({ points }) => points.every(({ type, boss, region }) => boss || QUEST_REGIONS[region].pools.includes(type))));
+  assert.ok(tiles.every(({ points }) => points.every(({ type, boss, region, x, y }) => boss || questEnemiesAt(x, y, region).includes(type))));
   for (const kind of ['wall', 'cliff', 'pool']) {
     const solid = tiles.flatMap((tile) => tile.solids).find((b) => b.kind === kind && b.w > 150);
     const start = { x: solid.x, y: solid.y - solid.h / 2 - 55 };
@@ -60,6 +60,84 @@ test('Tidelands has continuous paths, solid terrain, and regional populations', 
   assert.equal(Math.hypot(...Object.values(questMoveInput(1, 1))), 1);
   const landed = map.place({ x: 0, y: coast + 1400 }, 23);
   assert.ok(!map.blocked(landed.x, landed.y, 23));
+});
+
+test('all frontier subareas have distinct encounters, clear sites and local garrisons', () => {
+  const map = new Tidelands();
+  const types = new Set();
+  for (const [region, { areas }] of Object.entries(QUEST_SUBAREAS)) {
+    for (const area of areas) {
+      const isLocal = (site) => site.subarea === area.id;
+      const [lair, ...otherLairs] = QUEST_LANDMARKS.filter(isLocal);
+      const [hold, ...otherHolds] = QUEST_STRONGHOLDS.filter(isLocal);
+      const stones = QUEST_TIDESTONES.filter(isLocal);
+      const enemies = questEnemiesAt(area.x, area.y);
+      assert.ok(lair && !otherLairs.length, area.name);
+      assert.ok(hold && !otherHolds.length, area.name);
+      assert.equal(stones.length, 2, area.name);
+      assert.equal(enemies.length, 2, area.name);
+      for (const site of [lair, hold, ...stones]) {
+        assert.equal(questRegion(site.x, site.y), region, site.name);
+        assert.equal(questSubarea(region, site.x, site.y), area, site.name);
+      }
+      assert.ok(ALL[lair.type].boss && ALL[hold.type].boss);
+      assert.ok(ALL[lair.type].phases[1].attacks.length > ALL[lair.type].phases[0].attacks.length);
+      assert.ok(enemies.every((type) => !ALL[type].boss));
+      for (const type of [lair.type, hold.type, ...enemies]) {
+        assert.ok(!types.has(type), type);
+        types.add(type);
+        assert.ok(ALL[type].art.shape && ALL[type].art.motif, type);
+      }
+      const heart = strongholdHeart(hold);
+      for (const spot of [lair, heart, ...stones]) {
+        const radius = ALL[spot.type]?.r ?? (spot === heart ? ALL[hold.type].r : 25);
+        assert.ok(!map.blocked(spot.x, spot.y, radius), spot.name ?? hold.name);
+      }
+      assert.equal(map.cut(hold.x, hold.y + HOLD_HALF_H + 140, hold.x, hold.y + 100, 25), 1, hold.name);
+      const garrison = [];
+      map.forTiles(hold.x, hold.y, 1450, (tile) => garrison.push(...tile.points.filter((p) => p.key.startsWith(`hold:${hold.id}:`))));
+      assert.ok(garrison.length >= 12);
+      assert.deepEqual(new Set(garrison.map((p) => p.type)), new Set(enemies));
+      assert.ok(garrison.every((p) => !map.blocked(p.x, p.y, ALL[p.type].r)));
+    }
+  }
+  assert.equal(types.size, 96);
+  assert.equal(new Set(QUEST_TIDESTONES.map(({ id }) => id)).size, QUEST_TIDESTONES.length);
+});
+
+test('Quest spawns frontier bosses and awards both clears and both tidestones', () => {
+  const field = new QuestWorld();
+  const squad = field.addSquad('scout', [spec()]);
+  const subarea = 'brinesmoke-flats';
+  for (const [site, key] of [
+    [QUEST_LANDMARKS.find((boss) => boss.subarea === subarea), 'name'],
+    [QUEST_STRONGHOLDS.find((hold) => hold.subarea === subarea), 'id'],
+  ]) {
+    occupy(field, squad, site.x, site.y);
+    field.refreshSpawns();
+    const boss = [...field.actors].find((f) => f.mon?.type === site.type);
+    assert.ok(boss && boss.mon.boss);
+    const vessel = squad.members[0].f;
+    field.world.indexBodies();
+    const { snap } = field.snapshot(squad);
+    const view = dungeonView(snap, [vessel], { hw: QUEST_HALF, hh: QUEST_HALF, traps: [], props: [] });
+    assert.ok(view.fighters.some((f) => f.mon?.type === site.type && f.mon.boss));
+    boss.mon.spawnT = 0;
+    boss.hidden = false;
+    applyDamage(field.world, boss, vessel, 5000, 1, 0, 0, 0, 'sword');
+    field.studyCombat(field.world.events.splice(0));
+    assert.ok(field.snapshot(squad).goals.slain.includes(site[key]));
+  }
+  field.refreshSpawns = () => {};
+  const stones = QUEST_TIDESTONES.filter((p) => p.subarea === subarea);
+  for (const stone of stones) {
+    occupy(field, squad, stone.x, stone.y);
+    for (let i = 0; i < 15; i++) field.attune(squad);
+  }
+  const status = field.snapshot(squad);
+  assert.equal(status.bosses, 2);
+  assert.deepEqual(status.goals.stones, stones.map(({ id }) => id));
+  assert.ok(field.takeRewards(squad).xp >= 790);
 });
 
 test('the frontier has regional camps and chart views, with existing camp coordinates intact', () => {

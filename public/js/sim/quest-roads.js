@@ -1,5 +1,5 @@
-import { QUEST_FRONTIER_ROADS, QUEST_FRONTIER_LAIRS, QUEST_FRONTIER_CAMPS, QUEST_FRONTIER, QUEST_TILE } from './quest-frontier.js';
-import { QUEST_SCALE, QUEST_STRONGHOLDS } from './quest-sites.js';
+import { QUEST_FRONTIER_ROADS, QUEST_FRONTIER_CAMPS, QUEST_FRONTIER, QUEST_TILE, questSubarea } from './quest-frontier.js';
+import { QUEST_FRONTIER_LAIRS, QUEST_SCALE, QUEST_STRONGHOLDS } from './quest-sites.js';
 
 // Highway waypoints in the original half-size coordinates.
 const ROUTES = [
@@ -35,9 +35,10 @@ export function questRoadNetwork(piers, shore) {
   const pierCamps = [[-4650, 9070], [560, 7750], [6820, 7880]].map(grow).concat([[-58000, 17700], [61000, 14100]]);
   const landings = piers.map((x, i) => ['dirt', 111, [pierCamps[i], [x + 54, shore(x) - 570], [x, shore(x) - 175]]]);
   const highways = ROUTES.map(([material, width, points]) => [material, width, points.map(grow)]);
-  const spurs = QUEST_STRONGHOLDS.map(({ spur }) => ['cobble', 104, spur]);
+  const spurs = QUEST_STRONGHOLDS.map(({ spur, material }) => [material ?? 'cobble', 104, spur]);
   const bossRoads = QUEST_FRONTIER_LAIRS.map((site) => {
-    const camps = QUEST_FRONTIER_CAMPS.filter((camp) => camp.region === site.region);
+    const camps = QUEST_FRONTIER_CAMPS.filter((camp) =>
+      camp.region === site.region && questSubarea(camp.region, camp.x, camp.y)?.id === site.subarea);
     const nearest = camps.reduce((a, b) => Math.hypot(site.x - a.x, site.y - a.y) < Math.hypot(site.x - b.x, site.y - b.y) ? a : b);
     return [QUEST_FRONTIER[site.region].road, 124, [[nearest.x, nearest.y], [site.x, site.y]]];
   });

@@ -2,8 +2,9 @@
 import { makeRng } from './rng.js';
 import { buildQuestScenery } from './quest-scenery.js';
 import { indexQuestRoads, onQuestRoad, questRoadNetwork } from './quest-roads.js';
-import { QUEST_BOUNDS, QUEST_CORE_EDGE, QUEST_FRONTIER, QUEST_FRONTIER_CAMPS, QUEST_FRONTIER_LAIRS, QUEST_TILE, frontierRegion } from './quest-frontier.js';
-import { HOLD_GUARDS, HOLD_HALF_W, HOLD_PROPS, QUEST_SCALE, QUEST_STRONGHOLDS, QUEST_TIDESTONES, STONE_PROPS, questHoldAt, strongholdHeart, strongholdWalls } from './quest-sites.js';
+import { QUEST_BOUNDS, QUEST_CORE_EDGE, QUEST_FRONTIER, QUEST_FRONTIER_CAMPS, QUEST_TILE, frontierRegion, questSubarea } from './quest-frontier.js';
+import { FRONTIER_STONE_PROPS, HOLD_GUARDS, HOLD_HALF_H, HOLD_HALF_W, QUEST_FRONTIER_LAIRS, QUEST_SCALE, QUEST_STRONGHOLDS, QUEST_TIDESTONES, STONE_PROPS, insideStronghold, strongholdHeart, strongholdProps, strongholdWalls } from './quest-sites.js';
+import { questLocalEnemies } from './quest-encounters.js';
 
 export const QUEST_SEED = 0x73a11de;
 export { QUEST_BOUNDS, QUEST_CORE_EDGE, QUEST_TILE } from './quest-frontier.js';
@@ -134,6 +135,10 @@ export function questRegion(x, y) {
   return 'woods';
 }
 
+export function questEnemiesAt(x, y, region = questRegion(x, y)) {
+  return questLocalEnemies(questSubarea(region, x, y)) ?? QUEST_REGIONS[region].pools;
+}
+
 export function questTileBounds(x, y, radius) {
   return {
     left: Math.max(questTileAt(QUEST_BOUNDS.left), questTileAt(x - radius)),
@@ -177,6 +182,8 @@ export class Tidelands {
     const landmarks = QUEST_LANDMARKS.filter((p) => insideTile(p, tx, ty));
     const crowded = landmarks.length > 0 || (rng.chance(0.32) && camps.length === 0);
     const holds = QUEST_STRONGHOLDS.filter((h) => Math.abs(h.x - centerX) < HOLD_HALF_W + size && Math.abs(h.y - centerY) < HOLD_HALF_W + size);
+    const stones = QUEST_TIDESTONES.filter((p) => Math.abs(p.x - centerX) < size && Math.abs(p.y - centerY) < size);
+    const inHold = (px, py, pad) => holds.some((hold) => insideStronghold(hold, px, py, pad));
     const solids = [];
     const props = [];
     const roads = ROADS_BY_TILE.get(key) || [];
@@ -186,7 +193,9 @@ export class Tidelands {
     const nearbyLairs = QUEST_LANDMARKS.filter((p) => Math.abs(p.x - centerX) < 850 && Math.abs(p.y - centerY) < 850);
     const add = (kind, x1, y1, w, h) => {
       if (!dry(x1, y1) || nearbyCamps.some((p) => within(x1, y1, p, QUEST_CAMP_RADIUS + 190))
-        || nearbyLairs.some((p) => within(x1, y1, p, 195)) || questHoldAt(x1, y1, 330)) return;
+        || nearbyLairs.some((p) => within(x1, y1, p, p.subarea ? 315 + Math.max(w, h) / 2 : 195))
+        || inHold(x1, y1, 330)
+        || stones.some((p) => p.subarea && within(x1, y1, p, 170 + Math.max(w, h) / 2))) return;
       solids.push({ kind, x: x1, y: y1, w, h, round: kind === 'boulder' });
     };
 
@@ -197,7 +206,7 @@ export class Tidelands {
       const top = Math.max(y, b.y - b.h / 2), bottom = Math.min(y + size, b.y + b.h / 2);
       if (right - left < 1 || bottom - top < 1) continue;
       solids.push({ kind: hold.region === 'chalk' ? 'cliff' : 'wall', x: (left + right) / 2, y: (top + bottom) / 2,
-        w: right - left, h: bottom - top, high: b.high, hold: hold.id });
+        w: right - left, h: bottom - top, high: b.high, hold: hold.id, color: hold.color });
     }
 
     // Tile margins keep neighboring paths connected. Long faces have open
@@ -236,28 +245,38 @@ export class Tidelands {
     buildQuestScenery({
       x, y, size, rng: makeRng(seed ^ 0x654f4c3b), habitat: questRegion,
       camps: nearbyCamps, landmarks: nearbyLairs, piers: PIER_X, shore: questShore,
-      sets: [...holds.map((h) => ({ x: h.x, y: h.y, props: HOLD_PROPS, reach: HOLD_HALF_W + 200 })),
-        ...QUEST_TIDESTONES.map((p) => ({ x: p.x, y: p.y, props: STONE_PROPS, reach: 140 }))],
+      sets: [...holds.map((h) => ({ ...h, props: strongholdProps(h), reach: HOLD_HALF_W + 200 })),
+        ...stones.map((p) => ({ ...p, props: p.subarea ? FRONTIER_STONE_PROPS : STONE_PROPS, reach: 140 }))],
       onRoad: (px, py, pad) => onQuestRoad(roads, px, py, pad),
       place(prop, hit) {
         const { x: px, y: py, setPiece } = prop;
         const clearance = hit ? Math.max(hit.w, hit.h) * 0.5 : 8;
         if (questWater(px, py, clearance) || blocksQuestTile(solids, px, py, clearance)) return;
         if (!setPiece && (nearbyCamps.some((p) => within(px, py, p, QUEST_CAMP_RADIUS + 45))
-          || nearbyLairs.some((p) => within(px, py, p, 165)) || questHoldAt(px, py, 70)
-          || QUEST_TIDESTONES.some((p) => within(px, py, p, 150)))) return;
+          || nearbyLairs.some((p) => within(px, py, p, p.subarea ? 300 : 165)) || inHold(px, py, 70)
+          || stones.some((p) => within(px, py, p, 150)))) return;
+        if (hit && holds.some((hold) => {
+          if (!hold.subarea) return false;
+          const dx = Math.abs(px - hold.x), dy = Math.abs(py - hold.y);
+          return (dx < 92 + clearance && Math.abs(dy - HOLD_HALF_H) < 390) ||
+            (dy < 92 + clearance && Math.abs(dx - HOLD_HALF_W) < 390);
+        })) return;
         if (hit && (px - hit.w / 2 < x || px + hit.w / 2 > x + size ||
           py - hit.h / 2 < y || py + hit.h / 2 > y + size)) return;
         if (hit && (nearbyCamps.some((p) => within(px, py, p, 77 + clearance))
-          || nearbyLairs.some((p) => within(px, py, p, 98 + clearance)))) return;
+          || nearbyLairs.some((p) => within(px, py, p, 98 + clearance))
+          || holds.some((hold) => hold.subarea && insideStronghold(hold, px, py) &&
+            HOLD_GUARDS.some(([dx, dy]) => Math.hypot(px - hold.x - dx, py - hold.y - dy) < 24 + clearance)))) return;
         props.push({ ...prop, hit });
         if (hit) solids.push(hit);
       },
     });
     for (const [i, p] of landmarks.entries()) points.push({ ...p, key: `${key}:boss${i}`, boss: true });
     for (const hold of holds) {
-      const heart = strongholdHeart(hold), pool = QUEST_REGIONS[hold.region].pools;
-      if (insideTile(heart, tx, ty)) points.push({ ...heart, key: `hold:${hold.id}`, type: hold.type, name: hold.name, region: hold.region, boss: true, hold: hold.id });
+      const heart = strongholdHeart(hold);
+      const pool = hold.subarea ? questEnemiesAt(heart.x, heart.y, hold.region) : QUEST_REGIONS[hold.region].pools;
+      if (insideTile(heart, tx, ty)) points.push({ ...heart, key: `hold:${hold.id}`, type: hold.type,
+        name: hold.name, region: hold.region, subarea: hold.subarea, boss: true, hold: hold.id });
       for (const [i, [dx, dy]] of HOLD_GUARDS.entries()) {
         const guard = { x: hold.x + dx, y: hold.y + dy };
         if (insideTile(guard, tx, ty)) points.push({ ...guard, key: `hold:${hold.id}:${i}`, type: pool[i % pool.length], region: hold.region });
@@ -269,11 +288,11 @@ export class Tidelands {
       const near = crowded && i >= 2;
       const px = near ? clamp(cluster.x + rng.range(-365, 365), x + 45, x + 979) : x + rng.range(45, 979);
       const py = near ? clamp(cluster.y + rng.range(-365, 365), y + 45, y + 979) : y + rng.range(45, 979);
-      if (!dry(px, py) || blocksQuestTile(solids, px, py, 36) || questHoldAt(px, py, 120)
+      if (!dry(px, py) || blocksQuestTile(solids, px, py, 36) || inHold(px, py, 120)
         || nearbyCamps.some((p) => within(px, py, p, QUEST_CAMP_RADIUS + 330))) continue;
       if (points.some((p) => within(px, py, p, 105))) continue;
       const habitat = questRegion(px, py);
-      points.push({ key: `${key}:${i++}`, type: rng.pick(QUEST_REGIONS[habitat].pools), x: px, y: py, region: habitat });
+      points.push({ key: `${key}:${i++}`, type: rng.pick(questEnemiesAt(px, py, habitat)), x: px, y: py, region: habitat });
     }
     const tile = { key, tx, ty, x, y, region, seed, solids, props, points, roads, bins: hitBins(solids, x, y) };
     this.tiles.set(key, tile);

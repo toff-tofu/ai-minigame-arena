@@ -150,17 +150,6 @@ export const QUEST_FRONTIER_ROADS = [
   trail('glass', 'Long Jetty', 'East Market'),
 ];
 
-export const QUEST_FRONTIER_LAIRS = [
-  ['The Brine Kilns', 'salamander', 'cask', -54700, 6400],
-  ['The Amber Apiary', 'sporemother', 'copper', -53100, -30800],
-  ['The Split Quarry', 'gravekeeper', 'slate', -63400, -79000],
-  ['The Shepherd’s Circle', 'bramblehorn', 'pasture', 3600, -51000],
-  ['The Silent Mile', 'colossus', 'pinewatch', -7470, -114300],
-  ['The Sunken Winch', 'siltmother', 'whitewater', 58400, -72700],
-  ['The Broken Press', 'matriarch', 'saffron', 61600, -32000],
-  ['The Clouded Lens', 'heronwitch', 'glass', 52100, 2800],
-].map(([name, type, region, x, y]) => ({name, type, region, x, y}));
-
 // Roadside workshops and abandoned work yards. Each region has a distinct
 // set of materials and a prop recipe, including scattered sites off the highway.
 const QUEST_FRONTIER_YARDS = QUEST_FRONTIER_ROADS.flatMap(([,, route], routeIndex) =>
@@ -198,49 +187,49 @@ export const QUEST_CHART_VIEWS = [
 // Three local landscapes per province, ordered west to east or north to south.
 const SUBAREAS = {
   cask: ['x', -56700, -42400, [
-    ['Cooper’s Banks', '#a79068', -65000, 6700, ['dunes', 'saltgrass', 'shellbank', 'tidemud'], 'wreck'],
-    ['Brinesmoke Flats', '#b79969', -50000, 5900, ['tidemud', 'oyster', 'shellbank', 'saltgrass'], 'kiln'],
-    ['Oyster Strand', '#c8ad88', -32700, 11100, ['shellbank', 'dunes', 'saltgrass', 'tidemud'], 'saltbush'],
+    ['coopers-banks', 'Cooper’s Banks', '#a79068', -65000, 6700, ['dunes', 'saltgrass', 'shellbank', 'tidemud'], 'wreck'],
+    ['brinesmoke-flats', 'Brinesmoke Flats', '#b79969', -50000, 5900, ['tidemud', 'oyster', 'shellbank', 'saltgrass'], 'kiln'],
+    ['oyster-strand', 'Oyster Strand', '#c8ad88', -32700, 11100, ['shellbank', 'dunes', 'saltgrass', 'tidemud'], 'saltbush'],
   ]],
   copper: ['x', -58000, -43200, [
-    ['Ember Canopy', '#a77350', -67100, -30700, ['copperleaf', 'rootmat', 'fern', 'loam'], 'copperTree'],
-    ['Honeyhook Groves', '#9c8957', -50800, -29200, ['loam', 'copperleaf', 'orchard', 'fern'], 'hive'],
-    ['Copper Verge', '#86785c', -31600, -27700, ['fern', 'rootmat', 'loam', 'copperleaf'], 'fungi'],
+    ['ember-canopy', 'Ember Canopy', '#a77350', -67100, -30700, ['copperleaf', 'rootmat', 'fern', 'loam'], 'copperTree'],
+    ['honeyhook-groves', 'Honeyhook Groves', '#9c8957', -50800, -29200, ['loam', 'copperleaf', 'orchard', 'fern'], 'hive'],
+    ['copper-verge', 'Copper Verge', '#86785c', -31600, -27700, ['fern', 'rootmat', 'loam', 'copperleaf'], 'fungi'],
   ]],
   slate: ['y', -101000, -73800, [
-    ['Cairnfields', '#9b9a81', -56300, -111500, ['lichen', 'shale', 'slate', 'heath'], 'cairn'],
-    ['Broken Ridges', '#818d92', -51500, -86400, ['shale', 'slate', 'rubble', 'lichen'], 'rock'],
-    ['Quarry Road', '#aa9e8e', -47700, -57000, ['rubble', 'shale', 'slate', 'lichen'], 'column'],
+    ['cairnfields', 'Cairnfields', '#9b9a81', -56300, -111500, ['lichen', 'shale', 'slate', 'heath'], 'cairn'],
+    ['broken-ridges', 'Broken Ridges', '#818d92', -51500, -86400, ['shale', 'slate', 'rubble', 'lichen'], 'rock'],
+    ['quarry-road', 'Quarry Road', '#aa9e8e', -47700, -57000, ['rubble', 'shale', 'slate', 'lichen'], 'column'],
   ]],
   pasture: ['y', -62200, -42600, [
-    ['North Folds', '#849164', -7200, -71300, ['roughgrass', 'clover', 'loam', 'heath'], 'cairn'],
-    ['Weather Heath', '#a18c77', 5300, -53500, ['heath', 'roughgrass', 'loam', 'clover'], 'heather'],
-    ['Barley Vale', '#b3aa71', 6000, -34500, ['clover', 'loam', 'roughgrass', 'ochre'], 'shrub'],
+    ['north-folds', 'North Folds', '#849164', -7200, -71300, ['roughgrass', 'clover', 'loam', 'heath'], 'cairn'],
+    ['weather-heath', 'Weather Heath', '#a18c77', 5300, -53500, ['heath', 'roughgrass', 'loam', 'clover'], 'heather'],
+    ['barley-vale', 'Barley Vale', '#b3aa71', 6000, -34500, ['clover', 'loam', 'roughgrass', 'ochre'], 'shrub'],
   ]],
   pinewatch: ['y', -108000, -92300, [
-    ['Frostline', '#9aada0', -1500, -118000, ['frostsoil', 'lichen', 'needles', 'heath'], 'cairn'],
-    ['Pitchwoods', '#557d70', 2300, -100600, ['needles', 'wetmoss', 'lichen', 'heath'], 'pine'],
-    ['Gate Pines', '#7d8c70', -11000, -84000, ['heath', 'needles', 'roughgrass', 'lichen'], 'pine'],
+    ['frostline', 'Frostline', '#9aada0', -1500, -118000, ['frostsoil', 'lichen', 'needles', 'heath'], 'cairn'],
+    ['pitchwoods', 'Pitchwoods', '#557d70', 2300, -100600, ['needles', 'wetmoss', 'lichen', 'heath'], 'pine'],
+    ['gate-pines', 'Gate Pines', '#7d8c70', -11000, -84000, ['heath', 'needles', 'roughgrass', 'lichen'], 'pine'],
   ]],
   whitewater: ['y', -101300, -68600, [
-    ['Clearwash Basin', '#8fa7a6', 57800, -112600, ['frostsoil', 'rivergravel', 'wetmoss', 'wash'], 'pine'],
-    ['Coldwater Narrows', '#719395', 55200, -85000, ['rivergravel', 'wash', 'frostsoil', 'lichen'], 'cairn'],
-    ['Ferry Reaches', '#91a994', 50100, -57800, ['wash', 'wetmoss', 'rivergravel', 'saltgrass'], 'reed'],
+    ['clearwash-basin', 'Clearwash Basin', '#8fa7a6', 57800, -112600, ['frostsoil', 'rivergravel', 'wetmoss', 'wash'], 'pine'],
+    ['coldwater-narrows', 'Coldwater Narrows', '#719395', 55200, -85000, ['rivergravel', 'wash', 'frostsoil', 'lichen'], 'cairn'],
+    ['ferry-reaches', 'Ferry Reaches', '#91a994', 50100, -57800, ['wash', 'wetmoss', 'rivergravel', 'saltgrass'], 'reed'],
   ]],
   saffron: ['x', 43300, 62200, [
-    ['Eastmarket Downs', '#a69668', 32800, -29200, ['loam', 'clover', 'roughgrass', 'ochre'], 'rock'],
-    ['Golden Orchards', '#c5aa68', 53300, -31600, ['orchard', 'loam', 'ochre', 'clover'], 'copperTree'],
-    ['Harrowfields', '#a68d5b', 70300, -29400, ['ochre', 'roughgrass', 'loam', 'clover'], 'heather'],
+    ['eastmarket-downs', 'Eastmarket Downs', '#a69668', 32800, -29200, ['loam', 'clover', 'roughgrass', 'ochre'], 'rock'],
+    ['golden-orchards', 'Golden Orchards', '#c5aa68', 53300, -31600, ['orchard', 'loam', 'ochre', 'clover'], 'copperTree'],
+    ['harrowfields', 'Harrowfields', '#a68d5b', 70300, -29400, ['ochre', 'roughgrass', 'loam', 'clover'], 'heather'],
   ]],
   glass: ['x', 43500, 62000, [
-    ['Lantern Quays', '#879b87', 34300, 7100, ['saltgrass', 'wash', 'shellbank', 'tidemud'], 'wreck'],
-    ['Mirror Fen', '#6c9992', 53200, -5000, ['wetmoss', 'wash', 'peat', 'rivergravel'], 'reed'],
-    ['Shardbanks', '#9aaa9d', 70400, 10400, ['shellbank', 'saltgrass', 'wash', 'wetmoss'], 'saltbush'],
+    ['lantern-quays', 'Lantern Quays', '#879b87', 34300, 7100, ['saltgrass', 'wash', 'shellbank', 'tidemud'], 'wreck'],
+    ['mirror-fen', 'Mirror Fen', '#6c9992', 53200, -5000, ['wetmoss', 'wash', 'peat', 'rivergravel'], 'reed'],
+    ['shardbanks', 'Shardbanks', '#9aaa9d', 70400, 10400, ['shellbank', 'saltgrass', 'wash', 'wetmoss'], 'saltbush'],
   ]],
 };
 
 export const QUEST_SUBAREAS = Object.fromEntries(Object.entries(SUBAREAS).map(([province, [axis, low, high, items]]) => [
-  province, { axis, low, high, areas: items.map(([name, color, x, y, ground, prop]) => ({ name, color, x, y, ground, prop })) },
+  province, { axis, low, high, areas: items.map(([id, name, color, x, y, ground, prop]) => ({ id, name, color, x, y, ground, prop })) },
 ]));
 
 export function questSubarea(province, x, y) {

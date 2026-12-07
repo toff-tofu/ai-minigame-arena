@@ -1,5 +1,6 @@
 import { TILT, alpha } from './art.js';
 import { blob, flat, lines, poly, style, TAU } from './inkkit.js';
+import { drawQuestEmblem } from './quest-creatures.js';
 import { makeRng, hashString } from '../sim/rng.js';
 import { QUEST_CAMP_RADIUS, QUEST_CAMPS, QUEST_LANDMARKS, QUEST_TILE, questPier, questPoolScale, questRegion, questShore } from '../sim/quest-data.js';
 import { QUEST_FRONTIER, frontierYards, questSubarea } from '../sim/quest-frontier.js';
@@ -402,15 +403,16 @@ function drawSites(ctx, x, y, seed) {
   }
   for (const hold of QUEST_STRONGHOLDS) {
     if (!near(hold, HOLD_HALF_W + 190)) continue;
-    const paving = hold.region === 'chalk' ? 'scree' : hold.region === 'shore' ? 'shingle' : 'cobble';
+    const paving = hold.material ?? (hold.region === 'chalk' ? 'scree' : hold.region === 'shore' ? 'shingle' : 'cobble');
     yard(ctx, hold, HOLD_HALF_W + 120, HOLD_HALF_H + 110, paving, seed ^ hold.x ^ hold.y);
     yard(ctx, strongholdHeart(hold), 590, 430, hold.region === 'woods' ? 'brick' : 'slabs', seed ^ hold.x ^ 913);
     const heart = strongholdHeart(hold);
-    ctx.strokeStyle = '#c9a9785e';
+    ctx.strokeStyle = hold.accent ? alpha(hold.accent, 0.46) : '#c9a9785e';
     for (const [rx, ry, width] of [[236, 190, 5], [148, 118, 2.5]]) {
       ctx.lineWidth = width;
       ctx.beginPath(); ctx.ellipse(heart.x, heart.y, rx, ry, 0, 0, TAU); ctx.stroke();
     }
+    if (hold.motif) drawQuestEmblem(ctx, hold.motif, heart.x, heart.y, 8, alpha(hold.accent, 0.52));
   }
   for (const site of QUEST_RAID_SITES) {
     if (!near(site, QUEST_RAID_RADIUS + 60)) continue;
@@ -431,7 +433,7 @@ function drawSites(ctx, x, y, seed) {
   for (const stone of QUEST_TIDESTONES) {
     if (!near(stone, 190)) continue;
     yard(ctx, stone, 158, 140, 'slabs', seed ^ stone.x ^ stone.y);
-    ctx.strokeStyle = '#a9cbbd73';
+    ctx.strokeStyle = stone.accent ? alpha(stone.accent, 0.53) : '#a9cbbd73';
     ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(stone.x, stone.y, QUEST_STONE_RADIUS - 14, 0, TAU); ctx.stroke();
   }
@@ -440,6 +442,14 @@ function drawSites(ctx, x, y, seed) {
     const region = site.region;
     const type = QUEST_FRONTIER[region]?.worked[0] ?? (region === 'ruins' ? 'slabs' : region === 'marsh' ? 'brick' : region === 'chalk' ? 'scree' : 'dirt');
     yard(ctx, site, site.type ? 271 : 152, site.type ? 211 : 124, type, seed ^ site.x ^ site.y);
+    if (site.motif) {
+      ctx.strokeStyle = alpha(site.accent, 0.56);
+      ctx.lineWidth = 4;
+      ctx.setLineDash([24, 14]);
+      ctx.beginPath(); ctx.ellipse(site.x, site.y, 171, 123, 0, 0, TAU); ctx.stroke();
+      ctx.setLineDash([]);
+      drawQuestEmblem(ctx, site.motif, site.x, site.y, 5.6, alpha(site.accent, 0.66));
+    }
     if (region === 'ruins' || (region === 'marsh' && site.type)) {
       ctx.strokeStyle = '#b1a8885e';
       ctx.lineWidth = 5;

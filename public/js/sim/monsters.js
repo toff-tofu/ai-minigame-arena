@@ -82,6 +82,9 @@ export function spawnMonster(world, type, x, y, delay = 0.9, extra = {}) {
 
 const vesselsOf = (world) => world.fighters.filter((f) => !f.mon);
 const liveVessels = (world) => world.fighters.filter((f) => !f.mon && f.st !== 'dead');
+const areaTargets = (world, f) => world.nearby
+  ? world.nearby(f.x, f.y, f.mon.boss ? 650 : 485).filter((v) => !v.mon && v.st !== 'dead' && !world.safeVessel?.(v))
+  : liveVessels(world);
 export const liveMonsters = (world) => world.fighters.filter((f) => f.mon && f.st !== 'dead');
 
 // ---------------------------------------------------------------- shared shapes
@@ -145,9 +148,7 @@ function victims(world, team) {
 // ---------------------------------------------------------------- monster brain
 
 function pickTarget(world, f, m) {
-  const vs = world.nearby
-    ? world.nearby(f.x, f.y, m.boss ? 650 : 485).filter((v) => !v.mon && v.st !== 'dead' && !world.safeVessel?.(v))
-    : liveVessels(world);
+  const vs = areaTargets(world, f);
   if (!vs.length) return null;
   const cur = world.fighters[m.target];
   m.retarget -= DT;
@@ -408,7 +409,7 @@ function release(world, f, m, a, t) {
       shootBolts(world, f, m, a, t);
       break;
     case 'lob': {
-      const vs = liveVessels(world);
+      const vs = areaTargets(world, f);
       for (let i = 0; i < a.count; i++) {
         const tt = a.count > 1 && vs.length ? vs[i % vs.length] : t;
         let x = tt ? tt.x + (tt.vx || 0) * 0.35 : f.x + ax * 200, y = tt ? tt.y + (tt.vy || 0) * 0.35 : f.y + ay * 200;
@@ -454,12 +455,13 @@ function release(world, f, m, a, t) {
       break;
     }
     case 'rain': {
-      const vs = liveVessels(world);
+      const vs = areaTargets(world, f);
       const spots = [];
       if (a.perTarget) for (const v of vs) for (let i = 0; i < a.count; i++) spots.push(v);
       else for (let i = 0; i < a.count; i++) spots.push(vs.length ? vs[world.rng.int(vs.length)] : null);
       spots.forEach((v, i) => {
-        let x = v ? v.x + (v.vx || 0) * 0.3 : world.rng.range(-300, 300), y = v ? v.y + (v.vy || 0) * 0.3 : world.rng.range(-200, 200);
+        let x = v ? v.x + (v.vx || 0) * 0.3 : f.x + world.rng.range(-300, 300);
+        let y = v ? v.y + (v.vy || 0) * 0.3 : f.y + world.rng.range(-200, 200);
         const ang = world.rng.range(0, TAU), r = Math.sqrt(world.rng.next()) * a.scatter * (i === 0 ? 0.3 : 1);
         x += Math.cos(ang) * r; y += Math.sin(ang) * r;
         const p = clampToBounds(world, x, y, 20);

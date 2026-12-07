@@ -1,7 +1,8 @@
 import { DungeonArena } from './dungeon.js';
 import { THEMES } from './arena.js';
 import { BONE, INK, TILT, alpha } from './art.js';
-import { cel, flat, lines, poly, style, TAU } from './inkkit.js';
+import { cel, flat, lines, mix, poly, style, TAU } from './inkkit.js';
+import { drawQuestEmblem } from './quest-creatures.js';
 import { paintQuestGround, questFloorColor } from './quest-ground.js';
 import { createQuestPropCache, drawQuestPropLife } from './quest-props.js';
 import { makeRng } from '../sim/rng.js';
@@ -134,10 +135,12 @@ export class QuestArena extends DungeonArena {
     const seen = (p, r) => Math.abs(p.x - c.x) < this.W / c.zoom + r && Math.abs(p.y - c.y) < this.H / c.zoom + r;
     for (const stone of QUEST_TIDESTONES) {
       if (!seen(stone, 200)) continue;
-      const lit = q.stones.has(stone.id), pulse = 0.5 + 0.5 * Math.sin(this.time * 2.1 + stone.id);
-      show(stone.x, stone.y, lit ? '#9fe6d2' : '#e6d6a4', QUEST_STONE_RADIUS);
-      ctx.fillStyle = alpha(lit ? '#8fe0cc' : '#f0dc9c', lit ? 0.10 + pulse * 0.07 : 0.03 + pulse * 0.05);
+      const lit = q.stones.has(stone.id), pulse = 0.5 + 0.5 * Math.sin(this.time * 2.1 + stone.x * 0.01);
+      const color = lit ? '#9fe6d2' : stone.accent ?? '#e6d6a4';
+      show(stone.x, stone.y, color, QUEST_STONE_RADIUS);
+      ctx.fillStyle = alpha(color, lit ? 0.10 + pulse * 0.07 : 0.03 + pulse * 0.05);
       ctx.beginPath(); ctx.arc(stone.x, stone.y, 62 + pulse * 9, 0, TAU); ctx.fill();
+      if (stone.motif) drawQuestEmblem(ctx, stone.motif, stone.x, stone.y, 3.2, alpha(color, 0.66 + pulse * 0.25));
       if (q.attune?.[0] === stone.id) {
         ctx.strokeStyle = '#f6ecc4';
         ctx.lineWidth = 7;
@@ -243,7 +246,10 @@ export class QuestArena extends DungeonArena {
     const h = b.high ? b.high * (cliff ? 1.25 : 1) : cliff ? 103 : 53, n = Math.ceil(b.w / (cliff ? 83 : 63));
     const left = b.x - b.w / 2, front = b.y + b.h / 2, back = b.y - b.h / 2;
     const s = style(1.35, false);
-    const paintCol = (i) => cliff ? (i % 2 ? '#736b60' : '#82796c') : (i % 2 ? '#686c64' : '#76776b');
+    const paintCol = (i) => {
+      if (b.color) return mix(b.color, i % 2 ? '#373941' : '#66615a', 0.41);
+      return cliff ? (i % 2 ? '#736b60' : '#82796c') : (i % 2 ? '#686c64' : '#76776b');
+    };
     for (let i = 0; i < n; i++) {
       const x1 = left + b.w * i / n, x2 = left + b.w * (i + 1) / n;
       const h1 = h + Math.sin(b.x + i * 13) * (cliff ? 13 : 5);
@@ -253,7 +259,7 @@ export class QuestArena extends DungeonArena {
       const t1 = this.project(x1, back, h1), t2 = this.project(x2, back, h2);
       const color = paintCol(i);
       cel(ctx, poly([u, v, d, a]), color, s, 3.5, 1.4);
-      cel(ctx, poly([t1, t2, v, u]), cliff ? '#a79b7f' : '#858779', s, 2.7, 1.2);
+      cel(ctx, poly([t1, t2, v, u]), b.color ? mix(b.color, '#c2b596', 0.28) : cliff ? '#a79b7f' : '#858779', s, 2.7, 1.2);
       const along = Math.max(1, Math.ceil(b.h / 45));
       const edgeAt = (from, to, k) => [from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * k];
       for (let j = 0; j < along; j++) {
