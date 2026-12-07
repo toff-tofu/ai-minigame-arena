@@ -1363,13 +1363,14 @@ details > * + * { margin-top: 10px; }
 }
 @media (min-width: 1101px) {
   .quest-lobby > .lobby-left { align-self: stretch; }
-  .quest-lobby > .quest-loadout {
+  .quest-lobby > :is(.quest-map-panel, .quest-loadout) {
     max-height: calc(100dvh - var(--top) - 2 * var(--lobby-gutter));
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
     scrollbar-color: var(--line-strong) transparent;
   }
+  .quest-map-panel { grid-auto-rows: max-content; scrollbar-gutter: stable; }
 }
 .quest-lobby .gate-line { min-height: 2lh; margin: 0; }
 .quest-lobby .seal { width: min(100%, 208px); }
