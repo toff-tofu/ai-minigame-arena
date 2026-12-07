@@ -1,12 +1,14 @@
 // One continuous coast. Clients and the server use the same tile geometry.
 import { makeRng } from './rng.js';
 import { buildQuestScenery } from './quest-scenery.js';
-import { onQuestRoad, questRoadNetwork, questTileRoads } from './quest-roads.js';
+import { indexQuestRoads, onQuestRoad, questRoadNetwork } from './quest-roads.js';
+import { QUEST_BOUNDS, QUEST_CORE_EDGE, QUEST_FRONTIER, QUEST_FRONTIER_CAMPS, QUEST_FRONTIER_LAIRS, QUEST_TILE, frontierRegion } from './quest-frontier.js';
 import { HOLD_GUARDS, HOLD_HALF_W, HOLD_PROPS, QUEST_SCALE, QUEST_STRONGHOLDS, QUEST_TIDESTONES, STONE_PROPS, questHoldAt, strongholdHeart, strongholdWalls } from './quest-sites.js';
 
 export const QUEST_SEED = 0x73a11de;
-export const QUEST_TILE = 1024;
-export const QUEST_HALF = 12 * QUEST_SCALE * QUEST_TILE;
+export { QUEST_BOUNDS, QUEST_CORE_EDGE, QUEST_TILE } from './quest-frontier.js';
+export const QUEST_HALF = Math.max(-QUEST_BOUNDS.left, QUEST_BOUNDS.right, -QUEST_BOUNDS.top, QUEST_BOUNDS.bottom);
+const TILE_CACHE_LIMIT = 1536;
 export const QUEST_SQUAD_LIMIT = 5;
 export const QUEST_SPEED = 212;
 export const QUEST_RADIUS = 87;
@@ -23,6 +25,7 @@ export const QUEST_REGIONS = {
   ruins: { name: 'Beacon Ruins', theme: 'grove', color: '#81876d', pools: ['acolyte', 'beetle', 'creeper', 'gloommoth', 'sporeling'], chart: [6940, -7310] },
 };
 for (const region of Object.values(QUEST_REGIONS)) region.chart = region.chart.map((v) => v * S);
+Object.assign(QUEST_REGIONS, QUEST_FRONTIER);
 
 export const QUEST_LANDMARKS = [
   { name: 'The Black Buoy', type: 'ballastguard', region: 'shore', x: 1490, y: 8620 },
@@ -30,7 +33,7 @@ export const QUEST_LANDMARKS = [
   { name: 'Root Chapel', type: 'sporemother', region: 'woods', x: -3160, y: 430 },
   { name: 'The Old Quarry', type: 'gravekeeper', region: 'chalk', x: -8350, y: -9380 },
   { name: 'The Far Beacon', type: 'bramblehorn', region: 'ruins', x: 8520, y: -9320 },
-].map(grow);
+].map(grow).concat(QUEST_FRONTIER_LAIRS);
 
 export const QUEST_CAMPS = [
   { id: 'saltwind-rest', name: 'Saltwind Rest', x: -8640, y: 7570 },
@@ -58,7 +61,7 @@ export const QUEST_CAMPS = [
   { id: 'cinder-steps', name: 'Cinder Steps', x: 4120, y: -6270 },
   { id: 'plank-end', name: 'Plank End', x: 8520, y: 250 },
   { id: 'thornwick', name: 'Thornwick', x: 2780, y: -1380 },
-].map(grow);
+].map(grow).concat(QUEST_FRONTIER_CAMPS);
 
 const CAMP_BY_ID = new Map(QUEST_CAMPS.map((camp) => [camp.id, camp]));
 export const QUEST_START_CAMP = CAMP_BY_ID.get('lantern-landing');
@@ -68,7 +71,6 @@ export function questCampUnlocks(ids) {
   return new Set([QUEST_START_CAMP.id, ...(Array.isArray(ids) ? ids.filter((id) => CAMP_BY_ID.has(id)) : [])]);
 }
 
-const TILE_COUNT = QUEST_HALF / QUEST_TILE;
 const HIT_CELL = 128;
 const HIT_SIDE = QUEST_TILE / HIT_CELL;
 const HIT_PADDING = 58;
@@ -78,7 +80,16 @@ export const questTileAt = (v) => Math.floor(v / QUEST_TILE);
 const insideTile = (p, tx, ty) => questTileAt(p.x) === tx && questTileAt(p.y) === ty;
 const within = (x, y, p, r) => (x - p.x) ** 2 + (y - p.y) ** 2 < r ** 2;
 
-export const questCampAt = (x, y) => QUEST_CAMPS.find((p) => within(x, y, p, QUEST_CAMP_RADIUS));
+const campTiles = new Map();
+for (const camp of QUEST_CAMPS) {
+  const { left, right, top, bottom } = questTileBounds(camp.x, camp.y, QUEST_CAMP_RADIUS);
+  for (let ty = top; ty <= bottom; ty++) for (let tx = left; tx <= right; tx++) {
+    const key = questTileKey(tx, ty);
+    if (!campTiles.has(key)) campTiles.set(key, []);
+    campTiles.get(key).push(camp);
+  }
+}
+export const questCampAt = (x, y) => campTiles.get(questTileKey(questTileAt(x), questTileAt(y)))?.find((p) => within(x, y, p, QUEST_CAMP_RADIUS));
 export const questCamp = (x, y) => !!questCampAt(x, y);
 
 export function questPoolScale(pool, dx, dy) {
@@ -100,12 +111,21 @@ function poolContains(pool, x, y, pad) {
   return d < questPoolScale(pool, (x - pool.x) / (pool.w / 2 + pad) / d, (y - pool.y) / (pool.h / 2 + pad) / d);
 }
 
+// The lowest possible coast elevation across both shoreline curves.
+const INLAND_EDGE = Math.min(S * (10150 - 670 - 350), 20250 - 1530 - 840);
+
 export function questShore(x) {
-  x /= S;
-  return S * (10150 + 670 * Math.sin(x / 1980) + 350 * Math.cos(x / 740));
+  const coast = S * (10150 + 670 * Math.sin(x / S / 1980) + 350 * Math.cos(x / S / 740));
+  const outside = Math.abs(x) - QUEST_CORE_EDGE;
+  if (outside <= 0) return coast;
+  const blend = Math.min(1, outside / 7400);
+  const frontier = 20250 + 1530 * Math.sin(x / 5700) + 840 * Math.sin(x / 2130);
+  return coast + (frontier - coast) * blend * blend * (3 - 2 * blend);
 }
 
 export function questRegion(x, y) {
+  const frontier = frontierRegion(x, y);
+  if (frontier) return frontier;
   x /= S;
   y /= S;
   if (y > 6490 + 540 * Math.sin(x / 1700)) return 'shore';
@@ -116,16 +136,19 @@ export function questRegion(x, y) {
 
 export function questTileBounds(x, y, radius) {
   return {
-    left: Math.max(-TILE_COUNT, questTileAt(x - radius)), right: Math.min(TILE_COUNT - 1, questTileAt(x + radius)),
-    top: Math.max(-TILE_COUNT, questTileAt(y - radius)), bottom: Math.min(TILE_COUNT - 1, questTileAt(y + radius)),
+    left: Math.max(questTileAt(QUEST_BOUNDS.left), questTileAt(x - radius)),
+    right: Math.min(questTileAt(QUEST_BOUNDS.right) - 1, questTileAt(x + radius)),
+    top: Math.max(questTileAt(QUEST_BOUNDS.top), questTileAt(y - radius)),
+    bottom: Math.min(questTileAt(QUEST_BOUNDS.bottom) - 1, questTileAt(y + radius)),
   };
 }
 
 // Piers sit on tile centres so one chunk can paint the whole jetty.
-const PIER_X = [-8704, 1536, 13824];
+const PIER_X = [-8704, 1536, 13824, -57856, 60928];
 export const QUEST_PIERS = PIER_X;
 
 export function questWater(x, y, pad = 0) {
+  if (y + pad <= INLAND_EDGE) return false;
   const coast = questShore(x);
   if (y + pad <= coast) return false;
   return y + pad > coast + 405 || !PIER_X.some((pier) => Math.abs(pier - x) + pad < 99);
@@ -133,16 +156,19 @@ export function questWater(x, y, pad = 0) {
 
 export const questPier = (x) => PIER_X.includes(x);
 
+export const QUEST_ROAD_NETWORK = questRoadNetwork(PIER_X, questShore);
+const ROADS_BY_TILE = indexQuestRoads(QUEST_ROAD_NETWORK);
+
 export class Tidelands {
   constructor(seed = QUEST_SEED) {
     this.seed = seed;
     this.tiles = new Map();
-    this.network = questRoadNetwork(PIER_X, questShore);
   }
 
   tile(tx, ty) {
     const key = questTileKey(tx, ty);
-    if (this.tiles.has(key)) return this.tiles.get(key);
+    const cached = this.tiles.get(key);
+    if (cached) return cached;
     const size = QUEST_TILE, x = tx * size, y = ty * size, centerX = x + size / 2, centerY = y + size / 2;
     const seed = (this.seed ^ Math.imul(tx + 51, 73856093) ^ Math.imul(ty + 57, 19349663)) >>> 0;
     const rng = makeRng(seed);
@@ -153,12 +179,14 @@ export class Tidelands {
     const holds = QUEST_STRONGHOLDS.filter((h) => Math.abs(h.x - centerX) < HOLD_HALF_W + size && Math.abs(h.y - centerY) < HOLD_HALF_W + size);
     const solids = [];
     const props = [];
-    const roads = questTileRoads(this.network, x, y, size);
+    const roads = ROADS_BY_TILE.get(key) || [];
     const points = [];
     const dry = (a, b) => !questWater(a, b, 44);
+    const nearbyCamps = QUEST_CAMPS.filter((p) => Math.abs(p.x - centerX) < 1350 && Math.abs(p.y - centerY) < 1350);
+    const nearbyLairs = QUEST_LANDMARKS.filter((p) => Math.abs(p.x - centerX) < 850 && Math.abs(p.y - centerY) < 850);
     const add = (kind, x1, y1, w, h) => {
-      if (!dry(x1, y1) || QUEST_CAMPS.some((p) => within(x1, y1, p, QUEST_CAMP_RADIUS + 190))
-        || QUEST_LANDMARKS.some((p) => within(x1, y1, p, 195)) || questHoldAt(x1, y1, 330)) return;
+      if (!dry(x1, y1) || nearbyCamps.some((p) => within(x1, y1, p, QUEST_CAMP_RADIUS + 190))
+        || nearbyLairs.some((p) => within(x1, y1, p, 195)) || questHoldAt(x1, y1, 330)) return;
       solids.push({ kind, x: x1, y: y1, w, h, round: kind === 'boulder' });
     };
 
@@ -174,7 +202,22 @@ export class Tidelands {
 
     // Tile margins keep neighboring paths connected. Long faces have open
     // ends and central cuts, so players can see and walk around the barrier.
-    if (region === 'chalk' && rng.chance(0.78)) {
+    const terrain = QUEST_FRONTIER[region]?.terrain;
+    const feature = (kind, px, py, width, height) => {
+      // A winding paved road stays clear even when it enters a rockier biome.
+      if (!onQuestRoad(roads, px, py, Math.max(width, height) / 2 + 36)) add(kind, px, py, width, height);
+    };
+    if ((terrain === 'ridge' || terrain === 'dunes') && rng.chance(0.64)) {
+      const ridgeY = y + rng.range(315, 700), span = rng.range(190, 340);
+      const kind = terrain === 'ridge' ? 'cliff' : 'boulder';
+      feature(kind, x + 235, ridgeY, terrain === 'ridge' ? span : 114, terrain === 'ridge' ? 86 : 84);
+      feature(kind, x + 738, ridgeY + rng.range(-50, 135), terrain === 'ridge' ? span * 0.88 : 106, 94);
+    } else if (terrain === 'pools' && rng.chance(0.77)) {
+      feature('pool', x + rng.range(275, 390), y + rng.range(300, 460), rng.range(240, 440), rng.range(230, 420));
+      feature('pool', x + rng.range(680, 770), y + rng.range(610, 735), rng.range(200, 375), rng.range(220, 430));
+    } else if (terrain === 'meadow' && rng.chance(0.37)) {
+      feature('wall', x + 600, y + 655, rng.range(125, 240), 33);
+    } else if (region === 'chalk' && rng.chance(0.78)) {
       const ridgeY = y + rng.range(335, 710);
       const gap = x + rng.range(370, 600);
       add('cliff', (x + 65 + gap - 103) / 2, ridgeY, gap - x - 168, 68);
@@ -187,12 +230,12 @@ export class Tidelands {
       add('pool', x + 325, y + 465, rng.range(190, 336), rng.range(200, 430));
       add('pool', x + 754, y + 675, rng.range(160, 240), rng.range(135, 265));
     } else if (rng.chance(0.58)) {
-      add('boulder', x + rng.range(190, 805), y + rng.range(190, 805), 99, 89);
+      feature('boulder', x + rng.range(190, 805), y + rng.range(190, 805), 99, 89);
     }
 
     buildQuestScenery({
       x, y, size, rng: makeRng(seed ^ 0x654f4c3b), habitat: questRegion,
-      camps: QUEST_CAMPS, landmarks: QUEST_LANDMARKS, piers: PIER_X, shore: questShore,
+      camps: nearbyCamps, landmarks: nearbyLairs, piers: PIER_X, shore: questShore,
       sets: [...holds.map((h) => ({ x: h.x, y: h.y, props: HOLD_PROPS, reach: HOLD_HALF_W + 200 })),
         ...QUEST_TIDESTONES.map((p) => ({ x: p.x, y: p.y, props: STONE_PROPS, reach: 140 }))],
       onRoad: (px, py, pad) => onQuestRoad(roads, px, py, pad),
@@ -200,13 +243,13 @@ export class Tidelands {
         const { x: px, y: py, setPiece } = prop;
         const clearance = hit ? Math.max(hit.w, hit.h) * 0.5 : 8;
         if (questWater(px, py, clearance) || blocksQuestTile(solids, px, py, clearance)) return;
-        if (!setPiece && (QUEST_CAMPS.some((p) => within(px, py, p, QUEST_CAMP_RADIUS + 45))
-          || QUEST_LANDMARKS.some((p) => within(px, py, p, 165)) || questHoldAt(px, py, 70)
+        if (!setPiece && (nearbyCamps.some((p) => within(px, py, p, QUEST_CAMP_RADIUS + 45))
+          || nearbyLairs.some((p) => within(px, py, p, 165)) || questHoldAt(px, py, 70)
           || QUEST_TIDESTONES.some((p) => within(px, py, p, 150)))) return;
         if (hit && (px - hit.w / 2 < x || px + hit.w / 2 > x + size ||
           py - hit.h / 2 < y || py + hit.h / 2 > y + size)) return;
-        if (hit && (QUEST_CAMPS.some((p) => within(px, py, p, 77 + clearance))
-          || QUEST_LANDMARKS.some((p) => within(px, py, p, 98 + clearance)))) return;
+        if (hit && (nearbyCamps.some((p) => within(px, py, p, 77 + clearance))
+          || nearbyLairs.some((p) => within(px, py, p, 98 + clearance)))) return;
         props.push({ ...prop, hit });
         if (hit) solids.push(hit);
       },
@@ -227,13 +270,14 @@ export class Tidelands {
       const px = near ? clamp(cluster.x + rng.range(-365, 365), x + 45, x + 979) : x + rng.range(45, 979);
       const py = near ? clamp(cluster.y + rng.range(-365, 365), y + 45, y + 979) : y + rng.range(45, 979);
       if (!dry(px, py) || blocksQuestTile(solids, px, py, 36) || questHoldAt(px, py, 120)
-        || QUEST_CAMPS.some((p) => within(px, py, p, QUEST_CAMP_RADIUS + 330))) continue;
+        || nearbyCamps.some((p) => within(px, py, p, QUEST_CAMP_RADIUS + 330))) continue;
       if (points.some((p) => within(px, py, p, 105))) continue;
       const habitat = questRegion(px, py);
       points.push({ key: `${key}:${i++}`, type: rng.pick(QUEST_REGIONS[habitat].pools), x: px, y: py, region: habitat });
     }
     const tile = { key, tx, ty, x, y, region, seed, solids, props, points, roads, bins: hitBins(solids, x, y) };
     this.tiles.set(key, tile);
+    if (this.tiles.size > TILE_CACHE_LIMIT) this.tiles.delete(this.tiles.keys().next().value);
     return tile;
   }
 
@@ -243,7 +287,8 @@ export class Tidelands {
   }
 
   blocked(x, y, radius = 16) {
-    if (Math.abs(x) + radius >= QUEST_HALF || Math.abs(y) + radius >= QUEST_HALF || questWater(x, y, radius)) return true;
+    if (x - radius <= QUEST_BOUNDS.left || x + radius >= QUEST_BOUNDS.right ||
+        y - radius <= QUEST_BOUNDS.top || y + radius >= QUEST_BOUNDS.bottom || questWater(x, y, radius)) return true;
     const tx = questTileAt(x), ty = questTileAt(y);
     const tile = this.tile(tx, ty);
     const ix = Math.floor((x - tile.x) / HIT_CELL), iy = Math.floor((y - tile.y) / HIT_CELL);
@@ -273,9 +318,9 @@ export class Tidelands {
 
   place(point, radius = 24) {
     if (!this.blocked(point.x, point.y, radius)) return { x: point.x, y: point.y };
-    const edge = QUEST_HALF - radius - 1;
-    const x = clamp(point.x, -edge, edge);
-    const y = clamp(point.y, -edge, Math.min(edge, questShore(x) - radius - 1));
+    const margin = radius + 1;
+    const x = clamp(point.x, QUEST_BOUNDS.left + margin, QUEST_BOUNDS.right - margin);
+    const y = clamp(point.y, QUEST_BOUNDS.top + margin, Math.min(QUEST_BOUNDS.bottom, questShore(x)) - margin);
     if (!this.blocked(x, y, radius)) return { x, y };
     for (let r = 24; r <= 264; r += 24) for (let i = 0; i < 8; i++) {
       const a = i * Math.PI / 4;
@@ -327,8 +372,7 @@ export function questMoveInput(x, y) {
 // The circle is only a rally point, so nothing on the ground stops it. It stays
 // inside the world and no farther out to sea than the end of a pier.
 export function questMarch(map, center, input, dt) {
-  const edge = QUEST_HALF - QUEST_RADIUS;
-  const x = clamp(center.x + input.x * QUEST_SPEED * dt, -edge, edge);
-  const y = clamp(center.y + input.y * QUEST_SPEED * dt, -edge, questShore(x) + 380);
+  const x = clamp(center.x + input.x * QUEST_SPEED * dt, QUEST_BOUNDS.left + QUEST_RADIUS, QUEST_BOUNDS.right - QUEST_RADIUS);
+  const y = clamp(center.y + input.y * QUEST_SPEED * dt, QUEST_BOUNDS.top + QUEST_RADIUS, Math.min(QUEST_BOUNDS.bottom - QUEST_RADIUS, questShore(x) + 380));
   return { x, y };
 }

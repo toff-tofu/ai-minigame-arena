@@ -550,7 +550,8 @@
           </section>
         </div>
         <section class="lobby-panel frame quest-map-panel" aria-labelledby="qt-chart-title">
-          <div class="panel-head"><h3 id="qt-chart-title">Tidelands</h3><span class="party-code" id="qt-camp-count"></span></div>
+          <div class="panel-head"><h3 id="qt-chart-title">Quest atlas</h3><span class="party-code" id="qt-camp-count"></span></div>
+          <label class="field quest-chart-view"><span>Map view</span><select id="qt-chart-view"></select></label>
           <div class="quest-chart">
             <canvas id="qt-chart" width="760" height="646" aria-hidden="true"></canvas>
             <div id="qt-chart-labels" class="quest-missions" aria-label="Regions and landmarks"></div>
@@ -577,6 +578,7 @@
       <div class="match quest-run" id="qt-run" hidden>
         <div class="dv-top quest-objective">
           <h2 id="qt-region"></h2>
+          <p id="qt-subarea" class="quest-subarea"></p>
           <p class="clock-note" id="qt-region-status" role="status"></p>
           <div class="bossbar" id="qt-boss" hidden><b></b><small></small><div class="bar"><i></i></div></div>
         </div>
@@ -602,7 +604,8 @@
         </div>
       </div>
       <dialog class="frame quest-pack" id="qt-world-map" aria-labelledby="qt-live-title">
-        <div class="panel-head"><h3 id="qt-live-title">Tidelands</h3><form method="dialog"><button class="btn btn-quiet" type="submit">Close</button></form></div>
+        <div class="panel-head"><h3 id="qt-live-title">Quest atlas</h3><form method="dialog"><button class="btn btn-quiet" type="submit">Close</button></form></div>
+        <label class="field quest-chart-view"><span>Map view</span><select id="qt-live-view"></select></label>
         <div class="quest-chart">
           <canvas id="qt-live-chart" width="760" height="646" aria-hidden="true"></canvas>
           <div id="qt-live-labels" class="quest-missions"></div>

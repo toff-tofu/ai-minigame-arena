@@ -1,3 +1,4 @@
+import { QUEST_FRONTIER_ROADS, QUEST_FRONTIER_LAIRS, QUEST_FRONTIER_CAMPS, QUEST_FRONTIER, QUEST_TILE } from './quest-frontier.js';
 import { QUEST_SCALE, QUEST_STRONGHOLDS } from './quest-sites.js';
 
 // Highway waypoints in the original half-size coordinates.
@@ -31,33 +32,47 @@ function road(material, width, points) {
 
 export function questRoadNetwork(piers, shore) {
   const grow = ([x, y]) => [x * QUEST_SCALE, y * QUEST_SCALE];
-  const pierCamps = [[-4650, 9070], [560, 7750], [6820, 7880]].map(grow);
+  const pierCamps = [[-4650, 9070], [560, 7750], [6820, 7880]].map(grow).concat([[-58000, 17700], [61000, 14100]]);
   const landings = piers.map((x, i) => ['dirt', 111, [pierCamps[i], [x + 54, shore(x) - 570], [x, shore(x) - 175]]]);
   const highways = ROUTES.map(([material, width, points]) => [material, width, points.map(grow)]);
   const spurs = QUEST_STRONGHOLDS.map(({ spur }) => ['cobble', 104, spur]);
-  return [...highways, ...landings, ...spurs].map(([material, width, points]) => road(material, width, points));
+  const bossRoads = QUEST_FRONTIER_LAIRS.map((site) => {
+    const camps = QUEST_FRONTIER_CAMPS.filter((camp) => camp.region === site.region);
+    const nearest = camps.reduce((a, b) => Math.hypot(site.x - a.x, site.y - a.y) < Math.hypot(site.x - b.x, site.y - b.y) ? a : b);
+    return [QUEST_FRONTIER[site.region].road, 124, [[nearest.x, nearest.y], [site.x, site.y]]];
+  });
+  return [...highways, ...landings, ...spurs, ...QUEST_FRONTIER_ROADS, ...bossRoads]
+    .map(([material, width, points]) => road(material, width, points));
 }
 
-// Keep only continuous road sections visible in this chunk, with space for tapered edges.
-export function questTileRoads(network, x, y, size) {
-  const roads = [];
+// Index just the sections a chunk can see. Their order and global points stay
+// the same across chunk edges, including where two roads meet.
+export function indexQuestRoads(network) {
+  const index = new Map();
   const margin = 260;
   for (const { material, width, line } of network) {
-    let run = [];
-    const flush = () => { if (run.length > 1) roads.push({ material, width, line: run }); run = []; };
+    const runs = new Map();
     for (let i = 0; i < line.length - 1; i++) {
       const a = line[i], b = line[i + 1];
-      if (Math.max(a[0], b[0]) < x - margin || Math.min(a[0], b[0]) > x + size + margin ||
-          Math.max(a[1], b[1]) < y - margin || Math.min(a[1], b[1]) > y + size + margin) {
-        flush();
-        continue;
+      const left = Math.floor((Math.min(a[0], b[0]) - margin) / QUEST_TILE);
+      const right = Math.floor((Math.max(a[0], b[0]) + margin) / QUEST_TILE);
+      const top = Math.floor((Math.min(a[1], b[1]) - margin) / QUEST_TILE);
+      const bottom = Math.floor((Math.max(a[1], b[1]) + margin) / QUEST_TILE);
+      for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) {
+        const key = `${x},${y}`;
+        let run = runs.get(key);
+        if (!run || run.last !== i - 1) {
+          run = { material, width, line: [a], last: i };
+          if (!index.has(key)) index.set(key, []);
+          index.get(key).push(run);
+          runs.set(key, run);
+        }
+        run.line.push(b);
+        run.last = i;
       }
-      if (!run.length) run.push(a);
-      run.push(b);
     }
-    flush();
   }
-  return roads;
+  return index;
 }
 
 export function onQuestRoad(roads, x, y, extra = 0) {

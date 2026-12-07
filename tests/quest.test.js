@@ -5,7 +5,8 @@ import { ALL } from '../public/js/sim/bestiary.js';
 import { createMind, decodeParams } from '../public/js/sim/brain.js';
 import { dungeonView } from '../public/js/sim/dungeon.js';
 import { spawnMonster } from '../public/js/sim/monsters.js';
-import { QUEST_CAMPS, QUEST_CAMP_RADIUS, QUEST_HALF, QUEST_LANDMARKS, QUEST_PIERS, QUEST_RADIUS, QUEST_REGIONS, QUEST_START_CAMP, QUEST_TILE, Tidelands, questCamp, questCampById, questMarch, questMoveInput, questRegion, questShore } from '../public/js/sim/quest-data.js';
+import { QUEST_CHART_VIEWS, QUEST_FRONTIER, QUEST_FRONTIER_CAMPS, QUEST_FRONTIER_ROADS, QUEST_SUBAREAS, questSubarea } from '../public/js/sim/quest-frontier.js';
+import { QUEST_BOUNDS, QUEST_CORE_EDGE, QUEST_CAMPS, QUEST_CAMP_RADIUS, QUEST_HALF, QUEST_LANDMARKS, QUEST_PIERS, QUEST_RADIUS, QUEST_REGIONS, QUEST_START_CAMP, QUEST_TILE, Tidelands, questCamp, questCampById, questMarch, questMoveInput, questRegion, questShore } from '../public/js/sim/quest-data.js';
 import { QUEST_RAID_SITES, QUEST_STRONGHOLDS, QUEST_TIDESTONES, strongholdHeart, strongholdWalls } from '../public/js/sim/quest-sites.js';
 import { QUEST_PROPS, QUEST_PROP_VARIANTS } from '../public/js/sim/quest-scenery.js';
 import { QUEST_FEUD_TICKS, QUEST_RAID_WAVES, QuestWorld } from '../public/js/sim/quest.js';
@@ -37,7 +38,9 @@ test('Tidelands has continuous paths, solid terrain, and regional populations', 
   const map = new Tidelands();
   const tiles = [];
   map.forTiles(0, 0, QUEST_HALF, (tile) => tiles.push(tile));
-  assert.equal(tiles.length, 48 * 48);
+  assert.equal(tiles.length, 156 * 148);
+  const area = (QUEST_BOUNDS.right - QUEST_BOUNDS.left) * (QUEST_BOUNDS.bottom - QUEST_BOUNDS.top);
+  assert.ok(area / (2 * QUEST_CORE_EDGE) ** 2 >= 10);
   assert.ok(QUEST_CAMPS.every(({ x, y }) => !map.blocked(x, y, 30)));
   assert.ok(QUEST_LANDMARKS.every((site) => questRegion(site.x, site.y) === site.region && ALL[site.type].boss));
   assert.ok(tiles.some(({ points }) => points.length === 3));
@@ -57,6 +60,43 @@ test('Tidelands has continuous paths, solid terrain, and regional populations', 
   assert.equal(Math.hypot(...Object.values(questMoveInput(1, 1))), 1);
   const landed = map.place({ x: 0, y: coast + 1400 }, 23);
   assert.ok(!map.blocked(landed.x, landed.y, 23));
+});
+
+test('the frontier has regional camps and chart views, with existing camp coordinates intact', () => {
+  const map = new Tidelands();
+  const routePoints = new Set(QUEST_FRONTIER_ROADS.flatMap(([, , points]) => points.map(([x, y]) => `${x},${y}`)));
+  assert.deepEqual([QUEST_START_CAMP.x, QUEST_START_CAMP.y], [1120, 15500]);
+  for (const { id, region, x, y } of QUEST_FRONTIER_CAMPS) {
+    assert.ok(routePoints.has(`${x},${y}`), id + ' has a road');
+    assert.ok(!map.blocked(x, y, 30), id + ' has clear ground');
+    assert.equal(questRegion(x, y), region);
+    const { left, top, right, bottom } = QUEST_CHART_VIEWS.find((view) => view.id === region).bounds;
+    assert.ok(x > left && x < right && y > top && y < bottom, id + ' fits its chart');
+  }
+  for (const [id, region] of Object.entries(QUEST_FRONTIER)) {
+    assert.equal(questRegion(...region.chart), id, region.name);
+    assert.ok(QUEST_LANDMARKS.some((site) => site.region === id), region.name + ' has a landmark');
+    const { areas } = QUEST_SUBAREAS[id];
+    assert.equal(new Set(areas.map(({ color }) => color)).size, 3);
+    for (const area of areas) {
+      assert.equal(questRegion(area.x, area.y), id, area.name);
+      assert.equal(questSubarea(id, area.x, area.y), area);
+    }
+  }
+  assert.equal(questMarch(map, { x: 0, y: QUEST_BOUNDS.top + 90 }, { x: 0, y: -1 }, 1).y, QUEST_BOUNDS.top + QUEST_RADIUS);
+  assert.ok(map.tiles.size < 160, 'checking camps never loads the entire expanded map');
+});
+
+test('a squad crosses from the old map into Caskshore without rejoining or respawning', () => {
+  const field = new QuestWorld();
+  const squad = field.addSquad('scout', [spec()]);
+  occupy(field, squad, -23400, 2175);
+  assert.equal(questRegion(squad.center.x, squad.center.y), 'woods');
+  drive(field, squad, -1, 0, 165);
+  const snapshot = field.snapshot(squad);
+  assert.equal(snapshot.region, 'cask');
+  assert.equal(snapshot.spawn, 1);
+  assert.equal(squad.members[0].f.st === 'dead', false);
 });
 
 test('scenery uses all ten variants per family and solid footprints match the shared map', () => {
@@ -409,7 +449,7 @@ test('the squad circle crosses solid ground while vessels still walk around it',
   assert.ok(center.y > wall.y + 120, 'the circle is not stopped by the wall');
   assert.ok(map.move({ x: wall.x, y: wall.y - 120 }, 0, 300, 23).y < wall.y, 'a body is');
   for (let i = 0; i < 9000; i++) center = questMarch(map, center, { x: 1, y: 1 }, 1 / 20);
-  assert.ok(center.x < QUEST_HALF && center.y < questShore(center.x) + 400, 'the circle stays in the world');
+  assert.ok(center.x < QUEST_BOUNDS.right && center.y < questShore(center.x) + 400, 'the circle stays in the world');
 
   const heart = strongholdHeart(hold);
   const points = [];

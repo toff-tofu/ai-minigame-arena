@@ -5,9 +5,10 @@ import { cel, flat, lines, poly, style, TAU } from './inkkit.js';
 import { paintQuestGround, questFloorColor } from './quest-ground.js';
 import { createQuestPropCache, drawQuestPropLife } from './quest-props.js';
 import { makeRng } from '../sim/rng.js';
-import { QUEST_HALF, QUEST_LANDMARKS, QUEST_RADIUS, QUEST_REGIONS, QUEST_TILE, questRegion, questShore, questWater } from '../sim/quest-data.js';
+import { QUEST_BOUNDS, QUEST_LANDMARKS, QUEST_RADIUS, QUEST_REGIONS, QUEST_ROAD_NETWORK, QUEST_TILE, questRegion, questShore, questWater } from '../sim/quest-data.js';
+import { QUEST_FRONTIER, questSubarea } from '../sim/quest-frontier.js';
 import { questPropDepth, questPropWidth } from '../sim/quest-scenery.js';
-import { HOLD_HALF_H, HOLD_HALF_W, QUEST_RAID_RADIUS, QUEST_RAID_SITES, QUEST_SCALE, QUEST_STONE_RADIUS, QUEST_STRONGHOLDS, QUEST_TIDESTONES } from '../sim/quest-sites.js';
+import { HOLD_HALF_H, HOLD_HALF_W, QUEST_RAID_RADIUS, QUEST_RAID_SITES, QUEST_STONE_RADIUS, QUEST_STRONGHOLDS, QUEST_TIDESTONES } from '../sim/quest-sites.js';
 
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 const CACHE_BYTES = 118 * 1024 * 1024;
@@ -300,7 +301,8 @@ export class QuestArena extends DungeonArena {
     const scaleX = z * questPropWidth(variant), scaleY = z * questPropDepth(variant);
     const { canvas, half, height, width, fullHeight } = this.propSprite(kind, variant);
     ctx.drawImage(canvas, sx - half * scaleX, sy - height * scaleY, width * scaleX, fullHeight * scaleY);
-    if (kind === 'lantern' || kind === 'fire' || (variant % 4 === 0 && (kind === 'fungi' || kind === 'shrub' || kind === 'reed'))) {
+    if (['lantern', 'fire', 'kiln', 'hive'].includes(kind) ||
+        (variant % 4 === 0 && ['fungi', 'shrub', 'reed', 'heather', 'saltbush'].includes(kind))) {
       ctx.save();
       ctx.translate(sx, sy);
       ctx.scale(scaleX, scaleY);
@@ -310,58 +312,88 @@ export class QuestArena extends DungeonArena {
   }
 }
 
-export function drawQuestChart(canvas) {
-  const g = canvas.getContext('2d'), edge = QUEST_HALF;
+export function drawQuestChart(canvas, bounds = QUEST_BOUNDS, overview = true) {
+  const g = canvas.getContext('2d'), { left, top, right, bottom } = bounds;
   const w = canvas.width, h = canvas.height, rng = makeRng(92851);
-  const X = (x) => (x + edge) * w / (edge * 2);
-  const Y = (y) => (y + edge) * h / (edge * 2);
+  const dx = right - left, dy = bottom - top;
+  const X = (x) => (x - left) * w / dx;
+  const Y = (y) => (y - top) * h / dy;
+  const visible = ({ x, y }) => x >= left && x <= right && y >= top && y <= bottom;
   g.fillStyle = '#253f46'; g.fillRect(0, 0, w, h);
-  const K = QUEST_SCALE, cell = 208 * K;
-  for (let y = -edge; y < edge; y += cell) for (let x = -edge; x < edge; x += cell) {
+  // The atlas samples at a fixed pixel density even as the world grows.
+  const step = Math.max(160, dx / (w / 4.2));
+  for (let y = top; y < bottom; y += step) for (let x = left; x < right; x += step) {
     if (y > questShore(x)) continue;
-    const col = QUEST_REGIONS[questRegion(x, y)].color;
-    g.fillStyle = alpha(col, 0.70 + 0.17 * rng.next());
-    g.fillRect(X(x), Y(y), (cell + 1) * w / (edge * 2), (cell + 1) * h / (edge * 2));
+    const province = questRegion(x, y);
+    const col = questSubarea(province, x, y)?.color ?? QUEST_REGIONS[province].color;
+    g.fillStyle = alpha(col, 0.77 + 0.13 * rng.next());
+    g.fillRect(X(x), Y(y), step * w / dx + 0.5, step * h / dy + 0.5);
   }
-  for (let band = -3; band <= 4; band++) {
-    g.strokeStyle = band === 0 ? '#d0b47e9d' : '#a3bdad45';
-    g.lineWidth = band === 0 ? 2.8 : 1;
+  for (let band = -2; band <= 4; band++) {
+    g.strokeStyle = band === 0 ? '#d0b47eab' : '#a3bdad45';
+    g.lineWidth = band === 0 ? 2.3 : 0.9;
     g.beginPath();
-    for (let x = -edge; x <= edge; x += 129 * K) g.lineTo(X(x), Y(questShore(x) + band * 186 * K + Math.sin(x / 217 / K) * 31 * K));
+    for (let x = left; x <= right + step; x += step) {
+      g.lineTo(X(x), Y(questShore(x) + band * step * 0.85 + Math.sin(x / 440) * 57));
+    }
     g.stroke();
   }
-  for (let i = 0; i < 1370; i++) {
-    const x = rng.range(-edge, edge), y = rng.range(-edge, edge);
-    g.fillStyle = y > questShore(x) ? '#a2c8bd32' : rng.pick(['#292d2c5f', '#e4c68933', '#bdcf8746']);
-    g.fillRect(X(x), Y(y), rng.range(1.2, y > questShore(x) ? 12 : 4), rng.range(1, 2.4));
+  for (let i = 0; i < 1750; i++) {
+    const x = rng.range(left, right), y = rng.range(top, bottom), sea = y > questShore(x);
+    g.fillStyle = sea ? '#a2c8bd32' : rng.pick(['#292d2c37', '#e4c68940', '#bdcf8736']);
+    g.fillRect(X(x), Y(y), rng.range(1, sea ? 8 : 4), rng.range(0.7, 2.1));
   }
-  for (let i = 0; i < 60; i++) {
-    const x = rng.range(-edge, edge), y = rng.range(-edge, 7100 * K);
-    if (i % 3 === 0 && questRegion(x, y) === 'marsh') continue;
-    const sx = X(x), sy = Y(y), n = rng.range(4, questRegion(x, y) === 'chalk' ? 22 : 15);
-    flat(g, poly([[sx - n, sy], [sx - n * 0.1, sy - n * 1.3], [sx + n, sy + n * 0.1]]),
-      questRegion(x, y) === 'chalk' ? '#a79783' : '#435b4c', style(1.2, false), 1.2);
+  // Small relief engravings give each part of the overview a different silhouette.
+  if (overview) for (let i = 0; i < 310; i++) {
+    const wx = rng.range(left, right), wy = rng.range(top, bottom);
+    if (wy > questShore(wx) - 480) continue;
+    const biome = QUEST_FRONTIER[questRegion(wx, wy)];
+    if (!biome) continue;
+    const [x, y] = [X(wx), Y(wy)], color = '#29393c6b';
+    if (biome.terrain === 'ridge') {
+      const tall = biome.name === 'Pinewatch' ? 0.8 : 1.2;
+      const r = rng.range(4, 10) * tall;
+      lines(g, [[x - r, y + r * 0.3, x - 1, y - r, x + r, y + r * 0.5],
+        [x - 1, y - r, x + r * 0.22, y - r * 0.35, x + r * 0.32, y + r * 0.15]], color, 0.9, style(1, false));
+    } else if (biome.terrain === 'pools') {
+      const r = rng.range(4, 8);
+      lines(g, [[x - r, y, x, y - 2, x + r, y], [x - r * 0.5, y + 3, x + r * 0.5, y + 3]], '#d4dac56d', 0.9, style(1, false));
+    } else if (biome.terrain === 'woods' || biome.terrain === 'meadow') {
+      lines(g, [[x - 4, y + 2, x, y - 4, x + 4, y + 2], [x, y, x, y + 5]], color, 0.95, style(1, false));
+    }
   }
-  for (const { x, y } of QUEST_RAID_SITES) {
-    g.strokeStyle = '#d9838ab8'; g.lineWidth = 1.4;
-    g.setLineDash([3, 3]);
-    g.beginPath(); g.arc(X(x), Y(y), 9, 0, TAU); g.stroke();
-    g.setLineDash([]);
+  for (const { line, material } of QUEST_ROAD_NETWORK) {
+    g.strokeStyle = ['planks', 'driftplank', 'glassbrick'].includes(material) ? '#d0c39d89' : '#382f3075';
+    g.lineWidth = overview ? 1 : 1.65;
+    g.beginPath();
+    for (let i = 0; i < line.length; i++) {
+      const [x, y] = line[i];
+      g.lineTo(X(x), Y(y));
+    }
+    g.stroke();
   }
-  for (const { x, y } of QUEST_TIDESTONES) {
-    g.fillStyle = '#bfe9dccc';
-    g.beginPath(); g.arc(X(x), Y(y), 2.6, 0, TAU); g.fill();
+  if (!overview) {
+    for (const site of QUEST_RAID_SITES.filter(visible)) {
+      g.strokeStyle = '#d9838ab8'; g.lineWidth = 1.4;
+      g.setLineDash([3, 3]);
+      g.beginPath(); g.arc(X(site.x), Y(site.y), 9, 0, TAU); g.stroke();
+      g.setLineDash([]);
+    }
+    for (const stone of QUEST_TIDESTONES.filter(visible)) {
+      g.fillStyle = '#bfe9dccc';
+      g.beginPath(); g.arc(X(stone.x), Y(stone.y), 2.6, 0, TAU); g.fill();
+    }
+    for (const site of QUEST_STRONGHOLDS.filter(visible)) {
+      const a = X(site.x), b = Y(site.y), rw = Math.max(7, HOLD_HALF_W * w / dx), rh = Math.max(5, HOLD_HALF_H * h / dy);
+      flat(g, poly([[a - rw, b - rh], [a + rw, b - rh], [a + rw, b + rh], [a - rw, b + rh]]), '#5b4a52', style(1.4, false), 1.2);
+      flat(g, poly([[a - rw * 0.45, b - rh * 0.6], [a + rw * 0.45, b - rh * 0.6], [a + rw * 0.45, b + rh * 0.3], [a - rw * 0.45, b + rh * 0.3]]), '#d98f6c', style(1.1, false), 1);
+    }
   }
-  for (const { x, y } of QUEST_STRONGHOLDS) {
-    const a = X(x), b = Y(y), rw = Math.max(9, HOLD_HALF_W * w / (edge * 2)), rh = Math.max(7, HOLD_HALF_H * h / (edge * 2));
-    flat(g, poly([[a - rw, b - rh], [a + rw, b - rh], [a + rw, b + rh], [a - rw, b + rh]]), '#5b4a52', style(1.4, false), 1.2);
-    flat(g, poly([[a - rw * 0.45, b - rh * 0.6], [a + rw * 0.45, b - rh * 0.6], [a + rw * 0.45, b + rh * 0.3], [a - rw * 0.45, b + rh * 0.3]]), '#d98f6c', style(1.1, false), 1);
+  for (const site of QUEST_LANDMARKS.filter(visible)) {
+    const a = X(site.x), b = Y(site.y), r = overview ? 3.7 : 6;
+    flat(g, poly([[a, b - r], [a + r, b], [a, b + r], [a - r, b]]), '#e3b386', style(1, false), 1);
   }
-  for (const { x, y } of QUEST_LANDMARKS) {
-    const a = X(x), b = Y(y);
-    flat(g, poly([[a, b - 7], [a + 6, b], [a, b + 7], [a - 6, b]]), '#dca676', style(1.25, false), 1.2);
-  }
-  const cx = 54, cy = h - 46;
+  const cx = 43, cy = h - 39;
   g.strokeStyle = '#d2c59089'; g.lineWidth = 1.5;
   g.beginPath(); g.arc(cx, cy, 23, 0, TAU); g.stroke();
   flat(g, poly([[cx, cy - 31], [cx + 6, cy], [cx, cy + 20], [cx - 6, cy]]), '#ead7b2', style(1.5, false), 1);

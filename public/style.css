@@ -1381,6 +1381,12 @@ details > * + * { margin-top: 10px; }
   border: 1px solid #a7ad8270; border-radius: 5px;
   box-shadow: 0 0 0 3px #191820, 0 12px 25px #110d19a6;
 }
+.quest-chart-view { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 12px; margin: 0 0 5px; }
+.quest-chart-view select { flex: 1; min-width: 0; }
+.quest-chart[data-overview='true'] .quest-region-name { font-size: clamp(9px, 1.2vw, 17px); }
+.quest-chart[data-overview='true'] .quest-camp-pin { width: 14px; height: 14px; }
+.quest-chart[data-overview='true'] .quest-camp-pin::before { width: 5px; height: 5px; }
+.quest-chart [hidden] { display: none !important; }
 .quest-chart canvas, .quest-missions { position: absolute; inset: 0; width: 100%; height: 100%; }
 .quest-chart::after { position: absolute; inset: 0; content: ''; pointer-events: none; box-shadow: inset 0 0 40px #11121f9c; }
 .quest-region-name {
@@ -1420,6 +1426,7 @@ button.quest-camp-pin:focus-visible { outline: 2px solid #faecc0; }
 .quest-objective { z-index: 1; }
 .quest-objective h2 { color: var(--bone); font: 800 clamp(21px, 3vw, 37px)/1 var(--display); text-shadow: 0 2px 4px var(--ink), 0 0 14px var(--ink); text-align: center; }
 .quest-objective p { margin: 0; text-align: center; }
+.quest-objective .quest-subarea { color: var(--bone); font-weight: 700; text-shadow: 0 1px 4px var(--ink), 0 0 10px var(--ink); }
 .quest-objective .clock-note { color: #eece9a; font-size: 14px; text-shadow: 0 1px 3px var(--ink); max-width: none; }
 .quest-objective .bossbar { max-width: 480px; }
 .quest-field-stats { position: absolute; top: var(--hud-top); right: var(--hud-inset); text-align: right; color: #dce1bd; text-shadow: 0 2px 4px var(--ink); }
@@ -1497,10 +1504,10 @@ button.quest-camp-pin:focus-visible { outline: 2px solid #faecc0; }
   .quest-armory-row { grid-template-columns: 52px minmax(0, 1fr); }
   .quest-armory-row > b { grid-column: 2; }
 }
-@media (max-width: 415px) {
+@media (max-width: 570px) {
   .topbar:has(.path a[data-screen='quest']) { padding-inline: 7px; }
   .topbar .path { gap: 1px; }
   .topbar .path a { display: grid; justify-items: center; grid-template-columns: 1fr; padding: 2px 3px; row-gap: 2px; }
   .topbar .path a .medal { grid-row: 1; width: 21px; height: 21px; }
-  .topbar .path a .path-step { font-size: 13px; }
+  .topbar .path a .path-step { font-size: 13px; white-space: nowrap; }
 }

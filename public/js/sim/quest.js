@@ -351,6 +351,11 @@ export class QuestWorld {
   }
 
   refreshSpawns() {
+    if (this.world.tick % 300 === 0) {
+      for (const [key, record] of this.spawns) {
+        if (!record.side && record.next <= this.world.tick) this.spawns.delete(key);
+      }
+    }
     const active = new Set();
     const squads = [...this.players.values()];
     for (const { center } of squads) this.map.forTiles(center.x, center.y, WAKE_RANGE, (tile) => {

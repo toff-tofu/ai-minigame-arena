@@ -72,14 +72,14 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 - There is no dodging, here or in the ring. Red marks on the floor show where a hit will land, and minds sense them as danger.
 - Fallen vessels get back up in the next room. A run is lost only when the whole party is down at once.
 
-**Quest.** Explore Tidelands, a continuous online world with five connected regions, twenty-five camps and six walled strongholds. Pick up to five of your Draft vessels and launch from the Quest tab. Lantern Landing is the first departure camp. Walk into other camps to unlock them, then choose any discovered camp on the Quest chart on your next departure.
+**Quest.** Explore thirteen connected regions in a shared online world about ten times the area of the original Tidelands. Trade roads link its seventy-four camps, six walled strongholds and thirteen lairs. Pick up to five of your Draft vessels and launch from the Quest tab. Lantern Landing is the first departure camp. Walk into other camps to unlock them, then choose any discovered camp on the Quest chart on your next departure.
 
 - Use **WASD** or the **arrow keys** to steer the squad circle. The circle is only a rally point, so it passes over rocks, walls and pools. Vessels walk around them, handle combat, and regroup after a fight. One that is cut off for a few seconds is called back to the circle.
-- Press **M** for the world map. It shows every squad in the world, the active raid, strongholds and tidestones.
+- Press **M** for the atlas. Use the whole-world chart to plan routes and switch to regional views to see named, color-coded subareas along with camps, squads, the active raid, strongholds and tidestones.
 - Camps are wide safe zones. Inside one, press **L** to change a vessel's weapon, spell or cloak.
 - Press **Enter** to chat with everyone in the world. What a squad says also appears above its circle.
 - Press **F** to raise blades. A squad with raised blades fights every other squad it meets, and they fight back. Blades stay raised for ten seconds after the last blow traded. Nobody can be hurt inside a camp.
-- Goals are listed in the corner with a compass bearing: break the six strongholds and their bosses, attune the twenty tidestones (each one heals the squad), finish hunts for regional monsters, and fell the five great foes at the landmarks.
+- Goals are listed in the corner with a compass bearing: break the six strongholds and their bosses, attune the twenty tidestones (each one heals the squad), finish hunts for regional monsters, and fell the great foes at thirteen landmarks.
 - Every few minutes the Tide Host lands at a raid ground. Squads that hold the ground through four waves and the boss share a large XP reward.
 - Monster and boss defeats award regular account XP, and vessels learn on their existing Draft minds. If the whole squad falls, it respawns at its nearest discovered camp and keeps the XP it earned. Camp discoveries are saved. Goal progress lasts for one visit to the world.
 
