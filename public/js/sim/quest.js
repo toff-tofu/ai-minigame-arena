@@ -8,7 +8,7 @@ import { initDungeonWorld, spawnMonster, dropHeart } from './monsters.js';
 import { makeRng } from './rng.js';
 import { isWeaponKind } from './arcana.js';
 import { QUEST_HALF, QUEST_LANDMARKS, QUEST_RADIUS, QUEST_REGIONS, QUEST_SEED, QUEST_SQUAD_LIMIT, QUEST_START_CAMP, Tidelands, questCamp, questCampAt, questCampById, questCampUnlocks, questEnemiesAt, questMarch, questMoveInput, questRegion } from './quest-data.js';
-import { QUEST_RAID_RADIUS, QUEST_RAID_SITES, QUEST_STONE_RADIUS, QUEST_TIDESTONES } from './quest-sites.js';
+import { QUEST_RAID_RADIUS, QUEST_RAID_SITES, QUEST_STONE_RADIUS, QUEST_TIDESTONES, questStoneAttunements } from './quest-sites.js';
 import { ALL } from './bestiary.js';
 
 const CELL = 256;
@@ -125,9 +125,10 @@ function nearEffect(center, r, x, y, padding = 0) {
 }
 
 export class QuestWorld {
-  constructor(seed = QUEST_SEED, onCampDiscovered = () => {}) {
+  constructor(seed = QUEST_SEED, { onCampDiscovered = () => {}, onStoneAttuned = () => {} } = {}) {
     this.seed = seed;
     this.onCampDiscovered = onCampDiscovered;
+    this.onStoneAttuned = onStoneAttuned;
     this.rng = makeRng(seed ^ 0x2b97ad);
     this.map = new Tidelands(seed);
     this.actors = new FieldActors();
@@ -168,7 +169,7 @@ export class QuestWorld {
     return nearest;
   }
 
-  addSquad(key, specs, display = '', { unlocked, start = QUEST_START_CAMP.id } = {}) {
+  addSquad(key, specs, display = '', { unlocked, attuned, start = QUEST_START_CAMP.id } = {}) {
     const camps = questCampUnlocks(unlocked);
     if (this.players.has(key) || !specs.length || specs.length > QUEST_SQUAD_LIMIT || !camps.has(start)) return null;
     const { x, y } = questCampById(start);
@@ -177,7 +178,7 @@ export class QuestWorld {
       lastInput: -1000, seq: -1, trail: [], respawnAt: 0, respawnCamp: null, spawnCount: 1,
       killed: 0, bosses: 0, xp: 0, lessons: new Map(), display,
       id: this.nextSquad++, team: 0, hostile: false, feudAt: -QUEST_FEUD_TICKS,
-      stones: new Set(), slain: new Set(), hunt: null, hunts: 0, raids: 0, duels: 0,
+      stones: questStoneAttunements(attuned), slain: new Set(), hunt: null, hunts: 0, raids: 0, duels: 0,
       stone: null, stoneT: 0, news: [],
     };
     this.newHunt(squad);
@@ -293,6 +294,7 @@ export class QuestWorld {
     squad.stone = null;
     squad.xp += XP.stone;
     for (const { f } of squad.members) if (f.st !== 'dead') f.hp = f.maxHp;
+    this.onStoneAttuned(squad);
     this.tell(squad, `${stone.name ?? 'Tidestone'} attuned. ${squad.stones.size} of ${QUEST_TIDESTONES.length} · +${XP.stone} XP`);
   }
 

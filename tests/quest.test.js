@@ -402,7 +402,7 @@ function approachCamp(field, squad, camp) {
 
 test('a wipe uses the nearest discovered camp and keeps earned XP', () => {
   const found = [];
-  const field = new QuestWorld(42, (s, camp) => found.push([s.key, camp.id]));
+  const field = new QuestWorld(42, { onCampDiscovered: (s, camp) => found.push([s.key, camp.id]) });
   const haven = questCampById('reedcross');
   const locked = questCampById('herons-rest');
   assert.equal(field.addSquad('locked', [spec()], '', { start: haven.id }), null);
@@ -436,7 +436,7 @@ test('Quest rejects a locked departure and restores camp discoveries from the pl
   const makeServer = () => createQuest({
     send: (client, message) => wire.push({ client, ...message }),
     cleanVessel: (v) => v,
-    campStore: { load: (key) => journal.get(key), save: (key, ids) => journal.set(key, ids) },
+    journal,
     pump: false,
   });
   const account = { ws: { open: true }, account: 'test-account' };
@@ -468,6 +468,62 @@ test('Quest rejects a locked departure and restores camp discoveries from the pl
   restarted.onMessage(sameAccount, { ...enter, camp: camp.id });
   assert.equal(wire.at(-1).t, 'qStart');
   assert.deepEqual(wire.at(-1).center, [camp.x, camp.y]);
+});
+
+test('completed Tidestones survive leaving and restarting without repeating the reward', () => {
+  const camp = questCampById('reedcross');
+  const campIds = [QUEST_START_CAMP.id, camp.id];
+  const account = { ws: { open: true }, account: 'stone-account' };
+  const journal = new Map([[account.account, { questCamps: campIds }]]);
+  const wire = [];
+  const makeServer = () => createQuest({
+    send: (client, message) => wire.push({ client, ...message }),
+    cleanVessel: (v) => v,
+    journal,
+    pump: false,
+  });
+  const stone = QUEST_TIDESTONES[0];
+  const otherStone = QUEST_TIDESTONES[1];
+  const hello = { t: 'qHello', key: 'a'.repeat(32), stones: [stone.id] };
+  const enter = { t: 'qEnter', vessels: [spec()], camp: camp.id, stones: [stone.id] };
+  const first = makeServer();
+  first.onMessage(account, hello);
+  assert.deepEqual(wire.at(-1).camps, campIds);
+  assert.deepEqual(wire.at(-1).stones, []);
+  first.onMessage(account, enter);
+  assert.deepEqual(wire.at(-1).goals.stones, []);
+
+  const squad = account.questSession.squad;
+  occupy(first.world, squad, stone.x, stone.y);
+  const fighter = squad.members[0].f;
+  fighter.hp = 10;
+  for (let i = 0; i < 10; i++) first.world.attune(squad);
+  assert.equal(fighter.hp, fighter.maxHp);
+  assert.deepEqual(wire.at(-1), { client: account, t: 'qStones', stones: [stone.id] });
+  assert.deepEqual(journal.get(account.account), { questCamps: campIds, questStones: [stone.id] });
+  occupy(first.world, squad, otherStone.x, otherStone.y);
+  first.world.attune(squad);
+  first.onMessage(account, { t: 'qLeave' });
+  assert.equal(wire.at(-2).t, 'qReward');
+  assert.equal(wire.at(-2).xp, 60);
+
+  first.onMessage(account, enter);
+  assert.deepEqual(wire.at(-1).goals.stones, [stone.id]);
+
+  const restarted = makeServer();
+  const returning = { ws: { open: true }, account: account.account }, guest = { ws: { open: true } };
+  restarted.onMessage(guest, hello);
+  assert.deepEqual(wire.at(-1).stones, []);
+  restarted.onMessage(returning, { ...hello, key: 'b'.repeat(32) });
+  assert.deepEqual(wire.at(-1).stones, [stone.id]);
+  restarted.onMessage(returning, enter);
+  assert.deepEqual(wire.at(-1).goals.stones, [stone.id]);
+  const restored = returning.questSession.squad;
+  occupy(restarted.world, restored, stone.x, stone.y);
+  restored.members[0].f.hp = 10;
+  for (let i = 0; i < 10; i++) restarted.world.attune(restored);
+  assert.equal(restored.members[0].f.hp, 10);
+  assert.equal(restarted.world.takeRewards(restored).xp, 0);
 });
 
 test('Quest keeps the same squad on reconnect and resends earned XP until acknowledged', () => {

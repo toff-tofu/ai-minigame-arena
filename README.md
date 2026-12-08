@@ -79,9 +79,9 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 - Camps are wide safe zones. Inside one, press **L** to change a vessel's weapon, spell or cloak.
 - Press **Enter** to chat with everyone in the world. What a squad says also appears above its circle.
 - Press **F** to raise blades. A squad with raised blades fights every other squad it meets, and they fight back. Blades stay raised for ten seconds after the last blow traded. Nobody can be hurt inside a camp.
-- The goals panel gives compass bearings for the current subarea. Every frontier subarea has its own lair boss, a walled stronghold with a commander and garrison, two tidestones that heal the squad when attuned, and two enemies unique to that subarea.
+- The goals panel gives compass bearings for the current subarea. Each frontier subarea has a lair boss, a walled stronghold with a commander and garrison, two Tidestones, and two enemies unique to that subarea. Hold the squad circle on a Tidestone for about 2½ seconds to fully heal standing vessels and earn 60 XP on its first attunement.
 - Every few minutes the Tide Host lands at a raid ground. Squads that hold the ground through four waves and the boss share a large XP reward.
-- Monster and boss defeats award regular account XP, and vessels learn on their existing Draft minds. If the whole squad falls, it respawns at its nearest discovered camp and keeps the XP it earned. Camp discoveries are saved. Goal progress lasts for one visit to the world.
+- Quest sends XP and Draft training rewards every few seconds and when you leave. If the whole squad falls, it respawns at its nearest discovered camp and keeps the XP it earned. Camp discoveries and completed Tidestone attunements save automatically to your account, or to your browser's guest identity. Other field goals, including hunts and stronghold clears, last for one visit.
 
 ## How it works
 

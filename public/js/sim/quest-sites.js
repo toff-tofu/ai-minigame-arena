@@ -66,6 +66,11 @@ export const QUEST_TIDESTONES = at([
   [2300, -7200], [6300, -10800], [10900, -8600], [7600, -5600],
 ]).concat(frontierSites.flatMap(({ stones }) => stones));
 
+export function questStoneAttunements(ids) {
+  const saved = new Set(Array.isArray(ids) ? ids : []);
+  return new Set(QUEST_TIDESTONES.map(({ id }) => id).filter((id) => saved.has(id)));
+}
+
 // Open ground where the Tide Host lands.
 export const QUEST_RAID_RADIUS = 620;
 export const QUEST_RAID_SITES = [

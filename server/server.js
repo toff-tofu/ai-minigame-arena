@@ -942,15 +942,15 @@ function leaveLastMatches(...group) {
 
 // Party dungeons (Delve) live in their own module.
 const delve = createDelve({ send, makeCode, cleanVessel });
-// Camp journals use the existing profile storage and write queue under their own ids.
-const campJournalId = (key) => `quest-${createHash('sha256').update(key).digest('base64url')}`;
+// Quest journals use the existing profile storage and write queue under their own ids.
+const questJournalId = (key) => `quest-${createHash('sha256').update(key).digest('base64url')}`;
 const quest = createQuest({
   send, cleanVessel, accountName: accountUsername,
-  campStore: {
-    load: (key) => ladder[campJournalId(key)]?.questCamps,
-    save(key, ids) {
-      const id = campJournalId(key);
-      ladder[id] = { id, questCamps: ids };
+  journal: {
+    get: (key) => ladder[questJournalId(key)],
+    set(key, progress) {
+      const id = questJournalId(key);
+      ladder[id] = { ...ladder[id], ...progress, id };
       saveLadder(id);
     },
   },

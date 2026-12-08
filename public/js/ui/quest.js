@@ -227,6 +227,23 @@ export class QuestScreen {
     }
   }
 
+  paintStones(ids) {
+    const attuned = new Set(ids);
+    const count = `${attuned.size} / ${QUEST_TIDESTONES.length} Tidestones attuned`;
+    setText('#qt-stone-count', count);
+    setText('#qt-live-stone-count', count);
+    for (const { id, name = 'Tidestone' } of QUEST_TIDESTONES) {
+      const lit = attuned.has(id);
+      const label = `${name} (${lit ? 'attuned' : 'unattuned'})`;
+      for (const pin of [this.lobbyChart.stones.get(id), this.livePins.stones.get(id)]) {
+        pin.dataset.lit = lit ? '1' : '0';
+        pin.title = label;
+        pin.setAttribute('role', 'img');
+        pin.setAttribute('aria-label', label);
+      }
+    }
+  }
+
   enter() {
     if (!this.readActivity) {
       this.readActivity = true;
@@ -467,6 +484,7 @@ export class QuestScreen {
       case 'qWelcome':
         this.ready = true;
         this.unlockedCamps = questCampUnlocks(msg.camps);
+        this.paintStones(msg.stones);
         if (this.alive) this.paintCamps();
         else this.paintLobby();
         break;
@@ -477,6 +495,9 @@ export class QuestScreen {
         if (camp && this.active) toast(`Discovered ${camp.name}`);
         break;
       }
+      case 'qStones':
+        this.paintStones(msg.stones);
+        break;
       case 'qChat':
         if (!this.alive) break;
         this.say(msg.name, msg.text, msg.id === this.arena.quest.id ? 'mine' : '');
@@ -507,6 +528,7 @@ export class QuestScreen {
           if (!this.contexts.has(botId) && this.roster.get(study)) this.contexts.set(botId, this.roster.get(study));
         }
         this.accept(msg);
+        this.paintStones(msg.goals.stones);
         this.paintLobby();
         this.arena.canvas.focus({ preventScroll: true });
         this.checkpoint();
@@ -686,7 +708,6 @@ export class QuestScreen {
     this.goalKey = key;
     $('#qt-goals').replaceChildren(...rows.map(([cls, label, value]) =>
       el('li', { class: cls }, el('span', { text: label }), el('span', { text: value }))));
-    for (const [id, pin] of this.livePins.stones) pin.dataset.lit = goals.stones.includes(id) ? '1' : '0';
     for (const [id, pin] of this.livePins.holds) pin.dataset.broken = goals.slain.includes(id) ? '1' : '0';
   }
 

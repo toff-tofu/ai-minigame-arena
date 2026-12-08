@@ -1454,6 +1454,7 @@ button.quest-camp-pin:focus-visible { outline: 2px solid #faecc0; }
 .quest-hold-pin[data-broken='1'] b { color: #9fb59c; text-decoration: line-through; }
 .quest-legend-hold i { border-radius: 1px; width: 9px; background: #d98f6c; outline: 2px solid #5b4a52; }
 .quest-legend-stone i { background: transparent; border: 1.5px solid #bfe9dc; }
+.quest-legend-stone-lit i { background: #8fe0cc; box-shadow: 0 0 8px #8fe0cc; }
 .quest-legend-raid i { background: #c4263d80; border: 1.5px solid #f08a8a; }
 .quest-legend-you i { background: #e6f5c5; box-shadow: 0 0 6px #e0f1a0; }
 .quest-legend-ally i { background: #c9cbe0; }
