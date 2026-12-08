@@ -318,7 +318,7 @@ export class QuestArena extends DungeonArena {
   }
 }
 
-export function drawQuestChart(canvas, bounds = QUEST_BOUNDS, overview = true) {
+export function drawQuestChart(canvas, bounds = QUEST_BOUNDS, overview = true, area) {
   const g = canvas.getContext('2d'), { left, top, right, bottom } = bounds;
   const w = canvas.width, h = canvas.height, rng = makeRng(92851);
   const dx = right - left, dy = bottom - top;
@@ -385,17 +385,17 @@ export function drawQuestChart(canvas, bounds = QUEST_BOUNDS, overview = true) {
       g.beginPath(); g.arc(X(site.x), Y(site.y), 9, 0, TAU); g.stroke();
       g.setLineDash([]);
     }
-    for (const stone of QUEST_TIDESTONES.filter(visible)) {
+    for (const stone of area?.stones ?? QUEST_TIDESTONES.filter(visible)) {
       g.fillStyle = '#bfe9dccc';
       g.beginPath(); g.arc(X(stone.x), Y(stone.y), 2.6, 0, TAU); g.fill();
     }
-    for (const site of QUEST_STRONGHOLDS.filter(visible)) {
+    for (const site of area?.strongholds ?? QUEST_STRONGHOLDS.filter(visible)) {
       const a = X(site.x), b = Y(site.y), rw = Math.max(7, HOLD_HALF_W * w / dx), rh = Math.max(5, HOLD_HALF_H * h / dy);
       flat(g, poly([[a - rw, b - rh], [a + rw, b - rh], [a + rw, b + rh], [a - rw, b + rh]]), '#5b4a52', style(1.4, false), 1.2);
       flat(g, poly([[a - rw * 0.45, b - rh * 0.6], [a + rw * 0.45, b - rh * 0.6], [a + rw * 0.45, b + rh * 0.3], [a - rw * 0.45, b + rh * 0.3]]), '#d98f6c', style(1.1, false), 1);
     }
   }
-  for (const site of QUEST_LANDMARKS.filter(visible)) {
+  for (const site of area?.lairs ?? QUEST_LANDMARKS.filter(visible)) {
     const a = X(site.x), b = Y(site.y), r = overview ? 3.7 : 6;
     flat(g, poly([[a, b - r], [a + r, b], [a, b + r], [a - r, b]]), '#e3b386', style(1, false), 1);
   }

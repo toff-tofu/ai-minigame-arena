@@ -1,5 +1,6 @@
 import { QUEST_FRONTIER, QUEST_FRONTIER_CAMPS, QUEST_SUBAREAS, questSubarea } from './quest-frontier.js';
 import { QUEST_ENCOUNTERS, questCreatureType } from './quest-encounters.js';
+import { QUEST_FRONTIER_EXPANSION } from './quest-expansion.js';
 
 // Fixed places in Tidelands beyond camps and landmarks: walled strongholds,
 // tidestones and raid grounds. Pure data and geometry, shared by server and page.
@@ -13,29 +14,48 @@ export const HOLD_HALF_H = 950;
 const WALL = 56;
 const KEEP_W = 560, KEEP_H = 400, KEEP_Y = -120;
 
+function nearestCamp(camps, site) {
+  const distance = (camp) => (site.x - camp.x) ** 2 + (site.y - camp.y) ** 2;
+  return camps.reduce((a, b) => distance(b) < distance(a) ? b : a);
+}
+
+function strongholdSpur({ x, y }, camp, allowSideGate) {
+  if (allowSideGate && Math.abs(camp.x - x) / HOLD_HALF_W > Math.abs(camp.y - y) / HOLD_HALF_H) {
+    const side = Math.sign(camp.x - x);
+    return [[camp.x, camp.y], [x + side * (HOLD_HALF_W + 360), y], [x + side * (HOLD_HALF_W - 200), y]];
+  }
+  const side = camp.y >= y ? 1 : -1;
+  return [[camp.x, camp.y], [x, y + side * (HOLD_HALF_H + 360)], [x, y + side * (HOLD_HALF_H - 200)]];
+}
+
 const frontierSites = Object.entries(QUEST_SUBAREAS).flatMap(([region, { areas }]) =>
   areas.map((area) => {
     const { lair, hold, stones, colors, motif } = QUEST_ENCOUNTERS[area.id];
+    const expansion = QUEST_FRONTIER_EXPANSION[area.id];
     const localCamps = QUEST_FRONTIER_CAMPS.filter((camp) =>
       camp.region === region && questSubarea(region, camp.x, camp.y) === area);
-    const camp = localCamps.reduce((a, b) =>
-      Math.hypot(hold.x - a.x, hold.y - a.y) < Math.hypot(hold.x - b.x, hold.y - b.y) ? a : b);
-    const { x, y } = hold;
-    const south = camp.y >= y;
-    const approach = y + (south ? 1 : -1) * (HOLD_HALF_H + 360);
-    const gate = y + (south ? 1 : -1) * (HOLD_HALF_H - 200);
+    const originalCamps = localCamps.filter((camp) => !camp.subarea);
     const common = { region, subarea: area.id, accent: colors[2], motif };
+    const material = QUEST_FRONTIER[region].road;
+    const lairSite = ({ name, x, y }, role, camps) => {
+      const camp = nearestCamp(camps, { x, y });
+      return { ...common, name, x, y, type: questCreatureType(area.id, role), material, spur: [[camp.x, camp.y], [x, y]] };
+    };
+    const holdSite = ({ name, x, y }, role, camps, sideGate) => ({
+      ...common, id: area.id + '-' + role, name, x, y, color: colors[1], material, type: questCreatureType(area.id, role),
+      spur: strongholdSpur({ x, y }, nearestCamp(camps, { x, y }), sideGate),
+    });
     return {
-      lair: { ...common, name: lair.name, x: lair.x, y: lair.y, type: questCreatureType(area.id, 'lair') },
-      hold: { ...common, id: area.id + '-hold', name: hold.name, x, y, color: colors[1],
-        material: QUEST_FRONTIER[region].road, type: questCreatureType(area.id, 'hold'),
-        spur: [[camp.x, camp.y], [x, approach], [x, gate]] },
-      stones: stones.map(([x, y], index) => ({ ...common, id: area.id + ':' + (index + 1), x, y,
-        name: area.name + ' Tidestone ' + (index + 1) })),
+      lair: lairSite(lair, 'lair', originalCamps),
+      hold: holdSite(hold, 'hold', originalCamps, false),
+      extraLair: lairSite(expansion.lair, 'wild-lair', localCamps),
+      extraHold: holdSite(expansion.hold, 'watch-hold', localCamps, true),
+      stones: [...stones.map(([x, y], i) => [area.name + ' Tidestone ' + (i + 1), x, y]), ...expansion.stones]
+        .map(([name, x, y], i) => ({ ...common, id: area.id + ':' + (i + 1), name, x, y })),
     };
   }));
 
-export const QUEST_FRONTIER_LAIRS = frontierSites.map(({ lair }) => lair);
+export const QUEST_FRONTIER_LAIRS = [...frontierSites.map(({ lair }) => lair), ...frontierSites.map(({ extraLair }) => extraLair)];
 
 // `spur` is the road that leads from the nearest highway to a gate.
 export const QUEST_STRONGHOLDS = [
@@ -52,6 +72,7 @@ export const QUEST_STRONGHOLDS = [
   { id: 'hoarfrost-vault', name: 'The Hoarfrost Vault', type: 'colossus', region: 'woods', x: 3000, y: 5000,
     spur: [[1760, -1520], [2700, 1500], [3000, 3900], [3000, 4350]] },
   ...frontierSites.map(({ hold }) => hold),
+  ...frontierSites.map(({ extraHold }) => extraHold),
 ];
 
 const at = (list) => list.map(([x, y], i) => ({ id: i, x: x * QUEST_SCALE, y: y * QUEST_SCALE }));

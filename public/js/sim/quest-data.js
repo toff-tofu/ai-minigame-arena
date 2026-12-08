@@ -2,7 +2,7 @@
 import { makeRng } from './rng.js';
 import { buildQuestScenery } from './quest-scenery.js';
 import { indexQuestRoads, onQuestRoad, questRoadNetwork } from './quest-roads.js';
-import { QUEST_BOUNDS, QUEST_CORE_EDGE, QUEST_FRONTIER, QUEST_FRONTIER_CAMPS, QUEST_TILE, frontierRegion, questSubarea } from './quest-frontier.js';
+import { QUEST_BOUNDS, QUEST_CORE_EDGE, QUEST_FRONTIER, QUEST_FRONTIER_CAMPS, QUEST_SUBAREAS, QUEST_TILE, frontierRegion, questSubarea } from './quest-frontier.js';
 import { FRONTIER_STONE_PROPS, HOLD_GUARDS, HOLD_HALF_H, HOLD_HALF_W, QUEST_FRONTIER_LAIRS, QUEST_SCALE, QUEST_STRONGHOLDS, QUEST_TIDESTONES, STONE_PROPS, insideStronghold, strongholdHeart, strongholdProps, strongholdWalls } from './quest-sites.js';
 import { questLocalEnemies } from './quest-encounters.js';
 import { QUEST_FRONTIER_VISITORS, QUEST_WILDLIFE } from './quest-wildlife.js';
@@ -72,6 +72,29 @@ export const questCampById = (id) => CAMP_BY_ID.get(id);
 export function questCampUnlocks(ids) {
   return new Set([QUEST_START_CAMP.id, ...(Array.isArray(ids) ? ids.filter((id) => CAMP_BY_ID.has(id)) : [])]);
 }
+
+export function questSiteSubarea(site) {
+  return site.subarea ?? questSubarea(site.region, site.x, site.y)?.id;
+}
+
+export const QUEST_AREA_CHARTS = Object.entries(QUEST_SUBAREAS).flatMap(([region, { areas }]) =>
+  areas.map(({ id, name }) => {
+    const local = (site) => questSiteSubarea(site) === id;
+    const camps = QUEST_FRONTIER_CAMPS.filter(local), lairs = QUEST_FRONTIER_LAIRS.filter(local);
+    const strongholds = QUEST_STRONGHOLDS.filter(local), stones = QUEST_TIDESTONES.filter(local);
+    const points = [...camps, ...lairs, ...strongholds, ...stones];
+    const xs = points.map(({ x }) => x), ys = points.map(({ y }) => y);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const aspect = 760 / 646, margin = 2400;
+    const width = Math.max(x1 - x0, (y1 - y0) * aspect) + margin * 2;
+    const height = width / aspect;
+    const x = (x0 + x1) / 2, y = (y0 + y1) / 2;
+    const bounds = {
+      left: Math.max(QUEST_BOUNDS.left, x - width / 2), right: Math.min(QUEST_BOUNDS.right, x + width / 2),
+      top: Math.max(QUEST_BOUNDS.top, y - height / 2), bottom: Math.min(QUEST_BOUNDS.bottom, y + height / 2),
+    };
+    return { id, name, region, subarea: id, bounds, camps, lairs, strongholds, stones };
+  }));
 
 const HIT_CELL = 128;
 const HIT_SIDE = QUEST_TILE / HIT_CELL;

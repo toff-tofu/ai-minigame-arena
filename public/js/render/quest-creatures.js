@@ -201,7 +201,7 @@ function drifter(ctx, p, S, shape, motif, [body, trim, light]) {
   glowEye(ctx, jelly ? 18 : 22, eyeY + 1, 1.4, light, S);
 }
 
-export function drawQuestCreature(ctx, p, S, { shape, motif, colors, role }) {
+export function drawQuestCreature(ctx, p, S, { shape, motif, colors, role, expansion }) {
   const lair = role === 'lair', captain = role === 'hold';
   const boss = lair || captain;
   const scale = lair ? 2.2 : captain ? 1.72 : 1.06;
@@ -219,6 +219,11 @@ export function drawQuestCreature(ctx, p, S, { shape, motif, colors, role }) {
     cel(ctx, poly(crest[motif]), trim, pen);
     emblem(ctx, x + 3, y + 7, motif, light, pen);
   }
+  if (expansion) {
+    const peak = lair ? -48 : -35;
+    cel(ctx, poly([[-25, -15], [-32, peak + 3], [-26, peak - 5], [-17, peak + 8], [-11, -20]]), body, pen);
+    flat(ctx, diamond(-24, peak + 10, 4, 7), light, pen);
+  }
   if (wings.has(shape)) winged(ctx, p, pen, shape, motif, palette);
   else if (walkers.has(shape)) runner(ctx, p, pen, shape, motif, palette, boss);
   else if (heavy.has(shape)) armored(ctx, p, pen, shape, motif, palette);
@@ -227,7 +232,8 @@ export function drawQuestCreature(ctx, p, S, { shape, motif, colors, role }) {
     // Officers wear a pennant with the same mark as the fort.
     const x = -22, y = -40;
     lines(ctx, [[x, y + 17, x - 3, y - 9]], light, 1.7, pen);
-    flat(ctx, poly([[x - 3, y - 9], [x - 20, y - 9], [x - 16, y - 4], [x - 22, y + 1], [x - 2, y + 2]]), trim, pen);
+    flat(ctx, poly([[x - 3, y - 9], [x - 20, y - 9], [x - 16, y - 4], [x - 22, y + 1], [x - 2, y + 2]]), expansion ? body : trim, pen);
+    if (expansion) lines(ctx, [[x - 18, y - 7, x - 11, y - 3, x - 18, y + 1]], light, 1.3, pen);
   }
   ctx.restore();
 }

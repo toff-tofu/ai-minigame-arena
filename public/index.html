@@ -554,6 +554,7 @@
         <section class="lobby-panel frame quest-map-panel" aria-labelledby="qt-chart-title" tabindex="0">
           <div class="panel-head"><h3 id="qt-chart-title">Quest atlas</h3><span class="party-code" id="qt-camp-count"></span></div>
           <label class="field quest-chart-view"><span>Map view</span><select id="qt-chart-view"></select></label>
+          <p class="fine quest-chart-summary" id="qt-chart-summary" hidden></p>
           <div class="quest-chart">
             <canvas id="qt-chart" width="760" height="646" aria-hidden="true"></canvas>
             <div id="qt-chart-labels" class="quest-missions" aria-label="Regions and landmarks"></div>
@@ -610,6 +611,7 @@
       <dialog class="frame quest-pack" id="qt-world-map" aria-labelledby="qt-live-title">
         <div class="panel-head"><h3 id="qt-live-title">Quest atlas</h3><form method="dialog"><button class="btn btn-quiet" type="submit">Close</button></form></div>
         <label class="field quest-chart-view"><span>Map view</span><select id="qt-live-view"></select></label>
+        <p class="fine quest-chart-summary" id="qt-live-summary" hidden></p>
         <div class="quest-chart">
           <canvas id="qt-live-chart" width="760" height="646" aria-hidden="true"></canvas>
           <div id="qt-live-labels" class="quest-missions"></div>
@@ -620,6 +622,7 @@
           <span class="quest-legend-you"><i aria-hidden="true"></i> You</span>
           <span class="quest-legend-ally"><i aria-hidden="true"></i> Other squad</span>
           <span class="quest-legend-foe"><i aria-hidden="true"></i> Hostile squad</span>
+          <span class="quest-legend-boss"><i aria-hidden="true"></i> Boss site</span>
           <span class="quest-legend-hold"><i aria-hidden="true"></i> Stronghold</span>
           <span class="quest-legend-stone"><i aria-hidden="true"></i> Unattuned Tidestone</span>
           <span class="quest-legend-stone-lit"><i aria-hidden="true"></i> Attuned Tidestone</span>

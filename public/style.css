@@ -1384,6 +1384,7 @@ details > * + * { margin-top: 10px; }
 }
 .quest-chart-view { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 12px; margin: 0 0 5px; }
 .quest-chart-view select { flex: 1; min-width: 0; }
+.quest-chart-summary { margin: 0 0 5px; }
 .quest-chart[data-overview='true'] .quest-region-name { font-size: clamp(9px, 1.2vw, 17px); }
 .quest-chart[data-overview='true'] .quest-camp-pin { width: 14px; height: 14px; }
 .quest-chart[data-overview='true'] .quest-camp-pin::before { width: 5px; height: 5px; }

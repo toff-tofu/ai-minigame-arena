@@ -1,5 +1,7 @@
 // The Tidelands keep their coordinates. The mainland extends west, east and
 // north, with the existing southern shoreline still serving as the coast.
+import { QUEST_FRONTIER_EXPANSION } from './quest-expansion.js';
+
 export const QUEST_TILE = 1024;
 export const QUEST_CORE_EDGE = 24 * QUEST_TILE;
 export const QUEST_BOUNDS = { left: -78 * QUEST_TILE, right: 78 * QUEST_TILE, top: -124 * QUEST_TILE, bottom: QUEST_CORE_EDGE };
@@ -125,11 +127,23 @@ const settlements = [
   ]],
 ];
 
-export const QUEST_FRONTIER_CAMPS = settlements.flatMap(([region, camps]) => camps.map(([name, x, y]) =>
-  ({ id: name.normalize('NFKD').toLowerCase().replace(/’/g, '').replace(/[^a-z]+/g, '-'), name, x, y, region })));
+const camp = ([name, x, y], region) =>
+  ({ id: name.normalize('NFKD').toLowerCase().replace(/’/g, '').replace(/[^a-z]+/g, '-'), name, x, y, region });
+const originalCamps = settlements.flatMap(([region, camps]) => camps.map((point) => camp(point, region)));
+const newCamps = Object.entries(QUEST_FRONTIER_EXPANSION).flatMap(([subarea, { camps }]) => camps.map((point) =>
+  ({ ...camp(point, frontierRegion(point[1], point[2])), subarea })));
+export const QUEST_FRONTIER_CAMPS = [...originalCamps, ...newCamps];
 
 const campPoints = new Map(QUEST_FRONTIER_CAMPS.map(({name, x, y}) => [name, [x, y]]));
 const trail = (region, ...points) => [QUEST_FRONTIER[region].road, 154, points.map((p) => typeof p === 'string' ? campPoints.get(p) : p)];
+const linked = [...originalCamps];
+const campSpurs = newCamps.map((stop) => {
+  const distance = (other) => (stop.x - other.x) ** 2 + (stop.y - other.y) ** 2;
+  const nearest = linked.filter(({ region }) => region === stop.region)
+    .reduce((a, b) => distance(b) < distance(a) ? b : a);
+  linked.push(stop);
+  return trail(stop.region, nearest.name, stop.name);
+});
 
 export const QUEST_FRONTIER_ROADS = [
   trail('cask', [-22400, 15420], 'Cask Ferry', 'Saltbarrow', 'West Net House', 'Cooper’s End', 'Picklewick', 'Bramble Cask', 'Honeyhook'),
@@ -148,6 +162,7 @@ export const QUEST_FRONTIER_ROADS = [
   trail('saffron', 'Old Market', 'East Market', 'Upper Orchard'),
   trail('glass', [22288, 15120], 'Glass Landing', 'Shard Quay', 'Netglass', 'West of the Lens', 'Mirrorbed', 'Long Jetty', [20140, 6820]),
   trail('glass', 'Long Jetty', 'East Market'),
+  ...campSpurs,
 ];
 
 // Roadside workshops and abandoned work yards. Each region has a distinct

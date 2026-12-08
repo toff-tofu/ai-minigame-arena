@@ -19,6 +19,7 @@
 // hit for a heart or more and change pattern as they weaken.
 
 import { QUEST_ENCOUNTERS, questCreatureType } from './quest-encounters.js';
+import { QUEST_FRONTIER_EXPANSION } from './quest-expansion.js';
 import { QUEST_COAST_WILDLIFE, QUEST_WILDLIFE } from './quest-wildlife.js';
 
 // ---------------------------------------------------------------- dungeons
@@ -510,7 +511,7 @@ const COAST_CREATURES = {
     ],
   },
 };
-const QUEST_ATTACKS = { bite, charge, leap, bolt, lob, nova, spiral, slam, wave, spikes, rain, beam, zone, burrow, cone, lance };
+const QUEST_ATTACKS = { bite, charge, leap, bolt, lob, nova, spiral, slam, wave, spikes, rain, beam, zone, burrow, cone, lance, tongue, spin };
 const QUEST_IMPACTS = {
   cask: 'dust', vent: 'fire', shell: 'spike', leaf: 'thorn', honey: 'spore', fern: 'thorn',
   lichen: 'sound', shale: 'spike', iron: 'dust', wool: 'sound', heather: 'rune', grain: 'dust',
@@ -543,6 +544,8 @@ function frontierAttacks(creature, motif, boss, lair) {
     if (kind === 'slam' && boss) Object.assign(options, { r: 108, range: [0, 146], at: 30 });
     if (kind === 'zone') Object.assign(options, { look: motif === 'ice' || motif === 'frostwater' ? 'ice' : motif === 'vent' || motif === 'lantern' ? 'fire' : 'web',
       r: boss ? 103 : 63, life: boss ? 4.7 : 3.2 });
+    if (kind === 'tongue') Object.assign(options, { range: [58, 365], len: 370, windup: 0.82 });
+    if (kind === 'spin') Object.assign(options, { reach: 95, range: [0, 140], speed: 124, cd: 4.5 });
     const attack = QUEST_ATTACKS[kind](options);
     if (boss && attack.dmg) attack.dmg *= 1.4;
     if (boss && index === 2) attack.weight = 1.5;
@@ -550,33 +553,48 @@ function frontierAttacks(creature, motif, boss, lair) {
   });
 }
 
-export const FRONTIER_CREATURES = Object.fromEntries(Object.entries(QUEST_ENCOUNTERS).flatMap(([id, area]) => {
-  const { motif, colors, enemies, lair, hold } = area;
-  return [['first', enemies[0]], ['second', enemies[1]], ['lair', lair.creature], ['hold', hold.creature]].map(([role, creature]) => {
-    const lairBoss = role === 'lair', boss = lairBoss || role === 'hold';
-    const { name, shape, move } = creature;
-    const ranged = move === 'kite' || move === 'orbit';
-    const heavy = ['golem', 'crab', 'beetle', 'boar'].includes(shape);
-    const attacks = frontierAttacks(creature, motif, boss, lairBoss);
-    const def = {
-      name, biome: 'bog', boss, move, r: boss ? (lairBoss ? 44 : 37) : heavy ? 19 : 15,
-      hp: boss ? (lairBoss ? 595 : 450) : heavy ? 56 : 37, keep: ranged ? (boss ? 220 : 185) : 58,
-      speed: boss ? (heavy ? 91 : 124) : heavy ? 111 : 151,
-      flies: ['bird', 'moth', 'ray', 'jelly'].includes(shape), blood: colors[1],
-      line: creature.attacks.map(([, label]) => label).join(' · '),
-      art: { shape, motif, colors, role },
-      attacks,
-    };
-    if (boss) Object.assign(def, {
-      title: lairBoss ? lair.name : hold.name, mass: 32, kbMul: 0.07, stunMul: 0.07,
-      phases: [
-        { at: 1, attacks: attacks.slice(0, 2).map(({ id }) => id) },
-        { at: 0.52, attacks: attacks.map(({ id }) => id), pace: lairBoss ? 1.18 : 1.13,
-          ...(lairBoss && { adds: [[questCreatureType(id, 'first'), 2], [questCreatureType(id, 'second'), 2]] }) },
-      ],
-    });
-    return [questCreatureType(id, role), def];
+function frontierCreature(id, { motif, colors }, role, creature, title) {
+  const lairBoss = role.endsWith('lair'), boss = lairBoss || role.endsWith('hold');
+  const expansion = role === 'wild-lair' || role === 'watch-hold';
+  const { name, shape, move } = creature;
+  const ranged = move === 'kite' || move === 'orbit';
+  const heavy = ['golem', 'crab', 'beetle', 'boar'].includes(shape);
+  const attacks = frontierAttacks(creature, motif, boss, lairBoss);
+  const def = {
+    name, biome: 'bog', boss, move, r: boss ? (lairBoss ? 44 : 37) : heavy ? 19 : 15,
+    hp: boss ? (lairBoss ? 595 : 450) : heavy ? 56 : 37,
+    keep: expansion ? wildlifeDistance(move, attacks[0].range) : ranged ? (boss ? 220 : 185) : 58,
+    speed: boss ? (heavy ? 91 : 124) : heavy ? 111 : 151,
+    flies: ['bird', 'moth', 'ray', 'jelly'].includes(shape), blood: colors[1],
+    line: creature.attacks.map(([, label]) => label).join(' · '),
+    art: { shape, motif, colors, role: expansion ? (lairBoss ? 'lair' : 'hold') : role, ...(expansion && { expansion }) },
+    attacks,
+  };
+  if (boss) Object.assign(def, {
+    title, mass: 32, kbMul: 0.07, stunMul: 0.07,
+    phases: [
+      { at: 1, attacks: attacks.slice(0, 2).map(({ id }) => id) },
+      { at: 0.52, attacks: attacks.map(({ id }) => id), pace: lairBoss ? 1.18 : 1.13,
+        ...(lairBoss && { adds: [[questCreatureType(id, 'first'), 2], [questCreatureType(id, 'second'), 2]] }) },
+    ],
   });
+  return [questCreatureType(id, role), def];
+}
+
+export const FRONTIER_CREATURES = Object.fromEntries(Object.entries(QUEST_ENCOUNTERS).flatMap(([id, area]) => {
+  const { enemies, lair, hold } = area;
+  return [
+    frontierCreature(id, area, 'first', enemies[0]), frontierCreature(id, area, 'second', enemies[1]),
+    frontierCreature(id, area, 'lair', lair.creature, lair.name), frontierCreature(id, area, 'hold', hold.creature, hold.name),
+  ];
+}));
+
+const EXPANSION_CREATURES = Object.fromEntries(Object.entries(QUEST_FRONTIER_EXPANSION).flatMap(([id, { lair, hold }]) => {
+  const area = QUEST_ENCOUNTERS[id];
+  return [
+    frontierCreature(id, area, 'wild-lair', lair.creature, lair.name),
+    frontierCreature(id, area, 'watch-hold', hold.creature, hold.name),
+  ];
 }));
 
 // Field monsters use authored combinations of pulls, movement, delays and area denial.
@@ -663,9 +681,12 @@ const FIELD_CREATURES = Object.fromEntries(Object.entries(QUEST_WILDLIFE).flatMa
   });
 }));
 
-export const ALL = { ...MONSTERS, ...BOSSES, ...COAST_CREATURES, ...FRONTIER_CREATURES, ...FIELD_CREATURES };
+export const ALL = { ...MONSTERS, ...BOSSES, ...COAST_CREATURES, ...FRONTIER_CREATURES, ...FIELD_CREATURES, ...EXPANSION_CREATURES };
 export const MONSTER_IDS = Object.keys(MONSTERS);
 export const BOSS_IDS = Object.keys(BOSSES);
 // Stable type numbers for network snapshots.
-export const TYPE_LIST = [...MONSTER_IDS, ...BOSS_IDS, ...Object.keys(COAST_CREATURES), ...Object.keys(FRONTIER_CREATURES), ...Object.keys(FIELD_CREATURES)];
+export const TYPE_LIST = [
+  ...MONSTER_IDS, ...BOSS_IDS, ...Object.keys(COAST_CREATURES), ...Object.keys(FRONTIER_CREATURES),
+  ...Object.keys(FIELD_CREATURES), ...Object.keys(EXPANSION_CREATURES),
+];
 export const TYPE_INDEX = Object.fromEntries(TYPE_LIST.map((t, i) => [t, i]));
