@@ -318,7 +318,19 @@ export class QuestArena extends DungeonArena {
   }
 }
 
-export function drawQuestChart(canvas, bounds = QUEST_BOUNDS, overview = true, area) {
+const chartRoads = QUEST_ROAD_NETWORK.map(({ line, material }) => {
+  const xs = line.map(([x]) => x), ys = line.map(([, y]) => y);
+  return { line, material, left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+});
+
+const chartFills = new Map();
+function chartFill(color, x, y) {
+  if (!chartFills.has(color)) chartFills.set(color, [0.78, 0.81, 0.85, 0.89].map((a) => alpha(color, a)));
+  const shade = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663)) >>> 30;
+  return chartFills.get(color)[shade];
+}
+
+export function drawQuestChart(canvas, bounds = QUEST_BOUNDS, overview = true) {
   const g = canvas.getContext('2d'), { left, top, right, bottom } = bounds;
   const w = canvas.width, h = canvas.height, rng = makeRng(92851);
   const dx = right - left, dy = bottom - top;
@@ -326,14 +338,19 @@ export function drawQuestChart(canvas, bounds = QUEST_BOUNDS, overview = true, a
   const Y = (y) => (y - top) * h / dy;
   const visible = ({ x, y }) => x >= left && x <= right && y >= top && y <= bottom;
   g.fillStyle = '#253f46'; g.fillRect(0, 0, w, h);
-  // The atlas samples at a fixed pixel density even as the world grows.
-  const step = Math.max(160, dx / (w / 4.2));
-  for (let y = top; y < bottom; y += step) for (let x = left; x < right; x += step) {
-    if (y > questShore(x)) continue;
-    const province = questRegion(x, y);
-    const col = questSubarea(province, x, y)?.color ?? QUEST_REGIONS[province].color;
-    g.fillStyle = alpha(col, 0.77 + 0.13 * rng.next());
-    g.fillRect(X(x), Y(y), step * w / dx + 0.5, step * h / dy + 0.5);
+  // Anchor the sampling grid to the world so the terrain texture pans with the map.
+  const step = Math.max(16, 2 ** Math.ceil(Math.log2(dx / (w / 4))));
+  const cellW = step * w / dx + 0.5, cellH = step * h / dy + 0.5;
+  const startX = Math.floor(left / step) * step, startY = Math.floor(top / step) * step;
+  for (let x = startX; x < right; x += step) {
+    const sampleX = x + step / 2, shore = questShore(sampleX);
+    for (let y = startY; y < bottom && y + step / 2 <= shore; y += step) {
+      const sampleY = y + step / 2;
+      const province = questRegion(sampleX, sampleY);
+      const color = questSubarea(province, sampleX, sampleY)?.color ?? QUEST_REGIONS[province].color;
+      g.fillStyle = chartFill(color, x / step, y / step);
+      g.fillRect(X(x), Y(y), cellW, cellH);
+    }
   }
   for (let band = -2; band <= 4; band++) {
     g.strokeStyle = band === 0 ? '#d0b47eab' : '#a3bdad45';
@@ -345,13 +362,17 @@ export function drawQuestChart(canvas, bounds = QUEST_BOUNDS, overview = true, a
     g.stroke();
   }
   for (let i = 0; i < 1750; i++) {
-    const x = rng.range(left, right), y = rng.range(top, bottom), sea = y > questShore(x);
-    g.fillStyle = sea ? '#a2c8bd32' : rng.pick(['#292d2c37', '#e4c68940', '#bdcf8736']);
-    g.fillRect(X(x), Y(y), rng.range(1, sea ? 8 : 4), rng.range(0.7, 2.1));
+    const x = rng.range(QUEST_BOUNDS.left, QUEST_BOUNDS.right), y = rng.range(QUEST_BOUNDS.top, QUEST_BOUNDS.bottom);
+    const sea = y > questShore(x);
+    const ink = sea ? '#a2c8bd32' : rng.pick(['#292d2c37', '#e4c68940', '#bdcf8736']);
+    const grainW = rng.range(1, sea ? 8 : 4), grainH = rng.range(0.7, 2.1);
+    if (!visible({ x, y })) continue;
+    g.fillStyle = ink;
+    g.fillRect(X(x), Y(y), grainW, grainH);
   }
   // Small relief engravings give each part of the overview a different silhouette.
   if (overview) for (let i = 0; i < 310; i++) {
-    const wx = rng.range(left, right), wy = rng.range(top, bottom);
+    const wx = rng.range(QUEST_BOUNDS.left, QUEST_BOUNDS.right), wy = rng.range(QUEST_BOUNDS.top, QUEST_BOUNDS.bottom);
     if (wy > questShore(wx) - 480) continue;
     const biome = QUEST_FRONTIER[questRegion(wx, wy)];
     if (!biome) continue;
@@ -368,7 +389,9 @@ export function drawQuestChart(canvas, bounds = QUEST_BOUNDS, overview = true, a
       lines(g, [[x - 4, y + 2, x, y - 4, x + 4, y + 2], [x, y, x, y + 5]], color, 0.95, style(1, false));
     }
   }
-  for (const { line, material } of QUEST_ROAD_NETWORK) {
+  for (const road of chartRoads) {
+    if (road.right < left || road.left > right || road.bottom < top || road.top > bottom) continue;
+    const { line, material } = road;
     g.strokeStyle = ['planks', 'driftplank', 'glassbrick'].includes(material) ? '#d0c39d89' : '#382f3075';
     g.lineWidth = overview ? 1 : 1.65;
     g.beginPath();
@@ -385,17 +408,17 @@ export function drawQuestChart(canvas, bounds = QUEST_BOUNDS, overview = true, a
       g.beginPath(); g.arc(X(site.x), Y(site.y), 9, 0, TAU); g.stroke();
       g.setLineDash([]);
     }
-    for (const stone of area?.stones ?? QUEST_TIDESTONES.filter(visible)) {
+    for (const stone of QUEST_TIDESTONES.filter(visible)) {
       g.fillStyle = '#bfe9dccc';
       g.beginPath(); g.arc(X(stone.x), Y(stone.y), 2.6, 0, TAU); g.fill();
     }
-    for (const site of area?.strongholds ?? QUEST_STRONGHOLDS.filter(visible)) {
+    for (const site of QUEST_STRONGHOLDS.filter(visible)) {
       const a = X(site.x), b = Y(site.y), rw = Math.max(7, HOLD_HALF_W * w / dx), rh = Math.max(5, HOLD_HALF_H * h / dy);
       flat(g, poly([[a - rw, b - rh], [a + rw, b - rh], [a + rw, b + rh], [a - rw, b + rh]]), '#5b4a52', style(1.4, false), 1.2);
       flat(g, poly([[a - rw * 0.45, b - rh * 0.6], [a + rw * 0.45, b - rh * 0.6], [a + rw * 0.45, b + rh * 0.3], [a - rw * 0.45, b + rh * 0.3]]), '#d98f6c', style(1.1, false), 1);
     }
   }
-  for (const site of area?.lairs ?? QUEST_LANDMARKS.filter(visible)) {
+  for (const site of QUEST_LANDMARKS.filter(visible)) {
     const a = X(site.x), b = Y(site.y), r = overview ? 3.7 : 6;
     flat(g, poly([[a, b - r], [a + r, b], [a, b + r], [a - r, b]]), '#e3b386', style(1, false), 1);
   }

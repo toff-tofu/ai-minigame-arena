@@ -75,7 +75,7 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 **Quest.** Explore thirteen connected regions in a shared online world about ten times the area of the original Tidelands. Trade roads link its 145 camps, 54 walled strongholds and 53 boss sites. Pick up to five of your Draft vessels and launch from the Quest tab. Lantern Landing is the first departure camp. Walk into other camps to unlock them, then choose any discovered camp on the Quest chart on your next departure.
 
 - Use **WASD** or the **arrow keys** to steer the squad circle. It passes over rocks and pools. Follow gates and openings through walls. Vessels walk around obstacles, handle combat, and regroup after a fight.
-- Press **M** for the atlas. Use the whole-world chart to plan routes. Switch to a regional overview or choose a subarea to zoom in on its camps, boss sites, strongholds and Tidestones.
+- Press **M** for the atlas. Drag to pan, and scroll or pinch to zoom in on camps, boss sites, strongholds and Tidestones. You can also pan with the arrow keys and zoom with **+** and **−**.
 - Camps are wide safe zones. Inside one, press **L** to change a vessel's weapon, spell or cloak.
 - Press **Enter** to chat with everyone in the world. What a squad says also appears above its circle.
 - Press **F** to raise blades. A squad with raised blades fights every other squad it meets, and they fight back. Blades stay raised for ten seconds after the last blow traded. Nobody can be hurt inside a camp.

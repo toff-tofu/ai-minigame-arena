@@ -1,7 +1,7 @@
 import { createWorld } from '../sim/sim.js';
 import { initDungeonWorld } from '../sim/monsters.js';
 import { QUEST_AREA_CHARTS, QUEST_CAMPS, QUEST_HALF, QUEST_LANDMARKS, QUEST_PIERS, QUEST_REGIONS, QUEST_SEED, QUEST_SQUAD_LIMIT, QUEST_START_CAMP, Tidelands, questCampById, questCampUnlocks, questMarch, questMoveInput, questRegion, questShore, questSiteSubarea } from '../sim/quest-data.js';
-import { QUEST_CHART_VIEWS, QUEST_FRONTIER, QUEST_SUBAREAS, frontierRegion, questSubarea } from '../sim/quest-frontier.js';
+import { QUEST_CHART_VIEWS, QUEST_FRONTIER, frontierRegion, questSubarea } from '../sim/quest-frontier.js';
 import { QUEST_RAID_SITES, QUEST_STRONGHOLDS, QUEST_TIDESTONES } from '../sim/quest-sites.js';
 import { QUEST_RAID_WAVES } from '../sim/quest.js';
 import { CLOAKS, SPELLS, WEAPONS } from '../sim/constants.js';
@@ -10,8 +10,9 @@ import { ALL } from '../sim/bestiary.js';
 import { captureCombatContext, CombatRoster, restoreCombatContext } from '../store.js';
 import { loadActivity, newActivityId, saveActivity } from '../activity-checkpoint.js';
 import { portrait } from '../render/art.js';
-import { drawQuestChart, QuestArena } from '../render/quest.js';
+import { QuestArena } from '../render/quest.js';
 import { $, drawSealTicks, el, toast } from './widgets.js';
+import { positionMarker, questAtlas } from './quest-atlas.js';
 
 const MOVE_KEYS = {
   KeyW: [0, -1], ArrowUp: [0, -1], KeyS: [0, 1], ArrowDown: [0, 1],
@@ -57,84 +58,7 @@ function readClientKey() {
   } catch { return newActivityId(); }
 }
 
-function inChart(x, y, { left, top, right, bottom }) {
-  return x >= left && x <= right && y >= top && y <= bottom;
-}
-
-function positionMarker(node, x, y, bounds) {
-  const { left, top, right, bottom } = bounds;
-  node.hidden = !inChart(x, y, bounds);
-  if (!node.hidden) {
-    node.style.left = `${(x - left) / (right - left) * 100}%`;
-    node.style.top = `${(y - top) / (bottom - top) * 100}%`;
-  }
-}
-
 const areaCharts = new Map(QUEST_AREA_CHARTS.map((area) => [area.id, area]));
-
-function chart(canvas, markers, select, summary, onCamp) {
-  const pins = [];
-  const place = (node, x, y, show = 'all', site = null) => {
-    markers.append(node);
-    pins.push({ node, x, y, show, site });
-    return node;
-  };
-  const regionLabel = (text, x, y, show) => place(el('span', { class: 'quest-region-name', text }), x, y, show);
-  regionLabel('Tidelands', 0, 1000, 'world');
-  for (const region of Object.values(QUEST_FRONTIER)) regionLabel(region.name, ...region.chart, 'world');
-  for (const [province, { areas }] of Object.entries(QUEST_SUBAREAS)) {
-    for (const { name, x, y } of areas) regionLabel(name, x, y, province);
-  }
-  for (const [id, region] of Object.entries(QUEST_REGIONS)) {
-    if (!QUEST_FRONTIER[id]) regionLabel(region.name, ...region.chart, 'core');
-  }
-  for (const boss of QUEST_LANDMARKS) {
-    const label = `${boss.name} · ${ALL[boss.type].name}`;
-    place(el('span', { class: 'quest-landmark', title: label }, el('span', { class: 'sr', text: label })), boss.x, boss.y, 'all', boss);
-  }
-  const pin = (cls, site, label) => {
-    const marker = el('span', { class: cls, title: label }, cls === 'quest-hold-pin' ? el('b', { text: label }) : null);
-    return [site.id, place(marker, site.x, site.y, 'detail', site)];
-  };
-  const holds = new Map(QUEST_STRONGHOLDS.map((hold) => pin('quest-hold-pin', hold, hold.name)));
-  const stones = new Map(QUEST_TIDESTONES.map((stone) => pin('quest-stone-pin', stone, stone.name ?? 'Tidestone')));
-  const camps = new Map(QUEST_CAMPS.map((camp) => {
-    const marker = onCamp
-      ? el('button', { class: 'quest-camp-pin', type: 'button', onclick: () => onCamp(camp.id) })
-      : el('span', { class: 'quest-camp-pin', role: 'img' });
-    return [camp.id, place(marker, camp.x, camp.y, 'all', camp)];
-  }));
-  const option = ({ id, name }) => el('option', { value: id, text: name });
-  const [world, core, ...provinces] = QUEST_CHART_VIEWS;
-  select.replaceChildren(option(world), option(core), ...provinces.map((province) =>
-    el('optgroup', { label: province.name }, option({ ...province, name: `${province.name} overview` }),
-      ...QUEST_AREA_CHARTS.filter(({ region }) => region === province.id).map(option))));
-  let view;
-  return {
-    camps, holds, stones,
-    get view() { return view; },
-    show(id) {
-      if (id === view?.id) return;
-      const area = areaCharts.get(id);
-      view = area ?? QUEST_CHART_VIEWS.find((item) => item.id === id) ?? world;
-      const overview = view.id === 'world';
-      select.value = view.id;
-      canvas.parentElement.dataset.overview = String(overview);
-      summary.hidden = !area;
-      if (area) summary.textContent = [
-        `${area.camps.length} camps`, `${area.lairs.length} boss sites`,
-        `${area.strongholds.length} strongholds`, `${area.stones.length} Tidestones`,
-      ].join(' · ');
-      drawQuestChart(canvas, view.bounds, overview, area);
-      for (const { node, x, y, show, site } of pins) {
-        const matches = area ? site && questSiteSubarea(site) === area.id
-          : show === 'all' || show === view.id || (show === 'detail' && !overview);
-        if (matches) positionMarker(node, x, y, view.bounds);
-        else node.hidden = true;
-      }
-    },
-  };
-}
 
 export class QuestScreen {
   constructor(app) {
@@ -161,13 +85,17 @@ export class QuestScreen {
 
     drawSealTicks($('#qt-seal-ticks'));
     this.campSelect = $('#qt-camp-select');
-    const lobbyView = $('#qt-chart-view'), liveView = $('#qt-live-view');
-    this.lobbyChart = chart($('#qt-chart'), $('#qt-chart-labels'), lobbyView, $('#qt-chart-summary'), (id) => this.selectCamp(id));
+    this.lobbyChart = questAtlas({
+      canvas: $('#qt-chart'), markers: $('#qt-chart-labels'), controls: $('#qt-chart-tools'), summary: $('#qt-chart-summary'),
+      onCamp: (id) => this.selectCamp(id),
+    });
     this.lobbyCampPins = this.lobbyChart.camps;
-    this.livePins = chart($('#qt-live-chart'), $('#qt-live-labels'), liveView, $('#qt-live-summary'));
+    this.liveMarkers = [];
+    this.livePins = questAtlas({
+      canvas: $('#qt-live-chart'), markers: $('#qt-live-labels'), controls: $('#qt-live-tools'), summary: $('#qt-live-summary'),
+      onLocate: () => this.locateSquad(), onView: (bounds) => this.positionMapPlayers(bounds),
+    });
     this.liveCampPins = this.livePins.camps;
-    lobbyView.addEventListener('change', () => this.lobbyChart.show(lobbyView.value));
-    liveView.addEventListener('change', () => this.showLiveChart(liveView.value));
     this.players = [];
     this.squadIds = [];
     this.loadoutDialog = $('#qt-loadout');
@@ -235,7 +163,9 @@ export class QuestScreen {
       const label = unlocked ? name : `${name} (undiscovered)`;
       const lobby = this.lobbyCampPins.get(id);
       lobby.dataset.camp = picked ? 'selected' : unlocked ? 'unlocked' : 'locked';
-      lobby.disabled = !unlocked || this.pending;
+      const unavailable = !unlocked || this.pending;
+      lobby.setAttribute('aria-disabled', String(unavailable));
+      lobby.tabIndex = unavailable ? -1 : 0;
       lobby.setAttribute('aria-label', label);
       lobby.setAttribute('aria-pressed', String(picked));
       lobby.title = label;
@@ -274,7 +204,7 @@ export class QuestScreen {
       }
     }
     this.resize();
-    if (!this.lobbyChart.view) this.lobbyChart.show('world');
+    this.lobbyChart.redraw();
     this.paintLobby();
     this.preview();
     this.connect();
@@ -381,38 +311,40 @@ export class QuestScreen {
   showMap() {
     if (!this.alive || this.mapDialog.open) return;
     this.stop();
-    let view = 'world';
-    if (this.guide) {
-      const { x, y } = this.guide;
-      const region = frontierRegion(x, y);
-      const area = areaCharts.get(questSubarea(region, x, y)?.id);
-      view = area && inChart(x, y, area.bounds) ? area.id : region ?? 'core';
-    }
-    this.showLiveChart(view);
     this.mapDialog.showModal();
+    this.locateSquad();
+    this.paintPlayers();
+    $('#qt-live-viewport').focus({ preventScroll: true });
   }
 
-  showLiveChart(id) {
-    this.livePins.show(id);
-    if (this.guide) positionMarker($('#qt-you-are-here'), this.guide.x, this.guide.y, this.livePins.view.bounds);
-    this.paintPlayers();
+  locateSquad() {
+    const world = QUEST_CHART_VIEWS[0];
+    if (!this.guide) { this.livePins.fit(world.bounds); return; }
+    const { x, y } = this.guide;
+    const region = frontierRegion(x, y);
+    const area = areaCharts.get(questSubarea(region, x, y)?.id);
+    const view = area ?? QUEST_CHART_VIEWS.find(({ id }) => id === (region ?? 'core')) ?? world;
+    this.livePins.fit(view.bounds, this.guide);
+  }
+
+  positionMapPlayers(bounds) {
+    if (this.guide) positionMarker($('#qt-you-are-here'), this.guide.x, this.guide.y, bounds);
+    for (const { marker, x, y } of this.liveMarkers) positionMarker(marker, x, y, bounds);
   }
 
   // Other squads and the raid, redrawn on the open chart about once a second.
   paintPlayers() {
-    const bounds = this.livePins.view.bounds;
-    const pins = this.players.map(([x, y, name, foe]) => {
+    this.liveMarkers = this.players.map(([x, y, name, foe]) => {
       const marker = el('span', { class: 'quest-squad-pin', 'data-foe': String(foe), title: name }, el('b', { text: name }));
-      positionMarker(marker, x, y, bounds);
-      return marker;
+      return { marker, x, y };
     });
     const site = this.raid && QUEST_RAID_SITES[this.raid[0]];
     if (site) {
       const marker = el('span', { class: 'quest-raid-pin', title: `Raid at ${site.name}` }, el('b', { text: `Raid · ${site.name}` }));
-      positionMarker(marker, site.x, site.y, bounds);
-      pins.push(marker);
+      this.liveMarkers.push({ marker, x: site.x, y: site.y });
     }
-    $('#qt-live-pins').replaceChildren(...pins);
+    $('#qt-live-pins').replaceChildren(...this.liveMarkers.map(({ marker }) => marker));
+    this.positionMapPlayers(this.livePins.bounds);
   }
 
   toggleStance() {
@@ -780,7 +712,7 @@ export class QuestScreen {
       const estimate = questMarch(this.map, this.guide, input, dt);
       const correction = 1 - Math.exp(-dt * 9);
       Object.assign(this.guide, this.map.moveGuide(estimate, (target.x - estimate.x) * correction, (target.y - estimate.y) * correction));
-      if (this.mapDialog.open) positionMarker($('#qt-you-are-here'), this.guide.x, this.guide.y, this.livePins.view.bounds);
+      if (this.mapDialog.open) positionMarker($('#qt-you-are-here'), this.guide.x, this.guide.y, this.livePins.bounds);
       const k = 1 - Math.exp(-dt * 18);
       this.view.fighters.forEach((f, i) => {
         const target = this.targets[i];
