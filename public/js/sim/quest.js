@@ -1,5 +1,5 @@
 import { createWorld, makeFighter, rad, step, angleDiff, swingReaches, wallCut, closestOnSegment } from './sim.js';
-import { DT, MAX_HP, spellKind } from './constants.js';
+import { DT, MAX_HP, cardTarget, spellKind } from './constants.js';
 import { dungeonCardPick, packDungeonWorld } from './dungeon.js';
 import { applyRules, headRules } from './rules.js';
 import { applyCombatLessons } from './combat-experience.js';
@@ -17,6 +17,8 @@ const WAKE_RANGE = 920;
 const SLEEP_RANGE = 1480;
 const VIEW_RANGE = 1530;
 const RESPAWN_TICKS = 210;
+const MANUAL_CARD_TICKS = 480;
+const CARD_MARK_RANGE = 650;
 // A squad that has traded blows with another squad must wait before it can sheathe.
 export const QUEST_FEUD_TICKS = 600;
 const STONE_TICKS = 150;
@@ -182,11 +184,8 @@ export class QuestWorld {
       stone: null, stoneT: 0, news: [],
     };
     this.newHunt(squad);
-    squad.members = specs.map((spec, rank) => ({
-      spec, rank, f: null, examples: [],
-      controller: mindController(spec.params.slice(), headRules(spec.rules, spec.cards || [])),
-    }));
-    squad.members.forEach((unit) => this.restoreUnit(squad, unit));
+    squad.members = specs.map((spec, rank) => this.makeUnit(spec, rank));
+    for (const unit of squad.members) this.restoreUnit(squad, unit);
     if (checkpoint) this.restoreSquad(squad, checkpoint);
     this.players.set(key, squad);
     this.refreshSpawns();
@@ -200,9 +199,10 @@ export class QuestWorld {
       center: { ...center }, killed, bosses, hunt: { ...hunt }, hunts, raids, duels, hostile, stone, stoneT, slain: [...squad.slain],
       feud: Math.max(0, QUEST_FEUD_TICKS - (this.world.tick - squad.feudAt)),
       respawn: squad.respawnAt ? Math.max(1, squad.respawnAt - this.world.tick) : 0, respawnCamp: squad.respawnCamp?.id,
-      members: squad.members.map(({ spec: { params, paramsB64, ...vessel }, f }) => ({
+      members: squad.members.map(({ spec: { params, paramsB64, ...vessel }, f, command }) => ({
         spec: { ...vessel, params: paramsB64 ?? encodeParams(params) },
         x: f.x, y: f.y, aim: f.aim, hp: f.hp, spirit: f.spirit, deadFor: f.st === 'dead' ? f.stT : null,
+        ...(command && command.until > this.world.tick && { command: { ...command, until: command.until - this.world.tick } }),
       })),
     };
   }
@@ -226,6 +226,11 @@ export class QuestWorld {
       const from = saved.members[i];
       const f = unit.f;
       Object.assign(f, this.map.place(from, rad(f)), { aim: from.aim, hp: from.hp, spirit: from.spirit, team: squad.team, st: from.deadFor == null ? 'free' : 'dead', stT: from.deadFor ?? 0 });
+      if (from.command) {
+        unit.command = { ...from.command, until: this.world.tick + from.command.until };
+        f.cmd = unit.command.card;
+        f.mark = this.cardMark(squad, f, null, unit.command);
+      }
     }
   }
 
@@ -239,6 +244,10 @@ export class QuestWorld {
     f.delve = { speed: 1, calmRegen: 3.8 };
     unit.f = f;
     this.actors.push(f);
+  }
+
+  makeUnit(spec, rank) {
+    return { spec, rank, f: null, examples: [], controller: mindController(spec.params.slice(), headRules(spec.rules, spec.cards || [])) };
   }
 
   remove(side) {
@@ -301,17 +310,56 @@ export class QuestWorld {
     return true;
   }
 
-  // Camps double as armouries: a resting squad may swap a vessel's gear.
-  refit(key, spec) {
-    const squad = this.players.get(key);
-    const unit = squad?.members.find((member) => member.spec.botId === spec?.botId);
-    if (!unit || squad.respawnAt || !questCamp(squad.center.x, squad.center.y)) return false;
-    unit.spec = spec;
-    unit.examples = [];
-    unit.controller = mindController(spec.params.slice(), headRules(spec.rules, spec.cards || []));
-    this.restoreUnit(squad, unit);
+  canChangeSquad(squad) {
+    return !!squad && !squad.respawnAt && questCamp(squad.center.x, squad.center.y);
+  }
+
+  changeSquad(squad, specs) {
+    const previous = new Map(squad.members.map((unit) => [unit.spec.botId, unit]));
+    const selected = new Set(specs.map(({ botId }) => botId));
+    for (const [id, unit] of previous) {
+      if (!selected.has(id)) this.remove(unit.f.side);
+    }
+    squad.members = specs.map((spec, rank) => {
+      const unit = previous.get(spec.botId) ?? this.makeUnit(spec, rank);
+      unit.rank = rank;
+      return unit;
+    });
+    for (const unit of squad.members) if (!unit.f) this.restoreUnit(squad, unit);
     this.world.indexBodies();
+  }
+
+  setCommand(squad, botId, card, x, y) {
+    const unit = squad.members.find(({ spec }) => spec.botId === botId);
+    if (!unit || unit.f.st === 'dead' || squad.respawnAt || !Number.isInteger(card) || card < -1) return false;
+    const definition = unit.spec.cards?.[card];
+    if (card !== -1 && !definition) return false;
+    const target = cardTarget(definition);
+    if (target === 'spot' && (!Number.isFinite(x) || !Number.isFinite(y) || Math.hypot(x - squad.center.x, y - squad.center.y) > CARD_MARK_RANGE)) return false;
+    const { f } = unit;
+    unit.command = { card, target, spot: target === 'spot' ? { x, y } : null, anchor: { x: f.x, y: f.y }, until: this.world.tick + MANUAL_CARD_TICKS };
+    f.cmd = card;
+    f.mark = this.cardMark(squad, f, null, unit.command);
     return true;
+  }
+
+  cardMark(squad, f, foe, { target, spot, anchor }) {
+    switch (target) {
+      case 'spot': return spot;
+      case 'here': return anchor;
+      case 'center': return { ...squad.center };
+      case 'flank': {
+        if (!foe) return null;
+        const dx = foe.x - f.x, dy = foe.y - f.y, length = Math.hypot(dx, dy) || 1;
+        return { x: foe.x + dx / length * 110, y: foe.y + dy / length * 110 };
+      }
+      case 'edge': {
+        if (!foe) return null;
+        const dx = foe.x - squad.center.x, dy = foe.y - squad.center.y, length = Math.hypot(dx, dy) || 1;
+        return { x: squad.center.x + dx / length * 250, y: squad.center.y + dy / length * 250 };
+      }
+      default: return null;
+    }
   }
 
   roster(except) {
@@ -441,6 +489,14 @@ export class QuestWorld {
       best = distance;
       foe = target;
     }
+    if (unit.command && world.tick < unit.command.until) {
+      f.cmd = unit.command.card;
+      f.mark = this.cardMark(squad, f, foe, unit.command);
+    } else if (unit.command) {
+      unit.command = null;
+      f.cmd = -1;
+      f.mark = null;
+    }
     if (!foe) {
       f.questTarget = null;
       f.delve.speed = 1.28 / Math.max(0.58, f.weapon.moveMul);
@@ -462,7 +518,7 @@ export class QuestWorld {
     unit.lost = 0;
     f.questTarget = foe.side;
     f.delve.speed = 1;
-    if ((world.tick + f.side) % 90 < 5) {
+    if (!unit.command && (world.tick + f.side) % 90 < 5) {
       const chosen = dungeonCardPick(world, f.side, spec);
       if (chosen) f.cmd = chosen.card;
     }

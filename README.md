@@ -76,7 +76,7 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 
 - Use **WASD** or the **arrow keys** to steer the squad circle. It passes over rocks and pools. Follow gates and openings through walls. Vessels walk around obstacles, handle combat, and regroup after a fight.
 - Press **M** for the atlas. Drag to pan, and scroll or pinch to zoom in on camps, boss sites, strongholds and Tidestones. You can also pan with the arrow keys and zoom with **+** and **−**.
-- Camps are wide safe zones. Inside one, press **L** to change a vessel's weapon, spell or cloak.
+- Press **L** for **Squad & cards**. Choose a deployed bot to call one of its strategy cards. At a camp, you can also swap which Draft vessels travel with you. Each bot brings its gear from Draft.
 - Press **Enter** to chat with everyone in the world. What a squad says also appears above its circle.
 - Press **F** to raise blades. A squad with raised blades fights every other squad it meets, and they fight back. Blades stay raised for ten seconds after the last blow traded. Nobody can be hurt inside a camp.
 - The goals panel gives compass bearings for nearby sites. Each frontier subarea has five camps, two lair bosses, two walled strongholds with commanders and garrisons, and four Tidestones. Every area has its own field wildlife, with familiar creatures occasionally appearing in frontier encounters. Hold the squad circle on a Tidestone for about 2½ seconds to fully heal standing vessels and earn 60 XP on its first attunement.

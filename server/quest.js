@@ -82,12 +82,18 @@ export function createQuest({ send, cleanVessel, accountName = () => '', journal
     return session;
   }
 
-  function snapshot(session, sourceEvents = [], starting = false) {
+  function squadVessels(picks, read) {
+    if (!Array.isArray(picks) || picks.length < 1 || picks.length > QUEST_SQUAD_LIMIT) return null;
+    const vessels = picks.map(read);
+    if (vessels.some((v) => !v?.botId) || new Set(vessels.map((v) => v.botId)).size !== vessels.length) return null;
+    return vessels;
+  }
+
+  function snapshot(session, sourceEvents = [], starting = false, rosterChanged = false) {
     const c = session.client;
-    if (!c?.ws.open || (!starting && c.ws.socket?.writableLength > PACKET_BACKLOG)) return;
+    if (!c?.ws.open || (!starting && !rosterChanged && c.ws.socket?.writableLength > PACKET_BACKLOG)) return;
     const next = world.snapshot(session.squad, sourceEvents);
     const known = session.known;
-    const roster = starting ? session.squad.members.map(({ spec }) => ({ botId: spec.botId, study: spec.study })) : undefined;
     const all = next.metadata;
     next.metadata = all.filter(([id]) => !known.has(id));
     session.known = new Set(all.map(([id]) => id));
@@ -96,7 +102,10 @@ export function createQuest({ send, cleanVessel, accountName = () => '', journal
     send(c, {
       t: starting ? 'qStart' : 'qSnap', ...next,
       ...(everyone && { players: everyone }),
-      ...(starting && { seed, roster, instance: session.id }),
+      ...(starting && { seed, instance: session.id }),
+      ...((starting || rosterChanged) && { roster: session.squad.members.map(({ spec: { botId, study, name, look, loadout, cards } }) => ({
+        botId, study, name, look, loadout, cards: cards?.map(({ name, sigil, target }) => ({ name, sigil, target })) ?? [],
+      })), rosterChanged }),
     });
   }
 
@@ -199,13 +208,8 @@ export function createQuest({ send, cleanVessel, accountName = () => '', journal
       const saved = journal.get(client.questKey);
       const existing = sessions.get(client.questKey) ?? restore(client.questKey, client, saved, clock());
       if (existing) { connect(client, existing); pending(client); return; }
-      if (!Array.isArray(msg.vessels) || msg.vessels.length < 1 || msg.vessels.length > QUEST_SQUAD_LIMIT) {
-        error(client, 'Pick between one and five Draft vessels.'); return;
-      }
-      const vessels = msg.vessels.map(cleanVessel);
-      if (vessels.some((v) => !v?.botId) || new Set(vessels.map((v) => v.botId)).size !== vessels.length) {
-        error(client, 'Every squad member must be a different Draft vessel.'); return;
-      }
+      const vessels = squadVessels(msg.vessels, cleanVessel);
+      if (!vessels) { error(client, 'Pick between one and five different Draft vessels.'); return; }
       const unlocked = [...questCampUnlocks(saved?.questCamps)];
       const start = msg.camp ?? QUEST_START_CAMP.id;
       if (!unlocked.includes(start)) { error(client, 'Travel to that camp in Quest to unlock it.'); return; }
@@ -222,11 +226,18 @@ export function createQuest({ send, cleanVessel, accountName = () => '', journal
     if (msg.t === 'qMove') world.input(session.key, msg.seq, msg.x, msg.y);
     else if (msg.t === 'qStance') {
       if (!world.setStance(session.key, msg.hostile) && !msg.hostile && session.squad.hostile) send(client, { t: 'qNote', text: 'Your squad is still in a feud. Blades stay raised a little longer.' });
-    } else if (msg.t === 'qRefit') {
-      const vessel = cleanVessel(msg.vessel);
-      if (!vessel?.botId || !world.refit(session.key, vessel)) { send(client, { t: 'qNote', text: 'Loadouts can only be changed inside a camp.' }); return; }
-      session.known.clear();
-      send(client, { t: 'qRefit', botId: vessel.botId, study: vessel.study });
+    } else if (msg.t === 'qSquad') {
+      const { squad } = session;
+      if (!world.canChangeSquad(squad)) { error(client, 'Return to a camp to change your squad.'); return; }
+      const current = new Map(squad.members.map(({ spec }) => [spec.botId, spec]));
+      const vessels = squadVessels(msg.vessels, (pick) => typeof pick === 'string' ? current.get(pick) : cleanVessel(pick));
+      if (!vessels) { error(client, 'Pick between one and five different Draft vessels.'); return; }
+      pushRewards(session, clock());
+      world.changeSquad(squad, vessels);
+      save(session);
+      snapshot(session, [], false, true);
+    } else if (msg.t === 'qCard') {
+      if (!world.setCommand(session.squad, msg.botId, msg.card, msg.x, msg.y)) send(client, { t: 'qNote', text: 'Choose a standing bot and a card it can use. Ground marks must stay near your squad.' });
     } else if (msg.t === 'qChat') {
       const text = cleanChat(msg.text), now = clock();
       if (!text || now - session.spoke < CHAT_GAP_MS) return;

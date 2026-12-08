@@ -4,14 +4,14 @@ import { QUEST_AREA_CHARTS, QUEST_CAMPS, QUEST_HALF, QUEST_LANDMARKS, QUEST_PIER
 import { QUEST_CHART_VIEWS, QUEST_FRONTIER, frontierRegion, questSubarea } from '../sim/quest-frontier.js';
 import { QUEST_RAID_SITES, QUEST_STRONGHOLDS, QUEST_TIDESTONES } from '../sim/quest-sites.js';
 import { QUEST_RAID_WAVES } from '../sim/quest.js';
-import { CLOAKS, SPELLS, WEAPONS } from '../sim/constants.js';
+import { cardTarget } from '../sim/constants.js';
 import { dungeonView } from '../sim/dungeon.js';
 import { ALL } from '../sim/bestiary.js';
 import { captureCombatContext, CombatRoster, restoreCombatContext } from '../store.js';
 import { newActivityId } from '../activity-checkpoint.js';
 import { portrait } from '../render/art.js';
 import { QuestArena } from '../render/quest.js';
-import { $, drawSealTicks, el, toast } from './widgets.js';
+import { $, drawSealTicks, el, renderCommandCards, toast } from './widgets.js';
 import { positionMarker, questAtlas } from './quest-atlas.js';
 
 const MOVE_KEYS = {
@@ -28,7 +28,6 @@ function setText(selector, text) {
 
 
 const ARROWS = ['→', '↘', '↓', '↙', '←', '↖', '↑', '↗'];
-const GEAR = [['weapon', WEAPONS], ['spell', SPELLS], ['cloak', CLOAKS]];
 const CHAT_LINES = 9;
 
 // A compass arrow and a rough distance from one point to another.
@@ -97,12 +96,14 @@ export class QuestScreen {
     });
     this.liveCampPins = this.livePins.camps;
     this.players = [];
-    this.squadIds = [];
-    this.loadoutDialog = $('#qt-loadout');
+    this.deployed = [];
+    this.squadDialog = $('#qt-squad');
     this.chatInput = $('#qt-chat-input');
     $('#qt-stance').addEventListener('click', () => this.toggleStance());
-    $('#qt-open-loadout').addEventListener('click', () => this.showLoadout());
-    this.loadoutDialog.addEventListener('close', () => this.arena.canvas.focus({ preventScroll: true }));
+    $('#qt-open-squad').addEventListener('click', () => this.showSquad());
+    $('#qt-squad-apply').addEventListener('click', () => this.applySquad());
+    this.squadDialog.addEventListener('close', () => { if (this.active) this.arena.canvas.focus({ preventScroll: true }); });
+    this.arena.canvas.addEventListener('click', (event) => this.placeCard(event));
     $('#qt-chat-form').addEventListener('submit', (event) => {
       event.preventDefault();
       const text = this.chatInput.value.trim();
@@ -203,7 +204,8 @@ export class QuestScreen {
 
   leave() {
     if (this.mapDialog.open) this.mapDialog.close();
-    if (this.loadoutDialog.open) this.loadoutDialog.close();
+    if (this.squadDialog.open) this.squadDialog.close();
+    this.clearCardTarget();
     this.stop();
   }
   get combatActive() { return this.alive || this.pending || !!this.instance || !!this.remoteInstance; }
@@ -248,6 +250,9 @@ export class QuestScreen {
       this.ws = null;
       this.ready = false;
       this.pending = false;
+      this.squadSaving = false;
+      this.clearCardTarget();
+      if (this.squadDialog.open) this.paintSquadChoices();
       this.stop();
       this.app.refreshCombat();
       if (!this.active && !this.combatActive) return;
@@ -323,6 +328,7 @@ export class QuestScreen {
 
   showMap() {
     if (!this.alive || this.mapDialog.open) return;
+    this.clearCardTarget();
     this.stop();
     this.mapDialog.showModal();
     this.locateSquad();
@@ -365,36 +371,140 @@ export class QuestScreen {
     this.send({ t: 'qStance', hostile: !this.hostile });
   }
 
-  showLoadout() {
-    if (!this.alive || this.loadoutDialog.open) return;
-    if (!this.camp) { toast('Loadouts can only be changed inside a camp.'); return; }
+  showSquad() {
+    if (!this.alive || this.squadDialog.open || !this.deployed.length) return;
+    this.clearCardTarget();
     this.stop();
-    const slots = this.squadIds.map((id) => this.app.state.slots.find((slot) => slot.vessel.id === id)).filter(Boolean);
-    $('#qt-loadout-list').replaceChildren(...slots.map((slot) => {
-      const { vessel } = slot;
-      const face = el('span', { class: 'hud-portrait' }, portrait(vessel.look, vessel.loadout, 44, 44, { scale: 0.66, feet: -5, weapon: false }));
-      const picks = GEAR.map(([key, table]) => {
-        const options = Object.entries(table).filter(([id, def]) => !def.hidden && (this.app.unlocked(key, id) || vessel.loadout[key] === id));
-        const select = el('select', { 'aria-label': `${vessel.name} ${key}` },
-          options.map(([id, def]) => el('option', { value: id, text: def.name.replace(/ cloak$/, '') })));
-        select.value = vessel.loadout[key];
-        select.addEventListener('change', () => this.refit(slot, key, select.value));
-        return el('label', { class: 'field' }, el('span', { text: key[0].toUpperCase() + key.slice(1) }), select);
-      });
-      return el('div', { class: 'quest-armory-row' }, face, el('b', { text: vessel.name }), picks);
-    }));
-    this.loadoutDialog.showModal();
+    this.squadPicks = this.deployed.map(({ botId }) => botId);
+    this.squadDialog.showModal();
+    this.paintDeployed();
+    this.paintSquadChoices();
   }
 
-  refit(slot, key, value) {
-    if (!this.camp || !this.alive) return;
-    slot.vessel.loadout[key] = value;
-    this.app.save(true);
-    this.app.refreshChip?.();
-    const spec = this.roster.prepare(slot);
-    this.contexts.set(spec.id, this.roster.get(spec.study));
-    this.send({ t: 'qRefit', vessel: spec });
-    this.checkpoint();
+  paintDeployed() {
+    if (!this.deployed.some(({ botId }) => botId === this.cardBot)) this.cardBot = this.deployed[0].botId;
+    $('#qt-deployed').replaceChildren(...this.deployed.map(({ botId, name, look, loadout }) => el('button', {
+      type: 'button', class: 'btn btn-quiet', 'data-bot': botId, 'aria-pressed': String(this.cardBot === botId),
+      onclick: () => {
+        this.cardBot = botId;
+        for (const button of $('#qt-deployed').children) button.setAttribute('aria-pressed', String(button.dataset.bot === botId));
+        this.paintCardHand();
+      },
+    }, portrait(look, loadout, 32, 32, { scale: 0.48, feet: -4, weapon: false }), name)));
+    this.paintCardHand();
+  }
+
+  paintCardHand() {
+    const member = this.deployed.find(({ botId }) => botId === this.cardBot);
+    const hand = $('#qt-card-hand');
+    hand.setAttribute('aria-label', `${member.name} strategy cards`);
+    renderCommandCards(hand, member.cards, (card) => this.callCard(card));
+    this.paintCardState();
+  }
+
+  paintCardState() {
+    const fighter = this.squadFighters?.get(this.cardBot);
+    for (const button of $('#qt-card-hand').children) {
+      button.disabled = !this.ready || !fighter || fighter.st === 'dead' || !!this.respawn;
+      const selected = Number(button.dataset.card) === fighter?.cmd;
+      button.classList.toggle('on', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    }
+  }
+
+  get canEditSquad() { return this.ready && !!this.camp && !this.respawn && !this.leaving; }
+
+  paintSquadChoices() {
+    const editable = this.canEditSquad;
+    const picks = this.squadPicks;
+    const current = this.deployed.map(({ botId }) => botId);
+    setText('#qt-squad-count', `${picks.length} / ${QUEST_SQUAD_LIMIT} selected`);
+    setText('#qt-squad-hint', !this.ready ? 'Reconnecting…' : editable ? 'Choose which Draft vessels to deploy.' : 'Return to a camp to change your squad.');
+    $('#qt-squad-count').hidden = !editable;
+    const apply = $('#qt-squad-apply');
+    apply.hidden = !editable;
+    apply.disabled = this.squadSaving || !picks.length || picks.join() === current.join();
+    const host = $('#qt-squad-choices');
+    host.hidden = !editable;
+    if (!editable) return;
+    const options = new Map(this.app.state.slots.map(({ vessel }) => [vessel.id, vessel]));
+    for (const member of this.deployed) if (!options.has(member.botId)) options.set(member.botId, member);
+    const focused = host.contains(document.activeElement) ? document.activeElement.dataset.bot : null;
+    host.replaceChildren(...[...options].map(([id, { name, look, loadout }]) => {
+      const picked = picks.includes(id);
+      return el('button', {
+        type: 'button', class: picked ? 'on' : '', 'data-bot': id, 'aria-pressed': String(picked), disabled: this.squadSaving,
+        onclick: () => {
+          if (!picked && picks.length >= QUEST_SQUAD_LIMIT) { toast('Your circle holds five vessels.'); return; }
+          this.squadPicks = picked ? picks.filter((pick) => pick !== id) : [...picks, id];
+          this.paintSquadChoices();
+        },
+      }, portrait(look, loadout, 43, 43, { scale: 0.64, feet: -4, weapon: false }), el('b', { text: name }));
+    }));
+    if (focused) [...host.children].find((button) => button.dataset.bot === focused)?.focus({ preventScroll: true });
+  }
+
+  applySquad() {
+    if (!this.canEditSquad || this.squadSaving || !this.squadPicks.length) return;
+    const current = new Set(this.deployed.map(({ botId }) => botId));
+    const slots = new Map(this.app.state.slots.map((slot) => [slot.vessel.id, slot]));
+    const vessels = this.squadPicks.map((id) => current.has(id) ? id : slots.get(id));
+    if (vessels.some((pick) => !pick)) { this.paintSquadChoices(); return; }
+    this.squadSaving = true;
+    this.send({ t: 'qSquad', vessels: vessels.map((pick) => typeof pick === 'string' ? pick : this.roster.prepare(pick)) });
+    this.paintSquadChoices();
+  }
+
+  syncRoster(roster, changed = false) {
+    const existing = new Set(this.deployed.map(({ botId }) => botId));
+    for (const { botId, study } of roster) {
+      const context = this.roster.get(study);
+      if (context?.slot.vessel.id === botId && (changed ? !existing.has(botId) : !this.contexts.has(botId))) this.contexts.set(botId, context);
+    }
+    this.deployed = roster;
+    this.arena.opts.cardNames = roster.map(({ cards }) => cards.map(({ name }) => name));
+    this.arena.opts.cardSigils = roster.map(({ cards }) => cards.map(({ sigil }) => sigil));
+    if (changed) {
+      this.squadSaving = false;
+      this.app.state.settings.questSquad = roster.map(({ botId }) => botId);
+      this.app.save();
+      this.checkpoint();
+    }
+    if (this.squadDialog.open) {
+      this.squadPicks = roster.map(({ botId }) => botId);
+      this.paintDeployed();
+      this.paintSquadChoices();
+    }
+  }
+
+  callCard(card) {
+    const botId = this.cardBot;
+    const fighter = this.squadFighters?.get(botId);
+    if (!this.ready || !fighter || fighter.st === 'dead' || this.respawn) return;
+    const member = this.deployed.find((entry) => entry.botId === botId);
+    const definition = member.cards[card];
+    if (cardTarget(definition) === 'spot') {
+      this.cardTarget = { botId, card };
+      this.squadDialog.close();
+      const prompt = $('#qt-card-target');
+      prompt.textContent = `Choose ground near your squad for ${definition.name}. Esc cancels.`;
+      prompt.hidden = false;
+      this.arena.canvas.classList.add('quest-picking');
+    } else this.send({ t: 'qCard', botId, card });
+  }
+
+  placeCard(event) {
+    if (!this.active || !this.alive || !this.cardTarget || this.mapDialog.open) return;
+    const rect = this.arena.canvas.getBoundingClientRect();
+    const point = this.arena.unproject(event.clientX - rect.left, event.clientY - rect.top);
+    this.send({ t: 'qCard', ...this.cardTarget, ...point });
+    this.clearCardTarget();
+  }
+
+  clearCardTarget() {
+    this.cardTarget = null;
+    $('#qt-card-target').hidden = true;
+    this.arena.canvas.classList.remove('quest-picking');
   }
 
   say(name, text, cls = '') {
@@ -406,7 +516,11 @@ export class QuestScreen {
   key(event, pressed) {
     if (!this.alive || !this.active) return;
     if (pressed && (event.metaKey || event.ctrlKey || event.altKey || event.target?.matches?.('input, textarea, select, [contenteditable]'))) return;
-    if (pressed && event.code === 'KeyM' && !event.repeat && !this.loadoutDialog.open) {
+    if (pressed && event.key === 'Escape' && this.cardTarget) {
+      this.clearCardTarget();
+      return;
+    }
+    if (pressed && event.code === 'KeyM' && !event.repeat && !this.squadDialog.open) {
       event.preventDefault();
       if (this.mapDialog.open) this.mapDialog.close();
       else this.showMap();
@@ -414,11 +528,16 @@ export class QuestScreen {
     }
     if (pressed && event.code === 'KeyL' && !event.repeat && !this.mapDialog.open) {
       event.preventDefault();
-      if (this.loadoutDialog.open) this.loadoutDialog.close();
-      else this.showLoadout();
+      if (this.squadDialog.open) this.squadDialog.close();
+      else this.showSquad();
       return;
     }
-    const modal = this.mapDialog.open || this.loadoutDialog.open;
+    if (pressed && !event.repeat && this.squadDialog.open && /^[0-9]$/.test(event.key)) {
+      const card = [...$('#qt-card-hand').children].find((button) => Number(button.dataset.card) === Number(event.key) - 1);
+      if (card && !card.disabled) { event.preventDefault(); card.click(); }
+      return;
+    }
+    const modal = this.mapDialog.open || this.squadDialog.open;
     if (pressed && !event.repeat && !modal && (event.code === 'KeyF' || event.code === 'Enter')) {
       event.preventDefault();
       if (event.code === 'KeyF') this.toggleStance();
@@ -478,12 +597,11 @@ export class QuestScreen {
       case 'qNote':
         toast(msg.text);
         break;
-      case 'qRefit':
-        toast('Loadout changed.');
-        break;
       case 'qStart':
         this.pending = false;
         this.alive = true;
+        this.squadSaving = false;
+        this.clearCardTarget();
         if (this.instance && this.instance !== msg.instance) {
           this.completeXP = 0;
           this.leaving = false;
@@ -499,12 +617,9 @@ export class QuestScreen {
         this.map = new Tidelands(msg.seed ?? QUEST_SEED);
         this.arena.setTerrain(this.map);
         this.entities.clear();
-        this.squadIds = msg.roster.map(({ botId }) => botId);
+        this.syncRoster(msg.roster);
         this.goalKey = '';
         $('#qt-chat-log').replaceChildren();
-        for (const { study, botId } of msg.roster) {
-          if (!this.contexts.has(botId) && this.roster.get(study)) this.contexts.set(botId, this.roster.get(study));
-        }
         this.accept(msg);
         this.paintStones(msg.goals.stones);
         this.paintLobby();
@@ -514,7 +629,10 @@ export class QuestScreen {
         this.app.refreshCombat();
         break;
       case 'qSnap':
-        if (this.alive) this.accept(msg);
+        if (this.alive) {
+          if (msg.roster) this.syncRoster(msg.roster, msg.rosterChanged);
+          this.accept(msg);
+        }
         break;
       case 'qReward': {
         const receipt = this.app.settleBattle(`quest-field:${msg.id}`, () => {
@@ -543,6 +661,8 @@ export class QuestScreen {
         break;
       case 'qError':
         this.pending = false;
+        this.squadSaving = false;
+        if (this.squadDialog.open) this.paintSquadChoices();
         this.app.refreshCombat();
         toast(msg.text);
         break;
@@ -550,6 +670,7 @@ export class QuestScreen {
   }
 
   accept(msg) {
+    const couldEditSquad = this.canEditSquad;
     for (const [id, data] of msg.metadata) this.entities.set(id, data);
     const index = new Map(msg.ids.map((id, i) => [id, i]));
     const previous = new Map((this.ids || []).map((id, i) => [id, i]));
@@ -587,8 +708,12 @@ export class QuestScreen {
     this.respawn = msg.respawn;
     this.hostile = !!msg.hostile;
     this.raid = msg.raid || null;
-    if (this.camp && !msg.camp && this.loadoutDialog.open) this.loadoutDialog.close();
     this.camp = msg.camp;
+    this.squadFighters = new Map(this.deployed.map(({ botId }, rank) => [botId, this.view.fighters[index.get(msg.mine[rank])]]));
+    if (this.squadDialog.open) {
+      this.paintCardState();
+      if (couldEditSquad !== this.canEditSquad) this.paintSquadChoices();
+    }
     Object.assign(this.arena.quest, { id: msg.id, stones: new Set(msg.goals.stones), attune: msg.goals.attune || null, raid: this.raid, hostile: this.hostile });
     if (msg.players) {
       this.players = msg.players;
@@ -668,7 +793,6 @@ export class QuestScreen {
     const { goals, raid } = msg, here = this.guide;
     setText('#qt-stance-label', this.hostile ? (msg.feud ? `Blades raised · ${msg.feud}s` : 'Blades raised') : 'Blades sheathed');
     $('#qt-stance').setAttribute('aria-pressed', String(this.hostile));
-    $('#qt-open-loadout').disabled = !msg.camp;
     const rows = [];
     if (raid) {
       const site = QUEST_RAID_SITES[raid[0]], clock = `${Math.floor(raid[3] / 60)}:${String(raid[3] % 60).padStart(2, '0')}`;
@@ -714,8 +838,14 @@ export class QuestScreen {
   }
 
   reset(clear = true) {
+    if (this.squadDialog.open) this.squadDialog.close();
+    this.clearCardTarget();
     this.alive = false;
     this.pending = false;
+    this.squadSaving = false;
+    this.deployed = [];
+    this.cardBot = null;
+    this.squadFighters = null;
     this.instance = null;
     this.leaving = false;
     $('#qt-leave').disabled = false;

@@ -610,10 +610,11 @@
         </section>
         <div class="quest-run-controls row">
           <button class="btn btn-quiet" id="qt-stance" type="button" aria-pressed="false"><span id="qt-stance-label">Blades sheathed</span> <kbd>F</kbd></button>
-          <button class="btn btn-quiet" id="qt-open-loadout" type="button" disabled>Loadout <kbd>L</kbd></button>
+          <button class="btn btn-quiet" id="qt-open-squad" type="button">Squad &amp; cards <kbd>L</kbd></button>
           <button class="btn btn-quiet" id="qt-open-map" type="button">Map <kbd>M</kbd></button>
           <button class="btn btn-quiet" id="qt-leave" type="button">Leave world</button>
         </div>
+        <p class="quest-card-target" id="qt-card-target" role="status" hidden></p>
       </div>
       <dialog class="frame quest-pack" id="qt-world-map" aria-labelledby="qt-live-title">
         <div class="panel-head"><h3 id="qt-live-title">Quest atlas</h3><form method="dialog"><button class="btn btn-quiet" type="submit">Close</button></form></div>
@@ -646,10 +647,19 @@
         <p class="fine" id="qt-live-camp-count"></p>
         <p class="fine" id="qt-live-stone-count"></p>
       </dialog>
-      <dialog class="frame quest-pack quest-armory" id="qt-loadout" aria-labelledby="qt-loadout-title">
-        <div class="panel-head"><h3 id="qt-loadout-title">Camp armoury</h3><form method="dialog"><button class="btn btn-quiet" type="submit">Close</button></form></div>
-        <p class="fine">Change what your vessels carry while they rest in camp. A mind trained with other gear will need practice with the new choice.</p>
-        <div id="qt-loadout-list"></div>
+      <dialog class="frame quest-pack quest-squad" id="qt-squad" aria-labelledby="qt-squad-title">
+        <div class="panel-head"><h3 id="qt-squad-title">Squad &amp; cards</h3><form method="dialog"><button class="btn btn-quiet" type="submit">Close</button></form></div>
+        <section class="quest-squad-section" aria-labelledby="qt-deployed-title">
+          <h4 id="qt-deployed-title">Call cards</h4>
+          <div class="quest-deployed" id="qt-deployed" role="group" aria-label="Deployed vessels"></div>
+          <div class="quest-card-hand" id="qt-card-hand" role="group" aria-label="Strategy cards"></div>
+        </section>
+        <section class="quest-squad-section" id="qt-squad-edit" aria-labelledby="qt-squad-edit-title">
+          <div class="quest-squad-heading"><h4 id="qt-squad-edit-title">Change squad</h4><span class="party-code" id="qt-squad-count"></span></div>
+          <p class="fine" id="qt-squad-hint"></p>
+          <div class="squad-pool" id="qt-squad-choices" role="group" aria-label="Vessels to deploy"></div>
+          <button class="btn btn-primary" id="qt-squad-apply" type="button">Apply squad</button>
+        </section>
       </dialog>
     </section>
   </main>

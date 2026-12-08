@@ -780,16 +780,13 @@ test('raised blades let squads fight, and camps stay safe', () => {
   assert.equal(sheltered.hp, sheltered.maxHp);
 });
 
-test('tidestones, raids and camp refits reward the squad that shows up', () => {
+test('tidestones and raids reward the squad that shows up', () => {
   const field = new QuestWorld(11);
   field.refreshSpawns = () => {};
   const squad = field.addSquad('a', [spec(1)]);
-  assert.ok(!field.refit('a', { ...spec(1), loadout: { ...spec(1).loadout, weapon: 'spear' } }) === false, 'refits work in camp');
-  assert.equal(squad.members[0].f.loadout.weapon, 'spear');
 
   const stone = QUEST_TIDESTONES[0];
   occupy(field, squad, stone.x, stone.y);
-  assert.ok(!field.refit('a', spec(1)), 'and nowhere else');
   squad.members[0].f.hp = 10;
   for (let i = 0; i < 200; i++) field.tick();
   const attuned = field.snapshot(squad);
@@ -847,7 +844,66 @@ test('world chat reaches every squad as clean text and is rate limited', () => {
 
   quest.onMessage(a, { t: 'qStance', hostile: true });
   assert.ok(a.questSession.squad.hostile);
-  quest.onMessage(a, { t: 'qRefit', vessel: { ...spec(1), loadout: { ...spec(1).loadout, spell: 'wall' } } });
-  assert.equal(wire.at(-1).t, 'qRefit');
-  assert.equal(a.questSession.squad.members[0].f.loadout.spell, 'wall');
+});
+
+test('changing Quest bots at camp keeps the run, existing fighters, and their Draft gear', () => {
+  const wire = [];
+  const quest = createQuest({ send: (client, message) => wire.push(message), cleanVessel: (v) => v, pump: false });
+  const client = { ws: { open: true } };
+  const send = (t, fields) => quest.onMessage(client, { t, ...fields });
+  const lead = spec(1);
+  const spell = { ...spec(2), loadout: { ...spec(2).loadout, spell: 'wall' } };
+  send('qHello', { key: 'a'.repeat(32) });
+  send('qEnter', { vessels: [lead, spell] });
+  const { id, squad } = client.questSession;
+  const [retained, removed] = squad.members;
+  retained.f.hp = 42;
+  squad.hunt.have = 3;
+  squad.xp = 15;
+  for (const vessels of [[], ['1', '1'], ['unknown'], [lead, spell, spec(3), spec(4), spec(5), spec(6)]]) {
+    send('qSquad', { vessels });
+    assert.equal(wire.at(-1).t, 'qError');
+  }
+  send('qSquad', { vessels: [{ ...lead, loadout: spell.loadout }, spec(3)] });
+  assert.equal(client.questSession.id, id);
+  assert.equal(squad.members[0], retained);
+  assert.equal(squad.members[0].f.hp, 42);
+  assert.equal(squad.members[0].f.loadout.spell, lead.loadout.spell);
+  assert.equal(squad.hunt.have, 3);
+  assert.equal(quest.world.actors[removed.f.side], undefined);
+  assert.equal(wire.at(-2).xp, 15);
+  assert.equal(wire.at(-1).rosterChanged, true);
+  assert.deepEqual(wire.at(-1).roster.map(({ botId }) => botId), ['1', '3']);
+
+  const stone = QUEST_TIDESTONES[0];
+  occupy(quest.world, squad, stone.x, stone.y);
+  send('qSquad', { vessels: ['1', spell] });
+  assert.match(wire.at(-1).text, /camp/);
+  assert.deepEqual(squad.members.map(({ spec }) => spec.botId), ['1', '3']);
+});
+
+test('Quest cards affect only the selected standing bot and ground cards need a nearby mark', () => {
+  const field = new QuestWorld(11);
+  const vessel = { ...spec(1), cards: [{ name: 'Hold', target: 'spot', sigil: 'ring' }] };
+  const squad = field.addSquad('a', [vessel, { ...spec(2), cards: [] }]);
+  const [first, second] = squad.members;
+  const mark = { x: squad.center.x + 60, y: squad.center.y - 50 };
+  assert.equal(field.setCommand(squad, '2', 0, mark.x, mark.y), false);
+  assert.equal(field.setCommand(squad, '1', 0, mark.x + 5000, mark.y), false);
+  assert.equal(field.setCommand(squad, '1', 0), false);
+  assert.equal(field.setCommand(squad, '1', 0, mark.x, mark.y), true);
+  assert.equal(first.f.cmd, 0);
+  assert.deepEqual(first.f.mark, mark);
+  assert.equal(second.f.cmd, -1);
+
+  const saved = JSON.parse(JSON.stringify(field.saveSquad(squad)));
+  const restored = new QuestWorld(11).loadSquad('a', saved, '', [...squad.camps], [...squad.stones]);
+  assert.equal(restored.members[0].f.cmd, 0);
+  assert.deepEqual(restored.members[0].f.mark, mark);
+  field.world.tick = first.command.until;
+  field.act(squad, first, false);
+  assert.equal(first.f.cmd, -1);
+  assert.equal(first.f.mark, null);
+  first.f.st = 'dead';
+  assert.equal(field.setCommand(squad, '1', 0, mark.x, mark.y), false);
 });
