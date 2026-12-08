@@ -5,6 +5,7 @@ import { indexQuestRoads, onQuestRoad, questRoadNetwork } from './quest-roads.js
 import { QUEST_BOUNDS, QUEST_CORE_EDGE, QUEST_FRONTIER, QUEST_FRONTIER_CAMPS, QUEST_TILE, frontierRegion, questSubarea } from './quest-frontier.js';
 import { FRONTIER_STONE_PROPS, HOLD_GUARDS, HOLD_HALF_H, HOLD_HALF_W, QUEST_FRONTIER_LAIRS, QUEST_SCALE, QUEST_STRONGHOLDS, QUEST_TIDESTONES, STONE_PROPS, insideStronghold, strongholdHeart, strongholdProps, strongholdWalls } from './quest-sites.js';
 import { questLocalEnemies } from './quest-encounters.js';
+import { QUEST_FRONTIER_VISITORS, QUEST_WILDLIFE } from './quest-wildlife.js';
 
 export const QUEST_SEED = 0x73a11de;
 export { QUEST_BOUNDS, QUEST_CORE_EDGE, QUEST_TILE } from './quest-frontier.js';
@@ -135,8 +136,14 @@ export function questRegion(x, y) {
   return 'woods';
 }
 
+const wildPools = Object.fromEntries(Object.entries(QUEST_WILDLIFE).map(([area, wildlife]) => {
+  const local = questLocalEnemies({ id: area }) ?? QUEST_REGIONS[area].pools;
+  const visitor = QUEST_FRONTIER_VISITORS[area];
+  return [area, [...local, ...wildlife.map(({ id }) => id), ...(visitor ? [visitor] : [])]];
+}));
+
 export function questEnemiesAt(x, y, region = questRegion(x, y)) {
-  return questLocalEnemies(questSubarea(region, x, y)) ?? QUEST_REGIONS[region].pools;
+  return wildPools[questSubarea(region, x, y)?.id ?? region] ?? QUEST_REGIONS[region].pools;
 }
 
 export function questTileBounds(x, y, radius) {
@@ -274,7 +281,7 @@ export class Tidelands {
     for (const [i, p] of landmarks.entries()) points.push({ ...p, key: `${key}:boss${i}`, boss: true });
     for (const hold of holds) {
       const heart = strongholdHeart(hold);
-      const pool = hold.subarea ? questEnemiesAt(heart.x, heart.y, hold.region) : QUEST_REGIONS[hold.region].pools;
+      const pool = questLocalEnemies(questSubarea(hold.region, heart.x, heart.y)) ?? QUEST_REGIONS[hold.region].pools;
       if (insideTile(heart, tx, ty)) points.push({ ...heart, key: `hold:${hold.id}`, type: hold.type,
         name: hold.name, region: hold.region, subarea: hold.subarea, boss: true, hold: hold.id });
       for (const [i, [dx, dy]] of HOLD_GUARDS.entries()) {
@@ -294,7 +301,8 @@ export class Tidelands {
       const habitat = questRegion(px, py);
       points.push({ key: `${key}:${i++}`, type: rng.pick(questEnemiesAt(px, py, habitat)), x: px, y: py, region: habitat });
     }
-    const tile = { key, tx, ty, x, y, region, seed, solids, props, points, roads, bins: hitBins(solids, x, y) };
+    const walls = solids.filter((solid) => solid.kind === 'wall' || solid.hold);
+    const tile = { key, tx, ty, x, y, region, seed, solids, walls, props, points, roads, bins: hitBins(solids, x, y) };
     this.tiles.set(key, tile);
     if (this.tiles.size > TILE_CACHE_LIMIT) this.tiles.delete(this.tiles.keys().next().value);
     return tile;
@@ -324,15 +332,28 @@ export class Tidelands {
 
   // Axis sliding with a small sweep also covers fast weapon knockback.
   move(point, dx, dy, radius = 16) {
-    const n = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 15));
-    dx /= n;
-    dy /= n;
-    let x = point.x, y = point.y;
-    for (let i = 0; i < n; i++) {
-      if (!this.blocked(x + dx, y, radius)) x += dx;
-      if (!this.blocked(x, y + dy, radius)) y += dy;
+    return slide(point, dx, dy, (x, y) => this.blocked(x, y, radius));
+  }
+
+  guideWallAt(x, y, radius) {
+    const { left, right, top, bottom } = questTileBounds(x, y, radius);
+    for (let ty = top; ty <= bottom; ty++) for (let tx = left; tx <= right; tx++) {
+      if (blocksQuestTile(this.tile(tx, ty).walls, x, y, radius)) return true;
     }
-    return { x, y };
+    return false;
+  }
+
+  moveGuide(point, dx, dy) {
+    return slide(point, dx, dy, (x, y) => this.guideWallAt(x, y, QUEST_RADIUS));
+  }
+
+  wallBetween(from, to, radius) {
+    const dx = to.x - from.x, dy = to.y - from.y;
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 15));
+    for (let i = 1; i <= steps; i++) {
+      if (this.guideWallAt(from.x + dx * i / steps, from.y + dy * i / steps, radius)) return true;
+    }
+    return false;
   }
 
   place(point, radius = 24) {
@@ -357,6 +378,18 @@ export class Tidelands {
     }
     return 1;
   }
+}
+
+function slide(point, dx, dy, blocked) {
+  const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 15));
+  dx /= steps;
+  dy /= steps;
+  let { x, y } = point;
+  for (let i = 0; i < steps; i++) {
+    if (dx && !blocked(x + dx, y)) x += dx;
+    if (dy && !blocked(x, y + dy)) y += dy;
+  }
+  return { x, y };
 }
 
 function hitBins(solids, x, y) {
@@ -388,10 +421,11 @@ export function questMoveInput(x, y) {
   return { x: a / scale, y: b / scale };
 }
 
-// The circle is only a rally point, so nothing on the ground stops it. It stays
-// inside the world and no farther out to sea than the end of a pier.
+// Walls stop the circle. Other terrain only blocks the vessels following it.
 export function questMarch(map, center, input, dt) {
   const x = clamp(center.x + input.x * QUEST_SPEED * dt, QUEST_BOUNDS.left + QUEST_RADIUS, QUEST_BOUNDS.right - QUEST_RADIUS);
   const y = clamp(center.y + input.y * QUEST_SPEED * dt, QUEST_BOUNDS.top + QUEST_RADIUS, Math.min(QUEST_BOUNDS.bottom - QUEST_RADIUS, questShore(x) + 380));
-  return { x, y };
+  const next = map.moveGuide(center, x - center.x, y - center.y);
+  next.y = Math.min(next.y, questShore(next.x) + 380);
+  return next;
 }

@@ -1,17 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createQuest } from '../server/quest.js';
-import { ALL } from '../public/js/sim/bestiary.js';
+import { ALL, TYPE_INDEX, TYPE_LIST } from '../public/js/sim/bestiary.js';
 import { createMind, decodeParams } from '../public/js/sim/brain.js';
 import { dungeonView } from '../public/js/sim/dungeon.js';
-import { spawnMonster } from '../public/js/sim/monsters.js';
+import { initDungeonWorld, spawnMonster } from '../public/js/sim/monsters.js';
 import { QUEST_CHART_VIEWS, QUEST_FRONTIER, QUEST_FRONTIER_CAMPS, QUEST_FRONTIER_ROADS, QUEST_SUBAREAS, questSubarea } from '../public/js/sim/quest-frontier.js';
-import { QUEST_BOUNDS, QUEST_CORE_EDGE, QUEST_CAMPS, QUEST_CAMP_RADIUS, QUEST_HALF, QUEST_LANDMARKS, QUEST_PIERS, QUEST_RADIUS, QUEST_START_CAMP, QUEST_TILE, Tidelands, questCamp, questCampById, questEnemiesAt, questMarch, questMoveInput, questRegion, questShore } from '../public/js/sim/quest-data.js';
+import { questLocalEnemies } from '../public/js/sim/quest-encounters.js';
+import { QUEST_BOUNDS, QUEST_CORE_EDGE, QUEST_CAMPS, QUEST_CAMP_RADIUS, QUEST_HALF, QUEST_LANDMARKS, QUEST_PIERS, QUEST_RADIUS, QUEST_REGIONS, QUEST_START_CAMP, QUEST_TILE, Tidelands, questCamp, questCampById, questEnemiesAt, questMarch, questMoveInput, questRegion, questShore } from '../public/js/sim/quest-data.js';
+import { QUEST_FRONTIER_VISITORS, QUEST_WILDLIFE } from '../public/js/sim/quest-wildlife.js';
 import { HOLD_HALF_H, QUEST_RAID_SITES, QUEST_STRONGHOLDS, QUEST_TIDESTONES, strongholdHeart, strongholdWalls } from '../public/js/sim/quest-sites.js';
 import { QUEST_PROPS, QUEST_PROP_VARIANTS } from '../public/js/sim/quest-scenery.js';
 import { QUEST_FEUD_TICKS, QUEST_RAID_WAVES, QuestWorld } from '../public/js/sim/quest.js';
 import { makeRng } from '../public/js/sim/rng.js';
-import { applyDamage, rad, releaseSpell, step, wallCut } from '../public/js/sim/sim.js';
+import { applyDamage, createWorld, rad, releaseSpell, step, wallCut } from '../public/js/sim/sim.js';
 import { battleReceipt, combatContext, learnFromCombat, loadState, vesselForFight } from '../public/js/store.js';
 
 const length = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -71,7 +73,7 @@ test('all frontier subareas have distinct encounters, clear sites and local garr
       const [lair, ...otherLairs] = QUEST_LANDMARKS.filter(isLocal);
       const [hold, ...otherHolds] = QUEST_STRONGHOLDS.filter(isLocal);
       const stones = QUEST_TIDESTONES.filter(isLocal);
-      const enemies = questEnemiesAt(area.x, area.y);
+      const enemies = questLocalEnemies(area);
       assert.ok(lair && !otherLairs.length, area.name);
       assert.ok(hold && !otherHolds.length, area.name);
       assert.equal(stones.length, 2, area.name);
@@ -103,6 +105,68 @@ test('all frontier subareas have distinct encounters, clear sites and local garr
   }
   assert.equal(types.size, 96);
   assert.equal(new Set(QUEST_TIDESTONES.map(({ id }) => id)).size, QUEST_TIDESTONES.length);
+});
+
+test('all 29 areas have five additional creatures with different bodies and combat patterns', () => {
+  const districts = Object.entries(QUEST_REGIONS).flatMap(([region, { chart, pools }]) =>
+    QUEST_SUBAREAS[region]?.areas.map((area) => [area.id, area.x, area.y, questLocalEnemies(area)]) ??
+    [[region, ...chart, pools]]);
+  assert.equal(districts.length, 29);
+  const known = new Set();
+  const signatures = new Set();
+  const kits = new Set();
+  for (const [district, x, y, existing] of districts) {
+    const pool = questEnemiesAt(x, y);
+    const wildlife = QUEST_WILDLIFE[district];
+    assert.equal(wildlife.length, 5, district);
+    assert.equal(new Set(wildlife.map(({ body }) => body)).size, 5, district);
+    assert.ok(existing.every((type) => pool.includes(type)), district);
+    if (QUEST_FRONTIER_VISITORS[district]) assert.ok(pool.includes(QUEST_FRONTIER_VISITORS[district]), district);
+    for (const { id, signature } of wildlife) {
+      const def = ALL[id];
+      assert.ok(!known.has(id) && !signatures.has(signature), id);
+      assert.ok(pool.includes(id) && def?.art.wildlife && !def.boss, id);
+      assert.equal(def.attacks[0].name, signature);
+      assert.notEqual(def.attacks[0].id, def.attacks[1].id);
+      const kit = def.attacks.slice(0, 2).map((attack) => attack.id).sort().join('/');
+      assert.ok(!kits.has(kit), id);
+      for (const attack of def.attacks) if (attack.then) assert.ok(def.attacks.some(({ id }) => id === attack.then));
+      known.add(id);
+      signatures.add(signature);
+      kits.add(kit);
+    }
+  }
+  assert.equal(known.size, 145);
+  const last = [...known].at(-1);
+  assert.ok(TYPE_INDEX[last] > 255, 'the new roster exceeds the one-byte type range');
+  assert.equal(TYPE_LIST[TYPE_INDEX[last]], last);
+  const field = new QuestWorld();
+  const squad = field.addSquad('scout', [spec()]);
+  const monster = spawnMonster(field.world, last, squad.center.x + 200, squad.center.y, 1);
+  field.world.indexBodies();
+  const { snap } = field.snapshot(squad);
+  const view = dungeonView(snap, [squad.members[0].f], { hw: QUEST_HALF, hh: QUEST_HALF, props: [], traps: [] });
+  assert.ok(view.fighters.some((f) => f.mon?.type === monster.mon.type));
+});
+
+test('each new creature gets into range and uses its signature attack', () => {
+  for (const { id } of Object.values(QUEST_WILDLIFE).flat()) {
+    const [primary, backup] = ALL[id].attacks;
+    const distance = (primary.range[0] + primary.range[1]) / 2;
+    const world = createWorld({ fighters: [{ ...spec(), team: 0, x: distance, y: 0 }], seed: 27, hitstop: false });
+    world.room = { hw: 1000, hh: 800 };
+    world.borderR = 5000;
+    initDungeonWorld(world, { hp: 1, dmg: 1 });
+    const creature = spawnMonster(world, id, 0, 0, 0.02);
+    creature.mon.cd[backup.id] = 30;
+    if (primary.then) creature.mon.cd[primary.then] = 30;
+    let used = false;
+    for (let tick = 0; tick < 600; tick++) {
+      step(world, [{}]);
+      if (creature.mon.move?.id === primary.id && creature.mon.mp === 1) { used = true; break; }
+    }
+    assert.ok(used, id);
+  }
 });
 
 test('Quest spawns frontier bosses and awards both clears and both tidestones', () => {
@@ -573,17 +637,30 @@ test('Quest keeps the same squad on reconnect and resends earned XP until acknow
   assert.equal(quest.world.actors.size, 0);
 });
 
-test('the squad circle crosses solid ground while vessels still walk around it', () => {
+test('the squad circle slides along walls, takes gates and still crosses rough terrain', () => {
   const map = new Tidelands();
   const hold = QUEST_STRONGHOLDS[0];
   const wall = strongholdWalls(hold).find((b) => b.w > 600);
   assert.ok(map.blocked(wall.x, wall.y, 23), 'stronghold walls are solid');
-  let center = { x: wall.x, y: wall.y - 120 };
-  for (let i = 0; i < 90; i++) center = questMarch(map, center, { x: 0, y: 1 }, 1 / 60);
-  assert.ok(center.y > wall.y + 120, 'the circle is not stopped by the wall');
-  assert.ok(map.move({ x: wall.x, y: wall.y - 120 }, 0, 300, 23).y < wall.y, 'a body is');
-  for (let i = 0; i < 9000; i++) center = questMarch(map, center, { x: 1, y: 1 }, 1 / 20);
-  assert.ok(center.x < QUEST_BOUNDS.right && center.y < questShore(center.x) + 400, 'the circle stays in the world');
+  const start = { x: wall.x, y: wall.y - 150 };
+  const pressed = questMarch(map, start, { x: 0, y: 1 }, 2);
+  assert.ok(pressed.y > start.y && pressed.y <= wall.y - wall.h / 2 - QUEST_RADIUS);
+  const slid = questMarch(map, pressed, questMoveInput(1, 1), 0.5);
+  assert.ok(slid.x > pressed.x && slid.y <= wall.y - wall.h / 2 - QUEST_RADIUS);
+  const gate = { x: hold.x, y: hold.y + HOLD_HALF_H + 150 };
+  const inside = questMarch(map, gate, { x: 0, y: -1 }, 1.2);
+  assert.ok(inside.y < hold.y + HOLD_HALF_H, 'the entry gate stays open');
+  const stoneFort = QUEST_STRONGHOLDS.find(({ region }) => region === 'chalk');
+  const stoneWall = strongholdWalls(stoneFort).find((b) => b.w > 600);
+  assert.ok(map.wallBetween({ x: stoneWall.x, y: stoneWall.y - 120 }, { x: stoneWall.x, y: stoneWall.y + 120 }, 18));
+
+  const tileProps = [];
+  map.forTiles(0, 2100, 4800, (tile) => tileProps.push(...tile.solids.filter(({ kind }) => kind === 'pool' || kind === 'boulder')));
+  const obstacle = tileProps.find(({ x, y, h }) => !map.wallBetween({ x, y: y - h - 60 }, { x, y: y + h + 60 }, QUEST_RADIUS));
+  const onGround = { x: obstacle.x, y: obstacle.y - obstacle.h / 2 - 50 };
+  assert.ok(map.blocked(obstacle.x, obstacle.y, 23));
+  const crossed = questMarch(map, onGround, { x: 0, y: 1 }, (obstacle.h + 115) / 212);
+  assert.ok(crossed.y > obstacle.y + obstacle.h / 2);
 
   const heart = strongholdHeart(hold);
   const points = [];
@@ -591,6 +668,20 @@ test('the squad circle crosses solid ground while vessels still walk around it',
   assert.equal(points.filter((p) => p.boss).length, 1);
   assert.ok(points.length > 12 && points.every((p) => !map.blocked(p.x, p.y, 30)));
   assert.ok(!map.blocked(heart.x, heart.y, 60));
+});
+
+test('a vessel cannot recall straight through a stronghold wall', () => {
+  const field = new QuestWorld();
+  field.refreshSpawns = () => {};
+  const squad = field.addSquad('scout', [spec()]);
+  const wall = strongholdWalls(QUEST_STRONGHOLDS[0]).find((b) => b.w > 600);
+  occupy(field, squad, wall.x, wall.y - 240);
+  const unit = squad.members[0];
+  const oldY = unit.f.y;
+  squad.center = { x: wall.x, y: wall.y + 130 };
+  unit.lost = 170;
+  field.act(squad, unit, false);
+  assert.equal(unit.f.y, oldY);
 });
 
 test('raised blades let squads fight, and camps stay safe', () => {

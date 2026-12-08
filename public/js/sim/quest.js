@@ -409,15 +409,17 @@ export class QuestWorld {
       f.questTarget = null;
       f.delve.speed = 1.28 / Math.max(0.58, f.weapon.moveMul);
       const post = formation(this.map, squad, rank, f);
-      // The circle ignores terrain, so a vessel can be left behind a wall or a
-      // pool. One that stays cut off for a few seconds is called to the circle.
+      // A vessel cut off by ordinary terrain can recall. Across a wall it
+      // follows the squad's trail through an opening.
       const cutOff = d2(f, post) > 250 ** 2 && this.map.cut(f.x, f.y, post.x, post.y, rad(f)) < 1;
       unit.lost = cutOff ? (unit.lost || 0) + 5 : 0;
       if (unit.lost >= 170 || d2(f, post) > 1500 ** 2) {
         const spot = this.map.place(post, rad(f) + 1);
-        Object.assign(f, { x: spot.x, y: spot.y, vx: 0, vy: 0, kx: 0, ky: 0 });
-        unit.lost = 0;
-        return {};
+        if (!this.map.wallBetween(f, spot, rad(f))) {
+          Object.assign(f, { x: spot.x, y: spot.y, vx: 0, vy: 0, kx: 0, ky: 0 });
+          unit.lost = 0;
+          return {};
+        }
       }
       return chase(this.map, f, post, squad.trail);
     }

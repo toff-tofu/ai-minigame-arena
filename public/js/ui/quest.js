@@ -632,9 +632,9 @@ export class QuestScreen {
 
   paintHud(msg, index) {
     const region = QUEST_REGIONS[msg.region];
-    setText('#qt-region', region.name);
     const subarea = questSubarea(msg.region, ...msg.center);
-    setText('#qt-subarea', subarea?.name ?? '');
+    setText('#qt-region', QUEST_FRONTIER[msg.region] ? region.name : 'Tidelands');
+    setText('#qt-subarea', subarea?.name ?? region.name);
     const camp = questCampById(msg.respawnCamp);
     setText('#qt-region-status', msg.respawn && camp ? `Respawning at ${camp.name} in ${msg.respawn}…` : '');
     setText('#qt-kills', `${msg.kills} defeated${msg.bosses ? ` · ${msg.bosses} ${msg.bosses === 1 ? 'boss' : 'bosses'}` : ''}`);
@@ -751,8 +751,7 @@ export class QuestScreen {
       const target = questMarch(this.map, this.authority, input, drift);
       const estimate = questMarch(this.map, this.guide, input, dt);
       const correction = 1 - Math.exp(-dt * 9);
-      this.guide.x = estimate.x + (target.x - estimate.x) * correction;
-      this.guide.y = estimate.y + (target.y - estimate.y) * correction;
+      Object.assign(this.guide, this.map.moveGuide(estimate, (target.x - estimate.x) * correction, (target.y - estimate.y) * correction));
       if (this.mapDialog.open) positionMarker($('#qt-you-are-here'), this.guide.x, this.guide.y, this.livePins.view.bounds);
       const k = 1 - Math.exp(-dt * 18);
       this.view.fighters.forEach((f, i) => {
