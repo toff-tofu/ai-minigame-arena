@@ -69,7 +69,7 @@ export class FightScreen {
     });
     $('#host-room').addEventListener('click', () => this.host());
     $('#join-form').addEventListener('submit', (e) => { e.preventDefault(); this.join($('#join-code').value); });
-    $('#leave-match').addEventListener('click', () => { location.hash = '#draft'; });
+    $('#leave-match').addEventListener('click', () => { this.endMatchView(); });
     for (const b of document.querySelectorAll('#mode-seg [data-mode]')) {
       b.addEventListener('click', () => {
         const mode = b.dataset.mode;
@@ -218,13 +218,14 @@ export class FightScreen {
 
   // ---------------------------------------------------------------- lobby
 
+  get combatActive() { return this.match ? !this.match.result : !!this.onlineActivity; }
+
   enter() {
     this.renderLobby();
     this.connect();
     this.send({ t: 'ladder' });
     this.send({ t: 'hall' });
     this.arena.resize();
-    $('#fight-banner').hidden = true;
     if (this.match) {
       $('#lobby').hidden = true;
       $('#match').hidden = false;
@@ -473,7 +474,9 @@ export class FightScreen {
         ? 'Its mind is fresh. It can learn here or in Train.'
         : `${n.online || 1} online, ${looking} looking, ${n.fights || 0} fight${n.fights === 1 ? '' : 's'} in the ring.`;
     }
-    $('#seal-core').disabled = !!leaderBlocked || !!live;
+    const blocked = this.app.combatBlock('fight');
+    if (blocked) line.textContent = blocked;
+    $('#seal-core').disabled = !!leaderBlocked || !!live || (!!blocked && !searching && !this.roomCode);
   }
 
   tickGate() {
@@ -606,6 +609,7 @@ export class FightScreen {
   }
 
   challenge() {
+    if (this.app.combatBlock('fight', true)) return;
     if (this.mode === 'local' && this.match && !this.match.result) return;
     if (this.net.state === 'searching' || this.roomCode || this.net.ffa) this.cancel();
     this.withServer(() => { this.hello(); this.send({ t: 'challenge' }); play('pick'); });
@@ -705,7 +709,10 @@ export class FightScreen {
   }
 
 
-  send(msg) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(msg)); }
+  send(msg) {
+    if (['queue', 'host', 'join', 'challenge', 'rematch', 'ffaStart'].includes(msg.t) && this.app.combatBlock('fight', true)) return;
+    if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(msg));
+  }
 
   hello() {
     if (this.ws?.readyState !== 1) return;
@@ -730,6 +737,7 @@ export class FightScreen {
 
 
   queue(auto = false) {
+    if (this.app.combatBlock('fight', true)) return;
     if (this.mode === 'local' && this.match && !this.match.result) return;
     const mode = this.gateMode;
     if (!MODE_NAME[mode]) return;
@@ -752,6 +760,7 @@ export class FightScreen {
 
 
   host() {
+    if (this.app.combatBlock('fight', true)) return;
     const choice = this.gateMode;
     this.withServer(() => {
       if (this.gateMode !== choice) return;
@@ -763,6 +772,7 @@ export class FightScreen {
 
 
   join(code) {
+    if (this.app.combatBlock('fight', true)) return;
     if (!code.trim()) { this.status('Type the four-letter code your friend sees.', true); return; }
     const choice = this.gateMode;
     this.withServer(() => {
@@ -867,6 +877,7 @@ export class FightScreen {
     this.introBeats = [3, 2, 1];
     this.pilot = new Autopilot();
     this.syncAutoPlay();
+    this.app.refreshCombat();
   }
 
   endMatchView() {
@@ -890,16 +901,17 @@ export class FightScreen {
     if (this.net.state === 'fighting') this.net.state = 'idle';
     $('#match').hidden = true;
     $('#lobby').hidden = false;
-    $('#fight-banner').hidden = true;
     this.renderLobby();
     this.preview(this.previewRival || this.rivals[0]);
     this.send({ t: 'ladder' });
     this.send({ t: 'hall' });
     if (self) $('#seal-core').focus({ preventScroll: true });
     this.app.checkpoint('fight', true);
+    this.app.refreshCombat();
   }
 
   startSelf() {
+    if (this.app.combatBlock('fight', true)) return;
     if (this.mode === 'online' && this.match && !this.match.result) return;
     if (this.net.state === 'searching' || this.roomCode || this.net.ffa) this.cancel();
     this.roomCode = null;
@@ -914,6 +926,7 @@ export class FightScreen {
   }
 
   startLocal(rival) {
+    if (this.app.combatBlock('fight', true)) return;
     const s = this.app.character;
     if (this.net.state === 'searching' || this.roomCode || this.net.ffa) this.cancel();
     const me = { ...vesselForFight(s), owner: this.app.username, params: s.mind.params.slice() };
@@ -928,6 +941,7 @@ export class FightScreen {
 
   // Your active vessel against another of your own vessel slots, both minds fighting.
   startOwn(slot) {
+    if (this.app.combatBlock('fight', true)) return;
     const s = this.app.character;
     if (slot === s || !this.s.slots.includes(slot)) return;
     if (this.net.state === 'searching' || this.roomCode || this.net.ffa) this.cancel();
@@ -1011,6 +1025,11 @@ export class FightScreen {
 
 
   startOnline(m) {
+    if (!m.completed && this.app.combatBlock('fight', true)) {
+      this.net.state = 'idle';
+      this.send({ t: 'leave', activity: m.activity });
+      return;
+    }
     if (m.resumed && this.mode === 'local') return;
     if (m.completed && this.match?.result && this.onlineActivity?.id === m.activity) return;
     const previous = this.onlineActivity?.id === m.activity ? this.onlineActivity : null;
@@ -1060,11 +1079,6 @@ export class FightScreen {
       const foe = m.vessels.find((v) => v.team !== m.team);
       toast(`A rated duel against ${foe ? who(foe) : 'a saved bot'}${foe?.botRating ? `, rated ${foe.botRating}` : ''}.`, 5000);
     }
-    if (this.app.active !== 'fight' && !m.resumed) {
-      const foes = m.vessels.filter((v) => v.team !== m.team).map(who).join(' and ');
-      $('#fight-banner-text').innerHTML = `Your vessel is fighting <b>${foes}</b>${this.vsBots ? ' (a house rival, unrated)' : ''}.`;
-      $('#fight-banner').hidden = false;
-    }
   }
 
 
@@ -1104,7 +1118,6 @@ export class FightScreen {
       // It fought while you were elsewhere: tell you, and keep the result for later.
       const won = m.result.winner === m.team, draw = m.result.winner < 0;
       toast(`${draw ? 'A draw' : won ? 'Victory' : 'Defeat'} in the ring${m.delta ? ` (${m.delta > 0 ? '+' : '−'}${Math.abs(m.delta)} rating)` : ''}.`, 5000);
-      $('#fight-banner').hidden = true;
     }
   }
 
@@ -1409,6 +1422,7 @@ export class FightScreen {
     if (!this.match && !extra.team && extra.team !== 0) return;
     if (this.resultShown) return;
     if (this.match) this.match.result = result;
+    this.app.refreshCombat();
     this.resultShown = true;
     const v = this.vessels;
     const self = this.matchMode === 'self';

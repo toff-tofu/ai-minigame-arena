@@ -92,7 +92,7 @@ test('a solo delve can change rooms and award its result while the tab is hidden
     mode: 'local', run, side: 0, vessels: [vessel], arena: hiddenArena, pilotT: 1,
     app: {
       state: { settings: { autoPlay: false } }, learnCombat: () => true, gainXp: (xp) => rewards.push(xp),
-      settleBattle: (_id, award) => award(), checkpoint() {},
+      settleBattle: (_id, award) => award(), checkpoint() {}, refreshCombat() {},
     },
     frame: () => assert.fail('a hidden delve should skip drawing'),
     callout() {},

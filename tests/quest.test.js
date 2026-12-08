@@ -643,6 +643,53 @@ test('Quest keeps the same squad on reconnect and resends earned XP until acknow
   assert.equal(quest.world.actors.size, 0);
 });
 
+test('a closed Quest tab can resume its saved squad after the reconnect window and a server restart', () => {
+  let now = 0;
+  const wire = [];
+  const journal = new Map();
+  const makeServer = () => createQuest({
+    send: (client, message) => wire.push({ client, ...message }), cleanVessel: (v) => v,
+    journal: {
+      get: (key) => journal.get(key),
+      set: (key, data) => journal.set(key, JSON.parse(JSON.stringify(data))),
+    },
+    clock: () => now, pump: false,
+  });
+  const account = { account: 'account', ws: { open: true } };
+  const first = makeServer();
+  first.onMessage(account, { t: 'qHello', resume: true });
+  first.onMessage(account, { t: 'qEnter', vessels: [spec(1), spec(2)] });
+  const { instance, center } = wire.at(-1);
+  const squad = account.questSession.squad;
+  squad.hunt.have = 3;
+  squad.members[0].f.hp = 42;
+  squad.xp = 17;
+  first.onClose(account);
+  first.advance(now += 26_000);
+  assert.equal(first.world.players.size, 0);
+  assert.equal(first.hasRun(account), true);
+
+  const restarted = makeServer();
+  const returning = { account: account.account, ws: { open: true } };
+  restarted.onMessage(returning, { t: 'qHello', resume: true });
+  const resumed = wire.at(-2);
+  const reward = wire.at(-1);
+  assert.equal(resumed.t, 'qStart');
+  assert.equal(resumed.instance, instance);
+  assert.deepEqual(resumed.center, center);
+  assert.deepEqual(resumed.roster.map(({ botId }) => botId), ['1', '2']);
+  assert.equal(returning.questSession.squad.hunt.have, 3);
+  assert.equal(returning.questSession.squad.members[0].f.hp, 42);
+  assert.equal(reward.t, 'qReward');
+  assert.equal(reward.xp, 17);
+  restarted.onMessage(returning, { t: 'qAck', id: reward.id });
+  restarted.onMessage(returning, { t: 'qLeave' });
+  assert.equal(wire.at(-1).t, 'qExit');
+  assert.equal(restarted.hasRun(returning), false);
+  makeServer().onMessage(returning, { t: 'qHello', resume: true, instance });
+  assert.equal(wire.at(-1).t, 'qExit');
+});
+
 test('the squad circle slides along walls, takes gates and still crosses rough terrain', () => {
   const map = new Tidelands();
   const hold = QUEST_STRONGHOLDS[0];

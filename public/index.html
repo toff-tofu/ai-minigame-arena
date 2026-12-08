@@ -432,7 +432,7 @@
         <button class="autoplay-btn" id="autoplay-toggle" type="button" aria-pressed="true"><span><span class="autoplay-label">Auto cards</span> <b>on</b></span><small>It calls the cards</small></button>
         <div class="match-exit">
           <button class="btn btn-quiet" id="self-controls-open" type="button" aria-haspopup="dialog" hidden>Controls</button>
-          <button class="btn btn-quiet leave" id="leave-match" type="button">Back to Draft</button>
+          <button class="btn btn-quiet leave" id="leave-match" type="button">Leave fight</button>
         </div>
         <div class="result" id="result" hidden></div>
       </div>
@@ -520,7 +520,7 @@
         <div class="commands" id="dv-commands" aria-label="Strategy cards"></div>
         <button class="autoplay-btn" id="dv-auto" type="button" aria-pressed="true" title="When on, your vessel chooses its strategy cards. Companions can call their own cards. Picking a card yourself pauses it for 8 seconds."><span>Auto cards <b>on</b></span><small>It calls the cards</small></button>
         <div class="match-exit">
-          <button class="btn btn-quiet leave" id="dv-leave" type="button">Back to Draft</button>
+          <button class="btn btn-quiet leave" id="dv-leave" type="button">Leave delve</button>
         </div>
         <div class="result" id="dv-result" hidden></div>
       </div>
@@ -655,10 +655,10 @@
   </main>
 
   <div class="toast frame" id="toast" role="status" aria-live="polite"></div>
-  <div class="fight-banner" id="fight-banner" hidden>
+  <div class="fight-banner" id="activity-banner" role="region" aria-label="Active run" hidden>
     <span class="fight-banner-dot" aria-hidden="true"></span>
-    <p id="fight-banner-text"></p>
-    <a class="btn btn-primary" href="#fight">Watch and call cards</a>
+    <p id="activity-banner-text"></p>
+    <a class="btn btn-primary" id="activity-banner-link" href="#quest">Return to Quest</a>
   </div>
   <script type="module" src="js/main.js"></script>
 </body>

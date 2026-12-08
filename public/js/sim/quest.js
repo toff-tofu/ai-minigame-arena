@@ -3,7 +3,7 @@ import { DT, MAX_HP, spellKind } from './constants.js';
 import { dungeonCardPick, packDungeonWorld } from './dungeon.js';
 import { applyRules, headRules } from './rules.js';
 import { applyCombatLessons } from './combat-experience.js';
-import { mindController } from './brain.js';
+import { decodeParams, encodeParams, mindController } from './brain.js';
 import { initDungeonWorld, spawnMonster, dropHeart } from './monsters.js';
 import { makeRng } from './rng.js';
 import { isWeaponKind } from './arcana.js';
@@ -169,7 +169,7 @@ export class QuestWorld {
     return nearest;
   }
 
-  addSquad(key, specs, display = '', { unlocked, attuned, start = QUEST_START_CAMP.id } = {}) {
+  addSquad(key, specs, display = '', { unlocked, attuned, start = QUEST_START_CAMP.id, checkpoint } = {}) {
     const camps = questCampUnlocks(unlocked);
     if (this.players.has(key) || !specs.length || specs.length > QUEST_SQUAD_LIMIT || !camps.has(start)) return null;
     const { x, y } = questCampById(start);
@@ -187,10 +187,46 @@ export class QuestWorld {
       controller: mindController(spec.params.slice(), headRules(spec.rules, spec.cards || [])),
     }));
     squad.members.forEach((unit) => this.restoreUnit(squad, unit));
+    if (checkpoint) this.restoreSquad(squad, checkpoint);
     this.players.set(key, squad);
     this.refreshSpawns();
     this.world.indexBodies();
     return squad;
+  }
+
+  saveSquad(squad) {
+    const { center, killed, bosses, hunt, hunts, raids, duels, hostile, stone, stoneT } = squad;
+    return {
+      center: { ...center }, killed, bosses, hunt: { ...hunt }, hunts, raids, duels, hostile, stone, stoneT, slain: [...squad.slain],
+      feud: Math.max(0, QUEST_FEUD_TICKS - (this.world.tick - squad.feudAt)),
+      respawn: squad.respawnAt ? Math.max(1, squad.respawnAt - this.world.tick) : 0, respawnCamp: squad.respawnCamp?.id,
+      members: squad.members.map(({ spec: { params, paramsB64, ...vessel }, f }) => ({
+        spec: { ...vessel, params: paramsB64 ?? encodeParams(params) },
+        x: f.x, y: f.y, aim: f.aim, hp: f.hp, spirit: f.spirit, deadFor: f.st === 'dead' ? f.stT : null,
+      })),
+    };
+  }
+
+  loadSquad(key, saved, display, unlocked, attuned) {
+    if (!saved?.members?.length || saved.members.length > QUEST_SQUAD_LIMIT) return null;
+    const specs = saved.members.map(({ spec }) => ({ ...spec, params: decodeParams(spec.params) }));
+    if (specs.some(({ params }) => !params)) return null;
+    return this.addSquad(key, specs, display, { unlocked, attuned, checkpoint: saved });
+  }
+
+  restoreSquad(squad, saved) {
+    const { center, killed, bosses, hunt, hunts, raids, duels, hostile, stone, stoneT } = saved;
+    Object.assign(squad, { center: { ...center }, killed, bosses, hunt: { ...hunt }, hunts, raids, duels, hostile, stone, stoneT });
+    squad.slain = new Set(saved.slain);
+    squad.team = hostile ? 100 + squad.id : 0;
+    squad.feudAt = this.world.tick - QUEST_FEUD_TICKS + saved.feud;
+    squad.respawnCamp = questCampById(saved.respawnCamp) ?? null;
+    if (saved.respawn && squad.respawnCamp) squad.respawnAt = this.world.tick + saved.respawn;
+    for (const [i, unit] of squad.members.entries()) {
+      const from = saved.members[i];
+      const f = unit.f;
+      Object.assign(f, this.map.place(from, rad(f)), { aim: from.aim, hp: from.hp, spirit: from.spirit, team: squad.team, st: from.deadFor == null ? 'free' : 'dead', stT: from.deadFor ?? 0 });
+    }
   }
 
   restoreUnit(squad, unit) {

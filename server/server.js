@@ -488,6 +488,7 @@ function enqueue(c, mode, draft) {
     return;
   }
   const unit = mode === 'ffa' ? [c] : unitOf(c);
+  if (unit.some((m) => blocked(m, 'fight', false))) { send(c, { t: 'error', text: 'Everyone must leave their active run before looking for a fight.' }); return; }
   if (mode !== 'ffa' && c.party && c.party.members[0] !== c) { send(c, { t: 'error', text: 'Only the party leader can start looking.' }); return; }
   if (unit.some((m) => !m.vessel || m.match)) { send(c, { t: 'error', text: 'Your partner is still in a fight. Wait for it to end.' }); return; }
   if (unit.length > 1) mode = 'team';
@@ -507,6 +508,12 @@ const profileIds = (unit) => unit.map((c) => c.profile?.id).filter(Boolean);
 const clash = (a, b) => { const ids = new Set(profileIds(a)); return profileIds(b).some((id) => ids.has(id)); };
 
 function tryMatch() {
+  for (let i = queue.length - 1; i >= 0; i--) {
+    const { unit } = queue[i];
+    if (!unit.some((c) => blocked(c, 'fight', false))) continue;
+    queue.splice(i, 1);
+    for (const c of unit) send(c, { t: 'cancelled' });
+  }
   const now = Date.now();
   const allow = (e) => {
     const waited = now - e.since;
@@ -581,6 +588,14 @@ setInterval(tryMatch, 2000);
 
 function startMatch(sides, mode, entries = []) {
   for (const e of entries) { const i = queue.indexOf(e); if (i >= 0) queue.splice(i, 1); }
+  const humans = sides.flat().filter((c) => !c.bot);
+  if (humans.some((c) => blocked(c, 'fight', false))) {
+    for (const c of humans) {
+      if (entries.length) send(c, { t: 'cancelled' });
+      send(c, { t: 'error', text: 'Everyone must leave their active run before starting a fight.' });
+    }
+    return;
+  }
   const players = [];
   sides.forEach((unit, team) => unit.forEach((c) => {
     leaveQueue(c); c.lastMatch = null; c.team = team; players.push(c);
@@ -613,6 +628,25 @@ function startMatch(sides, mode, entries = []) {
 const ownSides = (m, c) => m.players.flatMap((o, i) => (o === c || o.owner === c ? [i] : []));
 
 const fightResults = new Map();
+
+function leaveFight(c) {
+  const m = c.match;
+  if (!m) { leaveLastMatches(c); return; }
+  c.match = null;
+  c.lastMatch = null;
+  for (const o of m.players) if (o !== c && o.match === m) send(o, { t: 'opponentLeft', name: c.vessel.name, ally: o.team === c.team });
+}
+
+function dismissFight(c, activity) {
+  if (!activity || !c.account) return;
+  if (fightResults.get(c.account)?.end.activity === activity) fightResults.delete(c.account);
+  for (const m of matches) {
+    if (m.activity !== activity) continue;
+    const seat = m.players.find((p) => p.account === c.account && p.match === m);
+    if (seat) leaveFight(seat);
+    return;
+  }
+}
 
 function matchStart(m, c, snap, resumed = false) {
   const own = ownSides(m, c);
@@ -941,11 +975,11 @@ function leaveLastMatches(...group) {
 // ---------------------------------------------------------------- messages
 
 // Party dungeons (Delve) live in their own module.
-const delve = createDelve({ send, makeCode, cleanVessel });
+const delve = createDelve({ send, makeCode, cleanVessel, blocked });
 // Quest journals use the existing profile storage and write queue under their own ids.
 const questJournalId = (key) => `quest-${createHash('sha256').update(key).digest('base64url')}`;
 const quest = createQuest({
-  send, cleanVessel, accountName: accountUsername,
+  send, cleanVessel, accountName: accountUsername, blocked,
   journal: {
     get: (key) => ladder[questJournalId(key)],
     set(key, progress) {
@@ -956,6 +990,17 @@ const quest = createQuest({
   },
 });
 
+function blocked(c, mode, announce = true) {
+  let active;
+  if (mode !== 'quest' && quest.hasRun(c)) active = 'Quest';
+  else if (mode !== 'fight' && [...matches].some((m) => !m.match.result && m.players.some((p) => p.match === m && (p === c || (c.account && p.account === c.account))))) active = 'Fight';
+  else if (mode !== 'delve' && delve.hasRun(c)) active = 'Delve';
+  if (active && announce) send(c, { t: mode === 'quest' ? 'qError' : 'error', text: `Leave ${active} before starting ${mode[0].toUpperCase()}${mode.slice(1)}.` });
+  return !!active;
+}
+
+const fightRequests = new Set(['queue', 'challenge', 'host', 'join', 'ffaStart', 'rematch']);
+
 function onMessage(c, raw) {
   if (shuttingDown) return;
   let msg;
@@ -963,6 +1008,7 @@ function onMessage(c, raw) {
   if (!msg || typeof msg.t !== 'string') return;
   if (msg.t[0] === 'q' && msg.t !== 'queue') { quest.onMessage(c, msg); return; }
   if (typeof msg?.t === 'string' && msg.t[0] === 'd' && delve.onMessage(c, msg)) return;
+  if (fightRequests.has(msg.t) && blocked(c, 'fight')) return;
   switch (msg.t) {
     case 'hello': {
       const v = cleanVessel(msg.vessel);
@@ -982,7 +1028,7 @@ function onMessage(c, raw) {
       if (c.party) partyState(c.party);
       delve.refresh(c, previous);
       if (msg.delve) delve.dismiss(c, msg.dismiss);
-      else if (msg.dismiss && fightResults.get(c.account)?.end.activity === msg.dismiss) fightResults.delete(c.account);
+      else dismissFight(c, msg.dismiss);
       // A connection checks for a returning player once. Later hellos update the roster.
       if (!c.greeted && msg.resume !== false) {
         const found = msg.delve ? delve.resume(c, msg.activity) : resumeMatch(c, msg.activity);
@@ -1124,12 +1170,7 @@ function onMessage(c, raw) {
     case 'leave':
       if (msg.activity && fightResults.get(c.account)?.end.activity === msg.activity) fightResults.delete(c.account);
       if (msg.activity && c.match?.activity !== msg.activity && c.lastMatch?.activity !== msg.activity) break;
-      if (c.match) {
-        const m = c.match;
-        c.match = null;
-        c.lastMatch = null;
-        for (const o of m.players) if (o !== c && o.match === m) send(o, { t: 'opponentLeft', name: c.vessel.name, ally: o.team === c.team });
-      } else leaveLastMatches(c);
+      leaveFight(c);
       break;
   }
 }
@@ -1162,6 +1203,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
   process.once(signal, async () => {
     shuttingDown = true;
     server.close();
+    quest.saveRuns();
     await flushLadder();
     await stopBackup?.();
     await store.close();

@@ -9,11 +9,12 @@ export const MAX_DELVE_BOTS = 2;
 const SEARCH_MS = 60_000;
 const JOIN_MS = 10_000;
 
-export function createDelve({ send, makeCode, cleanVessel }) {
+export function createDelve({ send, makeCode, cleanVessel, blocked = () => false }) {
   const parties = new Map(); // code -> party
   const searches = new Set();
   const runs = new Set();
   const results = new Map();
+  const hasRun = (c) => [...runs].some((run) => !run.dungeon.result && run.watchers.some((p) => p.drun === run && (p === c || (c.account && p.account === c.account))));
 
   const botsOf = (c) => c.dbots || [];
   const seatCount = (p) => p.members.reduce((n, m) => n + 1 + botsOf(m).length, 0);
@@ -69,6 +70,13 @@ export function createDelve({ send, makeCode, cleanVessel }) {
   function start(dungeonId, roster) {
     const D = DUNGEON_BY_ID[dungeonId];
     const humans = roster.map(({ client }) => client);
+    if (humans.some((c) => blocked(c, 'delve', false))) {
+      for (const c of humans) {
+        send(c, { t: 'dqState', phase: 'idle' });
+        send(c, { t: 'error', text: 'Everyone must leave their active run before starting a delve.' });
+      }
+      return;
+    }
     const vessels = roster.map(({ vessel }) => vessel);
     // Bots sit after every player, so the players keep the first seats.
     for (const { vessel, bots } of roster) for (const b of bots) vessels.push({ ...b, bot: true, study: null, owner: vessel.owner || vessel.name });
@@ -262,6 +270,7 @@ export function createDelve({ send, makeCode, cleanVessel }) {
         return true;
       }
       case 'dpReady': {
+        if (msg.ready && blocked(c, 'delve')) return true;
         const p = c.dparty;
         if (!p || typeof msg.ready !== 'boolean' || msg.revision !== p.revision) return true;
         if (msg.ready && p.members.some((m) => m.drun || !m.ws.open)) {
@@ -277,7 +286,10 @@ export function createDelve({ send, makeCode, cleanVessel }) {
         partyState(p);
         return true;
       }
-      case 'dqJoin': joinSearch(c, msg); return true;
+      case 'dqJoin':
+        if (blocked(c, 'delve')) send(c, { t: 'dqState', phase: 'idle' });
+        else joinSearch(c, msg);
+        return true;
       case 'dqCancel':
         leaveSearch(c);
         send(c, { t: 'dqState', phase: 'idle' });
@@ -345,8 +357,15 @@ export function createDelve({ send, makeCode, cleanVessel }) {
   }
 
   function dismiss(c, id) {
-    if (id && results.get(c.account)?.end.activity === id) results.delete(c.account);
+    if (!id || !c.account) return;
+    if (results.get(c.account)?.end.activity === id) results.delete(c.account);
+    for (const run of runs) {
+      if (run.activity !== id) continue;
+      const watcher = run.watchers.find((p) => p.account === c.account && p.drun === run);
+      if (watcher) watcher.drun = null;
+      return;
+    }
   }
 
-  return { onMessage, onClose, refresh, resume, dismiss };
+  return { onMessage, onClose, refresh, resume, dismiss, hasRun };
 }

@@ -8,7 +8,7 @@ import { CLOAKS, SPELLS, WEAPONS } from '../sim/constants.js';
 import { dungeonView } from '../sim/dungeon.js';
 import { ALL } from '../sim/bestiary.js';
 import { captureCombatContext, CombatRoster, restoreCombatContext } from '../store.js';
-import { loadActivity, newActivityId, saveActivity } from '../activity-checkpoint.js';
+import { newActivityId } from '../activity-checkpoint.js';
 import { portrait } from '../render/art.js';
 import { QuestArena } from '../render/quest.js';
 import { $, drawSealTicks, el, toast } from './widgets.js';
@@ -194,15 +194,6 @@ export class QuestScreen {
   }
 
   enter() {
-    if (!this.readActivity) {
-      this.readActivity = true;
-      const saved = loadActivity(this.app.accountId, 'quest');
-      if (saved?.world === true) {
-        this.instance = saved.instance;
-        this.completeXP = saved.xp || 0;
-        this.contexts = new Map((saved.contexts || []).map(([id, context]) => [id, restoreCombatContext(this.app.state, context)]));
-      }
-    }
     this.resize();
     this.lobbyChart.redraw();
     this.paintLobby();
@@ -210,7 +201,12 @@ export class QuestScreen {
     this.connect();
   }
 
-  leave() { this.returnToPier(); }
+  leave() {
+    if (this.mapDialog.open) this.mapDialog.close();
+    if (this.loadoutDialog.open) this.loadoutDialog.close();
+    this.stop();
+  }
+  get combatActive() { return this.alive || this.pending || !!this.instance || !!this.remoteInstance; }
   resize() { this.arena.resize(); }
   characterChanged() { if (!this.alive && this.active) this.paintLobby(); }
 
@@ -225,26 +221,36 @@ export class QuestScreen {
     this.arena.updateCamera(1, true);
   }
 
-  checkpoint() {
-    const data = this.instance ? {
-      world: true, instance: this.instance, xp: this.completeXP,
+  captureActivity() {
+    return this.instance ? {
+      world: true, instance: this.instance, xp: this.completeXP, leaving: this.leaving,
       contexts: [...this.contexts].filter(([, ctx]) => ctx).map(([id, ctx]) => [id, captureCombatContext(ctx)]),
     } : null;
-    saveActivity(this.app.accountId, 'quest', data);
   }
 
+  restoreActivity(saved) {
+    if (saved.world !== true) return;
+    this.instance = saved.instance;
+    this.leaving = !!saved.leaving;
+    this.completeXP = saved.xp || 0;
+    this.contexts = new Map((saved.contexts || []).map(([id, context]) => [id, restoreCombatContext(this.app.state, context)]));
+  }
+
+  checkpoint(clear = false) { this.app.checkpoint('quest', clear); }
+
   connect() {
-    if (this.ws?.readyState <= 1 || !this.active) return;
+    if (this.ws?.readyState <= 1) return;
     clearTimeout(this.retry);
     this.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-    this.ws.onopen = () => this.send({ t: 'qHello', key: this.clientKey, resume: !!this.instance, instance: this.instance });
+    this.ws.onopen = () => this.send({ t: 'qHello', key: this.clientKey, resume: true, instance: this.instance });
     this.ws.onmessage = ({ data }) => this.receive(JSON.parse(data));
     this.ws.onclose = () => {
       this.ws = null;
       this.ready = false;
       this.pending = false;
       this.stop();
-      if (!this.active) return;
+      this.app.refreshCombat();
+      if (!this.active && !this.combatActive) return;
       if (this.alive) $('#qt-region-status').textContent = 'Reconnecting to Tidelands…';
       else this.paintLobby();
       this.retry = setTimeout(() => this.connect(), 1500);
@@ -255,8 +261,14 @@ export class QuestScreen {
 
   join() {
     if (this.pending || this.alive) return;
+    if (this.app.combatBlock('quest', true)) return;
     if (!this.ready) { this.connect(); this.paintLobby(); return; }
     this.pending = true;
+    if (this.remoteInstance || this.instance) {
+      this.send({ t: 'qEnter' });
+      this.app.refreshCombat();
+      return;
+    }
     this.completeXP = 0;
     this.contexts.clear();
     const vessels = this.picked.map((slot) => {
@@ -264,7 +276,7 @@ export class QuestScreen {
       this.contexts.set(spec.id, this.roster.get(spec.study));
       return spec;
     });
-    this.paintLobby();
+    this.app.refreshCombat();
     this.send({ t: 'qEnter', vessels, camp: this.selectedCamp });
   }
 
@@ -289,13 +301,14 @@ export class QuestScreen {
     if (this.alive) return;
     this.paintCamps();
     const picks = this.picked;
-    $('#qt-go').disabled = this.pending;
+    const blocked = this.app.combatBlock('quest');
+    $('#qt-go').disabled = this.pending || !!blocked;
     $('#qt-seal').dataset.state = this.pending ? 'searching' : this.ready ? 'idle' : 'offline';
-    $('#qt-go-big').textContent = this.pending ? 'Entering' : this.ready ? 'Enter world' : 'Connect';
+    $('#qt-go-big').textContent = this.pending ? 'Entering' : !this.ready ? 'Connect' : this.combatActive ? 'Resume Quest' : 'Enter world';
     $('#qt-go-small').textContent = `${picks.length} / ${QUEST_SQUAD_LIMIT} vessels`;
-    $('#qt-world-status').textContent = this.ready
+    $('#qt-world-status').textContent = blocked || (this.ready
       ? 'Shared world online'
-      : 'Connecting to the world…';
+      : 'Connecting to the world…');
     $('#qt-picks').textContent = `${picks.length}/${QUEST_SQUAD_LIMIT} selected`;
     $('#qt-squad-pool').replaceChildren(...this.app.state.slots.map((slot) => {
       const { vessel, mind } = slot;
@@ -441,10 +454,11 @@ export class QuestScreen {
     switch (msg.t) {
       case 'qWelcome':
         this.ready = true;
+        this.remoteInstance = msg.instance || null;
         this.unlockedCamps = questCampUnlocks(msg.camps);
         this.paintStones(msg.stones);
         if (this.alive) this.paintCamps();
-        else this.paintLobby();
+        this.app.refreshCombat();
         break;
       case 'qCamps': {
         this.unlockedCamps = questCampUnlocks(msg.camps);
@@ -468,10 +482,16 @@ export class QuestScreen {
         toast('Loadout changed.');
         break;
       case 'qStart':
-        if (!this.active) { this.send({ t: 'qLeave' }); return; }
         this.pending = false;
         this.alive = true;
+        if (this.instance && this.instance !== msg.instance) {
+          this.completeXP = 0;
+          this.leaving = false;
+          this.contexts.clear();
+        }
         this.instance = msg.instance;
+        this.remoteInstance = null;
+        $('#qt-leave').disabled = !!this.leaving;
         this.seq = Math.max(0, msg.seq);
         this.view = null;
         this.ids = [];
@@ -488,8 +508,10 @@ export class QuestScreen {
         this.accept(msg);
         this.paintStones(msg.goals.stones);
         this.paintLobby();
-        this.arena.canvas.focus({ preventScroll: true });
+        if (this.leaving) this.send({ t: 'qLeave' });
+        else if (this.active) this.arena.canvas.focus({ preventScroll: true });
         this.checkpoint();
+        this.app.refreshCombat();
         break;
       case 'qSnap':
         if (this.alive) this.accept(msg);
@@ -509,10 +531,19 @@ export class QuestScreen {
       case 'qExit':
         this.reset();
         break;
+      case 'qRun':
+        this.remoteInstance = msg.instance;
+        this.app.refreshCombat();
+        break;
+      case 'qTransferred':
+        this.leave();
+        this.remoteInstance = msg.instance;
+        this.reset(false);
+        if (this.active) toast('Your squad is open in another tab.');
+        break;
       case 'qError':
         this.pending = false;
-        if (this.alive) this.reset();
-        else this.paintLobby();
+        this.app.refreshCombat();
         toast(msg.text);
         break;
     }
@@ -674,17 +705,21 @@ export class QuestScreen {
   paintXP() { setText('#qt-world-xp', this.completeXP ? `+${this.completeXP.toLocaleString()} XP` : ''); }
 
   returnToPier() {
-    if (this.mapDialog.open) this.mapDialog.close();
-    if (this.loadoutDialog.open) this.loadoutDialog.close();
-    this.stop();
-    if (this.alive || this.pending || this.instance) this.send({ t: 'qLeave' });
-    this.reset();
+    this.leave();
+    if (!this.instance) return;
+    this.leaving = true;
+    $('#qt-leave').disabled = true;
+    this.checkpoint();
+    this.send({ t: 'qLeave' });
   }
 
-  reset() {
+  reset(clear = true) {
     this.alive = false;
     this.pending = false;
     this.instance = null;
+    this.leaving = false;
+    $('#qt-leave').disabled = false;
+    if (clear) this.remoteInstance = null;
     this.guide = null;
     this.arena.guide = null;
     this.arena.guides = [];
@@ -698,9 +733,10 @@ export class QuestScreen {
     this.pressed.clear();
     this.input = EMPTY_INPUT;
     this.arena.reset(false);
-    this.checkpoint();
+    if (clear) this.checkpoint(true);
     this.paintLobby();
     if (this.active) this.preview();
+    this.app.refreshCombat();
   }
 
   frame(dt) {
