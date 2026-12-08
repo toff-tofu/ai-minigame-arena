@@ -288,7 +288,13 @@ const returning = activities.entries.find(([, saved]) => saved.data.id || saved.
 if (!location.hash && returning) history.replaceState(history.state, '', `#${returning[0]}`);
 route();
 for (const [name, saved] of activities.entries) {
-  if (app.combatBlock(name)) { activities.save(name, null); continue; }
+  const { battle, dismissed } = saved.data;
+  if (battle && !battle.state.result && app.combatBlock(name)) {
+    // Older saves can contain two simultaneous solo runs. Resume the latest one.
+    activities.save(name, dismissed ? { dismissed } : null);
+    screens[name].dismissedActivity = dismissed;
+    continue;
+  }
   try { screens[name].restoreActivity(saved.data); }
   catch (err) {
     console.warn('Could not resume the saved activity.', err);

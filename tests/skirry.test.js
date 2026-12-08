@@ -656,6 +656,9 @@ test('a bot keeps its own name, shown under its owner\'s public username', { tim
   const started = await start;
   assert.deepEqual(started.vessels.map((v) => v.name).sort(), ['Private Hare', 'Rival']);
   assert.equal(started.vessels.find((v) => v.name === 'Private Hare').owner, 'Moon Fern');
+  const left = waitFor(rival, 'opponentLeft');
+  send(player, { t: 'leave', activity: started.activity });
+  await left;
 
   const circle = waitFor(player, 'dparty');
   send(player, { t: 'dpCreate', dungeon: 'grove' });
