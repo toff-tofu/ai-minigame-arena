@@ -1,7 +1,9 @@
 import { TILT, alpha } from './art.js';
 import { blob, flat, lines, poly, style, TAU } from './inkkit.js';
+import { drawQuestEmblem } from './quest-creatures.js';
 import { makeRng, hashString } from '../sim/rng.js';
 import { QUEST_CAMP_RADIUS, QUEST_CAMPS, QUEST_LANDMARKS, QUEST_TILE, questPier, questPoolScale, questRegion, questShore } from '../sim/quest-data.js';
+import { QUEST_FRONTIER, frontierYards, questSubarea } from '../sim/quest-frontier.js';
 import { QUEST_WAYSTATIONS } from '../sim/quest-scenery.js';
 import { HOLD_HALF_H, HOLD_HALF_W, QUEST_RAID_RADIUS, QUEST_RAID_SITES, QUEST_STONE_RADIUS, QUEST_STRONGHOLDS, QUEST_TIDESTONES, strongholdHeart } from '../sim/quest-sites.js';
 
@@ -28,13 +30,50 @@ const MATERIALS = {
   cobble: ['#535b51', '#474e46', '#787e6d', '#91967a'],
   brick: ['#5c5149', '#493d3c', '#927665', '#b39578'],
   planks: ['#433d34', '#524939', '#856749', '#aa8962'],
+  tidemud: ['#776955', '#4e5044', '#948268', '#af9a71'],
+  dunes: ['#a8936d', '#77684f', '#c0a87a', '#d2bc8e'],
+  saltgrass: ['#737c56', '#53614b', '#90936a', '#b1b58b'],
+  shellbank: ['#a49a81', '#6b7162', '#c0b49b', '#d2c8a3'],
+  oyster: ['#686d60', '#565c50', '#a5a18a', '#c7bba2'],
+  copperleaf: ['#85634a', '#57483c', '#b28353', '#cda775'],
+  fern: ['#576747', '#3c5143', '#88915c', '#a6a673'],
+  loam: ['#80654c', '#594b3e', '#9d7e61', '#bf9a71'],
+  rootmat: ['#514b42', '#373e35', '#706453', '#95866c'],
+  slate: ['#5d6668', '#4a5155', '#777e7b', '#a3a49a'],
+  lichen: ['#747e6b', '#4e6460', '#929d75', '#b9b58a'],
+  shale: ['#69706e', '#53595b', '#858c87', '#a0a39a'],
+  rubble: ['#6d6861', '#4c504c', '#8d8877', '#ada28a'],
+  setts: ['#525957', '#444d4f', '#7d8280', '#aaaea2'],
+  roughgrass: ['#798051', '#4b5941', '#969b64', '#b3ad73'],
+  clover: ['#5c7559', '#3d5f4f', '#84a17a', '#aabe89'],
+  heath: ['#706657', '#555345', '#948274', '#bba391'],
+  cartway: ['#8b775a', '#655745', '#a18a67', '#cbb18c'],
+  barley: ['#827153', '#5b4c40', '#ae985b', '#c7b27c'],
+  needles: ['#4f6055', '#394940', '#687a5d', '#8c9a77'],
+  frostsoil: ['#777f7a', '#556b68', '#9ca6a0', '#c1c6b4'],
+  frostsetts: ['#4c605f', '#394a4c', '#718a84', '#a4aca2'],
+  rivergravel: ['#6f7b73', '#4b6260', '#91a092', '#afbaab'],
+  wash: ['#64766a', '#405d59', '#7e9886', '#a4ac91'],
+  wetmoss: ['#4d6f62', '#395c55', '#698e79', '#96ae91'],
+  driftplank: ['#4f4841', '#444b45', '#858477', '#b4aa92'],
+  ochre: ['#8e7851', '#6c5845', '#b59a63', '#c7ac78'],
+  ochrebrick: ['#695647', '#4f4640', '#ab8561', '#c4a37e'],
+  orchard: ['#6d7756', '#4b5e48', '#88966a', '#bdab71'],
+  glassbrick: ['#506365', '#414c51', '#748c89', '#a4b7aa'],
 };
 
 const TINT = {
   shore: 'silt', marsh: 'moss', woods: 'grass', chalk: 'scree', ruins: 'grass',
 };
 
-export const questFloorColor = (region) => MATERIALS[TINT[region]][0];
+const baseMaterial = (region) => QUEST_FRONTIER[region]?.ground[0] ?? TINT[region];
+export const questFloorColor = (region) => MATERIALS[baseMaterial(region)][0];
+
+const PAVING = { slabs: [60, 60], brick: [40, 20], cobble: [30, 24], setts: [48, 30], slate: [60, 40],
+  frostsetts: [48, 30], glassbrick: [48, 24], ochrebrick: [40, 20], oyster: [30, 24] };
+const GRASS = new Set(['grass', 'meadow', 'moss', 'saltgrass', 'fern', 'lichen', 'roughgrass', 'clover', 'heath', 'wetmoss', 'orchard']);
+const GRAVEL = new Set(['shingle', 'scree', 'shellbank', 'shale', 'rubble', 'rivergravel', 'frostsoil']);
+const SEDIMENT = new Set(['sand', 'silt', 'peat', 'tidemud', 'dunes', 'wash']);
 
 function line(ctx, color, width, x, y, x2, y2) {
   ctx.strokeStyle = color;
@@ -58,8 +97,7 @@ function chip(ctx, x, y, n, k, color) {
 
 function paving(g, type, color, rng) {
   const [base, ink, face, rim] = color;
-  const blockW = type === 'slabs' ? 60 : type === 'brick' ? 40 : 30;
-  const blockH = type === 'slabs' ? 60 : type === 'brick' ? 20 : 24;
+  const [blockW, blockH] = PAVING[type];
   for (let row = 0; row < SWATCH / blockH; row++) {
     const y = row * blockH, offset = row % 2 * blockW / 2;
     for (let i = 0; i < SWATCH / blockW; i++) {
@@ -113,8 +151,8 @@ function planks(g, color, rng) {
 
 function natural(g, type, color, rng) {
   const [base, ink, face, rim] = color;
-  const grassy = ['grass', 'meadow', 'moss'].includes(type);
-  const gravel = ['shingle', 'scree'].includes(type);
+  const grassy = GRASS.has(type);
+  const gravel = GRAVEL.has(type);
   for (let i = 0; i < 72; i++) {
     const x = rng.range(-4, SWATCH - 4), y = rng.range(-4, SWATCH - 4);
     const w = rng.range(8, 34), h = rng.range(3, 14);
@@ -134,11 +172,11 @@ function natural(g, type, color, rng) {
       const h = rng.range(3, type === 'moss' ? 8 : 13);
       lines(g, [[x, y, x - n, y - h * 0.5], [x, y, x + 1, y - h], [x + 1, y, x + n, y - h * 0.64]],
         alpha(rng.pick([face, rim, ink]), 0.77), rng.range(0.85, 1.6), style(1, false));
-    } else if (type === 'leaves' && i % 3 !== 0) {
+    } else if ((type === 'leaves' || type === 'copperleaf' || type === 'needles') && i % 3 !== 0) {
       const h = rng.range(1.5, 3);
-      chip(g, x, y, n + 1, h, alpha(rng.pick(['#a18352', '#9c6d50', '#c19662', ink]), 0.83));
+      chip(g, x, y, n + 1, h, alpha(rng.pick(type === 'needles' ? [rim, face, ink] : ['#a18352', '#9c6d50', '#c19662', ink]), 0.83));
       line(g, alpha(rim, 0.48), 0.85, x - n * 0.75, y + 1, x + n * 0.5, y - 1.1);
-    } else if ((type === 'sand' || type === 'silt' || type === 'peat') && i % 3 === 0) {
+    } else if (SEDIMENT.has(type) && i % 3 === 0) {
       lines(g, [[x - n * 3, y, x, y - 3, x + n * 3, y]], alpha(rng.pick([rim, face, ink]), 0.36), 0.95, style(1, false));
     } else {
       const h = n * rng.range(0.3, 0.74);
@@ -153,6 +191,25 @@ function natural(g, type, color, rng) {
   }
 }
 
+function worked(g, type, color, rng) {
+  if (type !== 'barley') {
+    natural(g, type, color, rng);
+    for (let y = 14; y < SWATCH; y += 35) {
+      const sway = y % 3 * 3;
+      lines(g, [[0, y, 80, y - 3, 155, y + sway, SWATCH, y]], alpha(color[1], 0.52), type === 'cartway' ? 2.8 : 1.4, style(1, false));
+    }
+    return;
+  }
+  for (let y = 8; y < SWATCH; y += 24) {
+    line(g, color[1], 3, 0, y + 5, SWATCH, y + 5);
+    for (let x = 5; x < SWATCH; x += 8) {
+      const h = rng.range(3, 12), offset = rng.range(-3, 3);
+      lines(g, [[x, y + 3, x + offset, y - h], [x + offset, y - h + 2, x + offset + 3, y - h - 3]],
+        rng.pick([color[2], color[3], '#8a8955']), rng.range(1.2, 2.5), style(1, false));
+    }
+  }
+}
+
 function material(ctx, type) {
   if (!textures.has(type)) {
     const sheet = document.createElement('canvas');
@@ -163,8 +220,9 @@ function material(ctx, type) {
     const rng = makeRng(hashString(type));
     g.fillStyle = color[0];
     g.fillRect(0, 0, SWATCH, SWATCH);
-    if (type === 'brick' || type === 'cobble' || type === 'slabs') paving(g, type, color, rng);
-    else if (type === 'planks') planks(g, color, rng);
+    if (PAVING[type]) paving(g, type, color, rng);
+    else if (type === 'planks' || type === 'driftplank') planks(g, color, rng);
+    else if (type === 'barley' || type === 'cartway' || type === 'rootmat') worked(g, type, color, rng);
     else natural(g, type, color, rng);
     textures.set(type, sheet);
   }
@@ -195,6 +253,12 @@ function surface(x, y, seed) {
   const high = noise(x, y, seed, 425) * 0.74 + noise(x, y, seed ^ 0x8b31c, 116) * 0.26;
   const vein = noise(x, y, seed ^ 0x1f9e, 794) * 0.72 + noise(x, y, seed ^ 0x41b, 158) * 0.28;
   const region = questRegion(x + (high - 0.5) * 600, y + (vein - 0.5) * 570);
+  const subarea = questSubarea(region, x, y);
+  if (subarea) {
+    if (salt < 170 + high * 75 && (region === 'cask' || region === 'glass')) return vein < 0.45 ? 'shellbank' : 'tidemud';
+    const [a, b, c, d] = subarea.ground;
+    return high < 0.36 ? b : vein < 0.39 ? c : high > 0.61 ? d : a;
+  }
   if (salt < 47 + high * 75) return high > 0.62 ? 'shingle' : 'silt';
   if (salt < 170 + high * 224) return vein < 0.33 ? 'shingle' : 'sand';
   if (region === 'shore') return high < 0.37 ? 'sand' : high < 0.56 ? 'silt' : vein < 0.42 ? 'meadow' : 'grass';
@@ -223,7 +287,7 @@ function land(ctx, { x, y, region }, seed) {
     if (!paths.has(type)) paths.set(type, new Path2D());
     return paths.get(type);
   };
-  ctx.fillStyle = material(ctx, TINT[region]);
+  ctx.fillStyle = material(ctx, baseMaterial(region));
   ctx.fillRect(x, y, QUEST_TILE, QUEST_TILE);
   for (let iy = 0; iy < side; iy++) for (let ix = 0; ix < side; ix++) {
     const px = x + ix * CELL, py = y + iy * CELL;
@@ -299,12 +363,13 @@ function drawRoads(ctx, roads) {
   }
 }
 
-function yard(ctx, p, rx, ry, type, seed) {
+function yard(ctx, p, rx, ry, type, seed, angle = 0) {
   const rng = makeRng(seed);
   const outline = Array.from({ length: 19 }, (_, i) => {
     const a = i / 19 * TAU;
     const scale = rng.range(0.81, 1.15);
-    return [p.x + Math.cos(a) * rx * scale, p.y + Math.sin(a) * ry * scale];
+    const x = Math.cos(a) * rx * scale, y = Math.sin(a) * ry * scale;
+    return [p.x + x * Math.cos(angle) - y * Math.sin(angle), p.y + x * Math.sin(angle) + y * Math.cos(angle)];
   });
   const patch = blob(outline, 0.55);
   ctx.strokeStyle = '#37352c5a';
@@ -319,9 +384,15 @@ function drawSites(ctx, x, y, seed) {
   for (const camp of QUEST_CAMPS) {
     if (!near(camp, QUEST_CAMP_RADIUS + 130)) continue;
     const region = questRegion(camp.x, camp.y);
-    const floor = region === 'ruins' ? 'cobble' : region === 'marsh' ? 'silt' : 'dirt';
-    yard(ctx, camp, QUEST_CAMP_RADIUS + 44, QUEST_CAMP_RADIUS + 22, floor, seed ^ camp.x ^ camp.y);
-    yard(ctx, camp, 205, 184, region === 'ruins' ? 'slabs' : region === 'shore' ? 'planks' : 'clay', seed ^ camp.y ^ 77);
+    const biome = QUEST_FRONTIER[region];
+    const floor = biome?.worked[0] ?? (region === 'ruins' ? 'cobble' : region === 'marsh' ? 'silt' : 'dirt');
+    const [w, h, angle] = biome?.campShape ?? [QUEST_CAMP_RADIUS + 44, QUEST_CAMP_RADIUS + 22, 0];
+    yard(ctx, camp, w, h, floor, seed ^ camp.x ^ camp.y, angle);
+    yard(ctx, camp, biome ? w * 0.51 : 205, biome ? h * 0.41 : 184,
+      biome?.worked[2] ?? (region === 'ruins' ? 'slabs' : region === 'shore' ? 'planks' : 'clay'), seed ^ camp.y ^ 77, angle);
+    if (region === 'saffron' || region === 'pasture') {
+      yard(ctx, { x: camp.x + 360, y: camp.y - 310 }, 160, 98, 'barley', seed ^ camp.x ^ 0x65, angle);
+    }
     ctx.lineWidth = 2.5;
     ctx.strokeStyle = '#d4be8058';
     ctx.setLineDash([5, 8, 14, 5]);
@@ -332,15 +403,16 @@ function drawSites(ctx, x, y, seed) {
   }
   for (const hold of QUEST_STRONGHOLDS) {
     if (!near(hold, HOLD_HALF_W + 190)) continue;
-    const paving = hold.region === 'chalk' ? 'scree' : hold.region === 'shore' ? 'shingle' : 'cobble';
+    const paving = hold.material ?? (hold.region === 'chalk' ? 'scree' : hold.region === 'shore' ? 'shingle' : 'cobble');
     yard(ctx, hold, HOLD_HALF_W + 120, HOLD_HALF_H + 110, paving, seed ^ hold.x ^ hold.y);
     yard(ctx, strongholdHeart(hold), 590, 430, hold.region === 'woods' ? 'brick' : 'slabs', seed ^ hold.x ^ 913);
     const heart = strongholdHeart(hold);
-    ctx.strokeStyle = '#c9a9785e';
+    ctx.strokeStyle = hold.accent ? alpha(hold.accent, 0.46) : '#c9a9785e';
     for (const [rx, ry, width] of [[236, 190, 5], [148, 118, 2.5]]) {
       ctx.lineWidth = width;
       ctx.beginPath(); ctx.ellipse(heart.x, heart.y, rx, ry, 0, 0, TAU); ctx.stroke();
     }
+    if (hold.motif) drawQuestEmblem(ctx, hold.motif, heart.x, heart.y, 8, alpha(hold.accent, 0.52));
   }
   for (const site of QUEST_RAID_SITES) {
     if (!near(site, QUEST_RAID_RADIUS + 60)) continue;
@@ -361,15 +433,23 @@ function drawSites(ctx, x, y, seed) {
   for (const stone of QUEST_TIDESTONES) {
     if (!near(stone, 190)) continue;
     yard(ctx, stone, 158, 140, 'slabs', seed ^ stone.x ^ stone.y);
-    ctx.strokeStyle = '#a9cbbd73';
+    ctx.strokeStyle = stone.accent ? alpha(stone.accent, 0.53) : '#a9cbbd73';
     ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(stone.x, stone.y, QUEST_STONE_RADIUS - 14, 0, TAU); ctx.stroke();
   }
   for (const site of [...QUEST_WAYSTATIONS, ...QUEST_LANDMARKS]) {
     if (!near(site, 319)) continue;
     const region = site.region;
-    const type = region === 'ruins' ? 'slabs' : region === 'marsh' ? 'brick' : region === 'chalk' ? 'scree' : 'dirt';
+    const type = QUEST_FRONTIER[region]?.worked[0] ?? (region === 'ruins' ? 'slabs' : region === 'marsh' ? 'brick' : region === 'chalk' ? 'scree' : 'dirt');
     yard(ctx, site, site.type ? 271 : 152, site.type ? 211 : 124, type, seed ^ site.x ^ site.y);
+    if (site.motif) {
+      ctx.strokeStyle = alpha(site.accent, 0.56);
+      ctx.lineWidth = 4;
+      ctx.setLineDash([24, 14]);
+      ctx.beginPath(); ctx.ellipse(site.x, site.y, 171, 123, 0, 0, TAU); ctx.stroke();
+      ctx.setLineDash([]);
+      drawQuestEmblem(ctx, site.motif, site.x, site.y, 5.6, alpha(site.accent, 0.66));
+    }
     if (region === 'ruins' || (region === 'marsh' && site.type)) {
       ctx.strokeStyle = '#b1a8885e';
       ctx.lineWidth = 5;
@@ -377,6 +457,18 @@ function drawSites(ctx, x, y, seed) {
       ctx.ellipse(site.x, site.y, site.type ? 142 : 88, site.type ? 114 : 56, 0, 0, TAU);
       ctx.stroke();
     }
+  }
+}
+
+function drawWorkYards(ctx, tile, seed) {
+  for (const site of frontierYards(tile.tx, tile.ty)) {
+    const [court, cultivated, edge] = QUEST_FRONTIER[site.region].worked;
+    const key = seed ^ site.x ^ site.y;
+    const side = site.variant % 2 ? 1 : -1;
+    const patch = { x: site.x + side * 294, y: site.y - 112 };
+    yard(ctx, site, 240, 209, court, key);
+    yard(ctx, patch, 195 + site.variant * 7, 115, cultivated, key ^ 18);
+    yard(ctx, { x: site.x + side * 204, y: site.y + 90 }, 149, 93, edge, key ^ 37);
   }
 }
 
@@ -487,6 +579,7 @@ export function paintQuestGround(tile, seed, density) {
   land(ctx, tile, seed);
   drawRoads(ctx, tile.roads);
   drawSites(ctx, x, y, seed);
+  drawWorkYards(ctx, tile, seed);
   for (const p of tile.solids) if (p.kind === 'pool') drawPool(ctx, p, rng);
   drawCoast(ctx, x, y, rng);
   drawPier(ctx, x, y, seed);

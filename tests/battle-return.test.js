@@ -85,6 +85,49 @@ test('signed-in players regain their seats and get results that finished while d
     await closed;
   }
 
+  await t.test('one account can play only one combat mode at a time', async () => {
+    const quest = await connect('q', false);
+    const fight = await connect('q', false);
+    const delve = await connect('q', true);
+    const opponent = await connect('p', false);
+    const partner = await connect('r', true);
+    const vessels = [{ id: 'a'.repeat(16), name: 'Walker', params }];
+    quest.send('qHello', { resume: true });
+    await quest.wait('qWelcome');
+    quest.send('qEnter', { vessels });
+    await quest.wait('qStart');
+    fight.send('queue');
+    assert.match((await fight.wait('error')).text, /Leave Quest/);
+    delve.send('dqJoin', { dungeon: 'grove' });
+    assert.match((await delve.wait('error')).text, /Leave Quest/);
+    await delve.wait('dqState', (m) => m.phase === 'idle');
+    quest.send('qLeave');
+    await quest.wait('qExit');
+
+    fight.send('queue');
+    opponent.send('queue');
+    const fightRun = await fight.wait('start');
+    quest.send('qEnter', { vessels });
+    assert.match((await quest.wait('qError')).text, /Leave Fight/);
+    delve.send('dqJoin', { dungeon: 'grove' });
+    assert.match((await delve.wait('error')).text, /Leave Fight/);
+    fight.send('leave', { activity: fightRun.activity });
+    await opponent.wait('opponentLeft');
+
+    delve.send('dpCreate', { dungeon: 'grove' });
+    const { code } = await delve.wait('dparty');
+    partner.send('dpJoin', { code });
+    const { revision } = await delve.wait('dparty', (m) => m.members.length === 2);
+    delve.send('dpReady', { ready: true, revision });
+    partner.send('dpReady', { ready: true, revision });
+    await delve.wait('dstart');
+    quest.send('qEnter', { vessels });
+    assert.match((await quest.wait('qError')).text, /Leave Delve/);
+    fight.send('queue');
+    assert.match((await fight.wait('error')).text, /Leave Delve/);
+    await Promise.all([quest, fight, delve, opponent, partner].map(disconnect));
+  });
+
   for (const delve of [false, true]) {
     const start = delve ? 'dstart' : 'start';
     const over = delve ? 'dover' : 'over';

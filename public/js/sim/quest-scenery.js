@@ -1,4 +1,5 @@
 import { hashString } from './rng.js';
+import { QUEST_FRONTIER, frontierYards, questSubarea } from './quest-frontier.js';
 import { QUEST_SCALE } from './quest-sites.js';
 
 // Footprints are ground-plane units. Tall props such as trees only block at their base.
@@ -21,6 +22,16 @@ export const QUEST_PROPS = {
   shrub: {},
   reed: {},
   fungi: {},
+  saltbush: {},
+  heather: {},
+  copperTree: { w: 38, h: 36, round: true },
+  pine: { w: 35, h: 33, round: true },
+  cairn: { w: 60, h: 54, round: true },
+  hay: { w: 67, h: 44, round: true },
+  trough: { w: 86, h: 43 },
+  hive: { w: 44, h: 38, round: true },
+  kiln: { w: 75, h: 64, round: true },
+  winch: { w: 72, h: 51 },
 };
 
 const NATURE = {
@@ -121,28 +132,60 @@ export function buildQuestScenery({ x, y, size, rng, habitat, camps, landmarks, 
     propAt(kind, anchor.x + dx, anchor.y + dy, 0.93 + (variant % 4) * 0.06, variant, true);
   });
 
-  for (const [i, camp] of camps.entries()) if (near(camp, 520)) {
+  for (const camp of camps) if (near(camp, 520)) {
     const region = habitat(camp.x, camp.y);
-    set(camp, [...CAMP_LIGHTS[region], ...CAMP[region], ...CAMP_RING], i);
+    const biome = QUEST_FRONTIER[region];
+    const key = hashString(camp.id);
+    if (biome) {
+      const [,, angle] = biome.campShape;
+      const mirror = key % 2 ? -1 : 1, cs = Math.cos(angle), sn = Math.sin(angle);
+      const outer = CAMP_RING.filter(([kind, dx, dy]) => kind !== 'lantern' || Math.abs(dy) > 100);
+      const around = outer.map(([kind, x, y], i) => {
+        const k = (key + i) % 3;
+        const item = (kind === 'rack' || kind === 'barrel' || kind === 'crate') ? biome.campOutskirts[k] : kind;
+        return [item, Math.round(x * cs * mirror - y * sn), Math.round(x * sn * mirror + y * cs)];
+      });
+      set(camp, [...CAMP_LIGHTS.woods, ...biome.camp, ...around], key % 10);
+    } else set(camp, [...CAMP_LIGHTS[region], ...CAMP[region], ...CAMP_RING], key % 10);
   }
   for (const [i, site] of sets.entries()) if (near(site, site.reach)) set(site, site.props, 43 + i);
-  for (const [i, site] of landmarks.entries()) if (near(site, 310)) set(site, [...COMMON_BOSS, ...BOSS[site.region]], 31 + i);
+  for (const [i, site] of landmarks.entries()) if (near(site, 310)) {
+    const items = BOSS[site.region] ?? QUEST_FRONTIER[site.region].props
+      .map((kind, rank) => [kind, (rank % 2 ? 1 : -1) * (180 + rank % 3 * 28), -138 + Math.floor(rank / 2) * 106]);
+    set(site, [...COMMON_BOSS, ...items], 31 + i);
+  }
   for (const [i, site] of QUEST_WAYSTATIONS.entries()) if (near(site, 165)) set(site, site.props, 17 + i);
   for (const [i, pier] of piers.entries()) {
     const anchor = { x: pier, y: shore(pier) };
     if (near(anchor, 440)) set(anchor, HARBOR, 19 + i * 3);
   }
 
+  const workYards = frontierYards(x / size, y / size);
+  for (const yard of workYards) {
+    const { props } = QUEST_FRONTIER[yard.region];
+    const side = yard.variant % 2 ? -1 : 1;
+    const places = [[-175, -132], [146, -99], [-196, 56], [183, 115], [86, 183], [-89, 172]];
+    const recipe = props.map((kind, i) => {
+      const [dx, dy] = places[i];
+      return [kind, dx * side, dy, (yard.variant + i * 3) % QUEST_PROP_VARIANTS];
+    });
+    set(yard, recipe);
+  }
+
   // Plant loose stands with understory and leave open ground between them.
   for (let group = 0; group < 8; group++) {
     const cx = x + rng.range(100, size - 100), cy = y + rng.range(100, size - 100);
-    const { canopy, undergrowth } = NATURE[habitat(cx, cy)];
+    const region = habitat(cx, cy);
+    const { canopy, undergrowth } = QUEST_FRONTIER[region] ?? NATURE[region];
+    if (workYards.some((p) => Math.abs(cx - p.x) < 195 && Math.abs(cy - p.y) < 155)) continue;
     const count = rng.int(4) + 3, dominant = rng.pick(canopy);
+    const local = questSubarea(region, cx, cy)?.prop;
+    const localDominant = local && rng.chance(0.46) ? local : dominant;
     for (let i = 0; i < count; i++) {
       const a = rng.range(0, Math.PI * 2), d = i === 0 ? 0 : rng.range(42, 142);
       const px = cx + Math.cos(a) * d, py = cy + Math.sin(a) * d;
       const offRoad = !onRoad(px, py, 26);
-      const kind = offRoad && (i === 0 || (i === 1 && rng.chance(0.5))) ? dominant : rng.pick(undergrowth);
+      const kind = offRoad && (i === 0 || (i === 1 && rng.chance(0.5))) ? localDominant : rng.pick(undergrowth);
       if (offRoad || rng.chance(0.20)) propAt(kind, px, py, rng.range(0.72, 1.22), rng.int(QUEST_PROP_VARIANTS));
     }
   }

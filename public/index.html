@@ -432,7 +432,7 @@
         <button class="autoplay-btn" id="autoplay-toggle" type="button" aria-pressed="true"><span><span class="autoplay-label">Auto cards</span> <b>on</b></span><small>It calls the cards</small></button>
         <div class="match-exit">
           <button class="btn btn-quiet" id="self-controls-open" type="button" aria-haspopup="dialog" hidden>Controls</button>
-          <button class="btn btn-quiet leave" id="leave-match" type="button">Back to Draft</button>
+          <button class="btn btn-quiet leave" id="leave-match" type="button">Leave fight</button>
         </div>
         <div class="result" id="result" hidden></div>
       </div>
@@ -520,7 +520,7 @@
         <div class="commands" id="dv-commands" aria-label="Strategy cards"></div>
         <button class="autoplay-btn" id="dv-auto" type="button" aria-pressed="true" title="When on, your vessel chooses its strategy cards. Companions can call their own cards. Picking a card yourself pauses it for 8 seconds."><span>Auto cards <b>on</b></span><small>It calls the cards</small></button>
         <div class="match-exit">
-          <button class="btn btn-quiet leave" id="dv-leave" type="button">Back to Draft</button>
+          <button class="btn btn-quiet leave" id="dv-leave" type="button">Leave delve</button>
         </div>
         <div class="result" id="dv-result" hidden></div>
       </div>
@@ -543,30 +543,45 @@
           <section class="lobby-panel frame quest-controls" aria-labelledby="qt-guide-title">
             <div class="panel-head"><h3 id="qt-guide-title">Guide your squad</h3></div>
             <p><kbd>W A S D</kbd> or arrow keys</p>
-            <p class="fine">Your vessels fight on their own and return to the circle as you travel. The circle passes over anything; your vessels walk around.</p>
+            <p class="fine">Your vessels fight on their own and return to the circle as you travel. The circle crosses rough terrain and pools. Use gates and openings to get past walls.</p>
             <p class="fine">Enter a camp on foot to discover it. Camps are safe ground where you can change loadouts with <kbd>L</kbd>. If your squad falls, you wake at your nearest discovered camp and keep your earned XP.</p>
             <p class="fine"><kbd>F</kbd> raises blades against other squads. <kbd>Enter</kbd> opens chat. <kbd>M</kbd> opens the map.</p>
-            <p class="fine">Break strongholds, attune tidestones, finish hunts, and answer raids when the Tide Host lands.</p>
+            <p class="fine">Hold your squad circle on a Tidestone for about 2½ seconds. The first attunement fully heals standing vessels and earns 60 XP.</p>
+            <p class="fine">Camps and attuned Tidestones save automatically as you discover them. They follow your account when signed in. Guest discoveries stay tied to this browser.</p>
+            <p class="fine">Quest sends XP and training rewards every few seconds and when you leave. Hunts, stronghold clears, and other field goals start fresh on your next visit.</p>
           </section>
         </div>
         <section class="lobby-panel frame quest-map-panel" aria-labelledby="qt-chart-title">
-          <div class="panel-head"><h3 id="qt-chart-title">Tidelands</h3><span class="party-code" id="qt-camp-count"></span></div>
-          <div class="quest-chart">
-            <canvas id="qt-chart" width="760" height="646" aria-hidden="true"></canvas>
-            <div id="qt-chart-labels" class="quest-missions" aria-label="Regions and landmarks"></div>
+          <div class="quest-atlas-body">
+            <div class="panel-head"><h3 id="qt-chart-title">Quest atlas</h3><span class="party-code" id="qt-camp-count"></span></div>
+            <div class="quest-chart-tools" id="qt-chart-tools">
+              <p class="fine" id="qt-chart-help">Drag to pan. Scroll or pinch to zoom.<span class="sr"> Use arrow keys to pan and plus or minus to zoom.</span></p>
+              <div class="quest-chart-actions" role="group" aria-label="Atlas controls">
+                <button type="button" class="btn btn-quiet" data-atlas="out" aria-label="Zoom out">−</button>
+                <button type="button" class="btn btn-quiet" data-atlas="in" aria-label="Zoom in">+</button>
+                <button type="button" class="btn btn-quiet" data-atlas="world">Whole world</button>
+              </div>
+            </div>
+            <div class="quest-chart" id="qt-chart-viewport" role="region" tabindex="0" aria-label="Quest map" aria-describedby="qt-chart-help">
+              <canvas id="qt-chart" width="760" height="646" aria-hidden="true"></canvas>
+              <div id="qt-chart-labels" class="quest-missions" aria-label="Regions and landmarks"></div>
+            </div>
+            <p class="fine quest-chart-summary" id="qt-chart-summary" hidden></p>
+            <p class="quest-legend">
+              <span><i aria-hidden="true"></i> Discovered camp</span>
+              <span class="quest-legend-locked"><i aria-hidden="true"></i> Undiscovered camp</span>
+              <span class="quest-legend-boss"><i aria-hidden="true"></i> Boss site</span>
+              <span class="quest-legend-hold"><i aria-hidden="true"></i> Stronghold</span>
+              <span class="quest-legend-stone"><i aria-hidden="true"></i> Unattuned Tidestone</span>
+              <span class="quest-legend-stone-lit"><i aria-hidden="true"></i> Attuned Tidestone</span>
+              <span class="quest-legend-raid"><i aria-hidden="true"></i> Raid ground</span>
+            </p>
+            <p class="fine" id="qt-stone-count"></p>
+            <label class="field quest-departure">
+              <span>Departure camp</span>
+              <select id="qt-camp-select"></select>
+            </label>
           </div>
-          <p class="quest-legend">
-            <span><i aria-hidden="true"></i> Discovered camp</span>
-            <span class="quest-legend-locked"><i aria-hidden="true"></i> Undiscovered camp</span>
-            <span class="quest-legend-boss"><i aria-hidden="true"></i> Boss site</span>
-            <span class="quest-legend-hold"><i aria-hidden="true"></i> Stronghold</span>
-            <span class="quest-legend-stone"><i aria-hidden="true"></i> Tidestone</span>
-            <span class="quest-legend-raid"><i aria-hidden="true"></i> Raid ground</span>
-          </p>
-          <label class="field quest-departure">
-            <span>Departure camp</span>
-            <select id="qt-camp-select"></select>
-          </label>
         </section>
         <section class="lobby-panel lobby-right frame quest-loadout" aria-labelledby="qt-vessel-title">
           <div class="panel-head"><h3 id="qt-vessel-title">Your squad</h3><span class="party-code" id="qt-picks"></span></div>
@@ -577,6 +592,7 @@
       <div class="match quest-run" id="qt-run" hidden>
         <div class="dv-top quest-objective">
           <h2 id="qt-region"></h2>
+          <p id="qt-subarea" class="quest-subarea"></p>
           <p class="clock-note" id="qt-region-status" role="status"></p>
           <div class="bossbar" id="qt-boss" hidden><b></b><small></small><div class="bar"><i></i></div></div>
         </div>
@@ -596,42 +612,67 @@
         </section>
         <div class="quest-run-controls row">
           <button class="btn btn-quiet" id="qt-stance" type="button" aria-pressed="false"><span id="qt-stance-label">Blades sheathed</span> <kbd>F</kbd></button>
-          <button class="btn btn-quiet" id="qt-open-loadout" type="button" disabled>Loadout <kbd>L</kbd></button>
+          <button class="btn btn-quiet" id="qt-open-squad" type="button">Squad &amp; cards <kbd>L</kbd></button>
           <button class="btn btn-quiet" id="qt-open-map" type="button">Map <kbd>M</kbd></button>
           <button class="btn btn-quiet" id="qt-leave" type="button">Leave world</button>
         </div>
+        <p class="quest-card-target" id="qt-card-target" role="status" hidden></p>
       </div>
       <dialog class="frame quest-pack" id="qt-world-map" aria-labelledby="qt-live-title">
-        <div class="panel-head"><h3 id="qt-live-title">Tidelands</h3><form method="dialog"><button class="btn btn-quiet" type="submit">Close</button></form></div>
-        <div class="quest-chart">
-          <canvas id="qt-live-chart" width="760" height="646" aria-hidden="true"></canvas>
-          <div id="qt-live-labels" class="quest-missions"></div>
-          <div id="qt-live-pins" class="quest-missions"></div>
-          <span id="qt-you-are-here" class="quest-player-pin" title="You are here"></span>
+        <div class="panel-head"><h3 id="qt-live-title">Quest atlas</h3><form method="dialog"><button class="btn btn-quiet" type="submit">Close</button></form></div>
+        <div class="quest-atlas-body">
+          <div class="quest-chart-tools" id="qt-live-tools">
+            <p class="fine" id="qt-live-help">Drag to pan. Scroll or pinch to zoom.<span class="sr"> Use arrow keys to pan and plus or minus to zoom.</span></p>
+            <div class="quest-chart-actions" role="group" aria-label="Atlas controls">
+              <button type="button" class="btn btn-quiet" data-atlas="out" aria-label="Zoom out">−</button>
+              <button type="button" class="btn btn-quiet" data-atlas="in" aria-label="Zoom in">+</button>
+              <button type="button" class="btn btn-quiet" data-atlas="world">Whole world</button>
+              <button type="button" class="btn btn-quiet" data-atlas="locate">My squad</button>
+            </div>
+          </div>
+          <div class="quest-chart" id="qt-live-viewport" role="region" tabindex="0" aria-label="Quest field map" aria-describedby="qt-live-help">
+            <canvas id="qt-live-chart" width="760" height="646" aria-hidden="true"></canvas>
+            <div id="qt-live-labels" class="quest-missions"></div>
+            <div id="qt-live-pins" class="quest-missions"></div>
+            <span id="qt-you-are-here" class="quest-player-pin" title="You are here"></span>
+          </div>
+          <p class="fine quest-chart-summary" id="qt-live-summary" hidden></p>
+          <p class="quest-legend">
+            <span class="quest-legend-you"><i aria-hidden="true"></i> You</span>
+            <span class="quest-legend-ally"><i aria-hidden="true"></i> Other squad</span>
+            <span class="quest-legend-foe"><i aria-hidden="true"></i> Hostile squad</span>
+            <span class="quest-legend-boss"><i aria-hidden="true"></i> Boss site</span>
+            <span class="quest-legend-hold"><i aria-hidden="true"></i> Stronghold</span>
+            <span class="quest-legend-stone"><i aria-hidden="true"></i> Unattuned Tidestone</span>
+            <span class="quest-legend-stone-lit"><i aria-hidden="true"></i> Attuned Tidestone</span>
+            <span class="quest-legend-raid"><i aria-hidden="true"></i> Raid</span>
+          </p>
+          <p class="fine" id="qt-live-camp-count"></p>
+          <p class="fine" id="qt-live-stone-count"></p>
         </div>
-        <p class="quest-legend">
-          <span class="quest-legend-you"><i aria-hidden="true"></i> You</span>
-          <span class="quest-legend-ally"><i aria-hidden="true"></i> Other squad</span>
-          <span class="quest-legend-foe"><i aria-hidden="true"></i> Hostile squad</span>
-          <span class="quest-legend-hold"><i aria-hidden="true"></i> Stronghold</span>
-          <span class="quest-legend-stone"><i aria-hidden="true"></i> Tidestone</span>
-          <span class="quest-legend-raid"><i aria-hidden="true"></i> Raid</span>
-        </p>
-        <p class="fine" id="qt-live-camp-count"></p>
       </dialog>
-      <dialog class="frame quest-pack quest-armory" id="qt-loadout" aria-labelledby="qt-loadout-title">
-        <div class="panel-head"><h3 id="qt-loadout-title">Camp armoury</h3><form method="dialog"><button class="btn btn-quiet" type="submit">Close</button></form></div>
-        <p class="fine">Change what your vessels carry while they rest in camp. A mind trained with other gear will need practice with the new choice.</p>
-        <div id="qt-loadout-list"></div>
+      <dialog class="frame quest-pack quest-squad" id="qt-squad" aria-labelledby="qt-squad-title">
+        <div class="panel-head"><h3 id="qt-squad-title">Squad &amp; cards</h3><form method="dialog"><button class="btn btn-quiet" type="submit">Close</button></form></div>
+        <section class="quest-squad-section" aria-labelledby="qt-deployed-title">
+          <h4 id="qt-deployed-title">Call cards</h4>
+          <div class="quest-deployed" id="qt-deployed" role="group" aria-label="Deployed vessels"></div>
+          <div class="quest-card-hand" id="qt-card-hand" role="group" aria-label="Strategy cards"></div>
+        </section>
+        <section class="quest-squad-section" id="qt-squad-edit" aria-labelledby="qt-squad-edit-title">
+          <div class="quest-squad-heading"><h4 id="qt-squad-edit-title">Change squad</h4><span class="party-code" id="qt-squad-count"></span></div>
+          <p class="fine" id="qt-squad-hint"></p>
+          <div class="squad-pool" id="qt-squad-choices" role="group" aria-label="Vessels to deploy"></div>
+          <button class="btn btn-primary" id="qt-squad-apply" type="button">Apply squad</button>
+        </section>
       </dialog>
     </section>
   </main>
 
   <div class="toast frame" id="toast" role="status" aria-live="polite"></div>
-  <div class="fight-banner" id="fight-banner" hidden>
+  <div class="fight-banner" id="activity-banner" role="region" aria-label="Active run" hidden>
     <span class="fight-banner-dot" aria-hidden="true"></span>
-    <p id="fight-banner-text"></p>
-    <a class="btn btn-primary" href="#fight">Watch and call cards</a>
+    <p id="activity-banner-text"></p>
+    <a class="btn btn-primary" id="activity-banner-link" href="#quest">Return to Quest</a>
   </div>
   <script type="module" src="js/main.js"></script>
 </body>

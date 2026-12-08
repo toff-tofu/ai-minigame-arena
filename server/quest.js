@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { QuestWorld } from '../public/js/sim/quest.js';
 import { QUEST_CAMPS, QUEST_SEED, QUEST_SQUAD_LIMIT, QUEST_START_CAMP, questCampUnlocks } from '../public/js/sim/quest-data.js';
+import { questStoneAttunements } from '../public/js/sim/quest-sites.js';
 
 const TICK_MS = 1000 / 60;
 const SNAP_EVERY = 4;
@@ -17,16 +18,13 @@ export function cleanChat(text) {
   return text.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202f\ufeff]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, CHAT_LENGTH);
 }
 
-export function createQuest({ send, cleanVessel, accountName = () => '', campStore, clock = () => performance.now(), pump = true, seed = QUEST_SEED }) {
-  const localCamps = new Map();
-  const camps = campStore ?? { load: (key) => localCamps.get(key), save: (key, ids) => localCamps.set(key, ids) };
-  const world = new QuestWorld(seed, (squad, camp) => {
-    const ids = [...squad.camps];
-    camps.save(squad.key, ids);
-    const client = sessions.get(squad.key)?.client;
-    if (client?.ws.open) send(client, { t: 'qCamps', camps: ids, discovered: camp.id });
+export function createQuest({ send, cleanVessel, accountName = () => '', journal = new Map(), blocked = () => false, clock = () => performance.now(), pump = true, seed = QUEST_SEED }) {
+  const world = new QuestWorld(seed, {
+    onCampDiscovered: (squad, camp) => publishDiscovery(squad, { t: 'qCamps', camps: [...squad.camps], discovered: camp.id }),
+    onStoneAttuned: (squad) => publishDiscovery(squad, { t: 'qStones', stones: [...squad.stones] }),
   });
   const sessions = new Map();
+  const observers = new Map();
   const receipts = new Map();
   // Offset broadcasts so one tick doesn't have to serialize the whole server.
   const history = Array.from({ length: SNAP_EVERY }, () => []);
@@ -34,8 +32,19 @@ export function createQuest({ send, cleanVessel, accountName = () => '', campSto
 
   const error = (client, text) => send(client, { t: 'qError', text });
   // A maxed account has every camp open without travelling to it.
-  const openCamps = (c) => questCampUnlocks(c.maxed ? QUEST_CAMPS.map(({ id }) => id) : camps.load(c.questKey));
+  const openCamps = (c, saved) => questCampUnlocks(c.maxed ? QUEST_CAMPS.map(({ id }) => id) : saved?.questCamps);
   const clientKey = (c, token) => c.account || (/^[a-f0-9]{32}$/i.test(String(token || '')) ? `guest:${token}` : null);
+  const hasRun = (c) => {
+    const key = c.account || c.questKey;
+    return !!key && (sessions.has(key) || !!journal.get(key)?.questRun);
+  };
+
+  function publishDiscovery(squad, message) {
+    const key = squad.key;
+    journal.set(key, { ...journal.get(key), questCamps: [...squad.camps], questStones: [...squad.stones] });
+    const client = sessions.get(squad.key)?.client;
+    if (client?.ws.open) send(client, message);
+  }
 
   function pushRewards(session, now) {
     const { xp, lessons } = world.takeRewards(session.squad);
@@ -50,12 +59,43 @@ export function createQuest({ send, cleanVessel, accountName = () => '', campSto
     for (const { batch } of receipts.get(client.questKey) || []) send(client, batch);
   }
 
-  function snapshot(session, sourceEvents = [], starting = false) {
+  function save(session) {
+    const { key, squad, id } = session;
+    journal.set(key, {
+      ...journal.get(key), questCamps: [...squad.camps], questStones: [...squad.stones],
+      questRun: { id, squad: world.saveSquad(squad), rewards: (receipts.get(key) ?? []).map(({ batch }) => batch) },
+    });
+  }
+
+  function restore(key, client, saved, now) {
+    if (!saved?.questRun) return null;
+    const { id, squad, rewards } = saved.questRun;
+    const opened = world.loadSquad(key, squad, (client.account && accountName(client.account)) || 'Guest', saved.questCamps, saved.questStones);
+    if (!opened) { journal.set(key, { ...saved, questRun: null }); return null; }
+    if (!receipts.has(key) && rewards?.length) {
+      receipts.set(key, rewards.map((batch) => ({ batch, expires: now + REWARD_MS })));
+    }
+    return newSession(key, opened, id);
+  }
+
+  function newSession(key, squad, id = randomUUID()) {
+    const session = { id, key, squad, phase: nextPhase++ % SNAP_EVERY, client: null, deadline: null, known: new Set(), sent: 0, spoke: -Infinity };
+    sessions.set(key, session);
+    return session;
+  }
+
+  function squadVessels(picks, read) {
+    if (!Array.isArray(picks) || picks.length < 1 || picks.length > QUEST_SQUAD_LIMIT) return null;
+    const vessels = picks.map(read);
+    if (vessels.some((v) => !v?.botId) || new Set(vessels.map((v) => v.botId)).size !== vessels.length) return null;
+    return vessels;
+  }
+
+  function snapshot(session, sourceEvents = [], starting = false, rosterChanged = false) {
     const c = session.client;
-    if (!c?.ws.open || (!starting && c.ws.socket?.writableLength > PACKET_BACKLOG)) return;
+    if (!c?.ws.open || (!starting && !rosterChanged && c.ws.socket?.writableLength > PACKET_BACKLOG)) return;
     const next = world.snapshot(session.squad, sourceEvents);
     const known = session.known;
-    const roster = starting ? session.squad.members.map(({ spec }) => ({ botId: spec.botId, study: spec.study })) : undefined;
     const all = next.metadata;
     next.metadata = all.filter(([id]) => !known.has(id));
     session.known = new Set(all.map(([id]) => id));
@@ -64,13 +104,16 @@ export function createQuest({ send, cleanVessel, accountName = () => '', campSto
     send(c, {
       t: starting ? 'qStart' : 'qSnap', ...next,
       ...(everyone && { players: everyone }),
-      ...(starting && { seed, roster, instance: session.id }),
+      ...(starting && { seed, instance: session.id }),
+      ...((starting || rosterChanged) && { roster: session.squad.members.map(({ spec: { botId, study, name, look, loadout, cards } }) => ({
+        botId, study, name, look, loadout, cards: cards?.map(({ name, sigil, target }) => ({ name, sigil, target })) ?? [],
+      })), rosterChanged }),
     });
   }
 
   function connect(client, session) {
     if (session.client && session.client !== client) {
-      error(session.client, 'Your squad is open in another tab.');
+      send(session.client, { t: 'qTransferred', instance: session.id });
       session.client.questSession = null;
     }
     session.client = client;
@@ -80,8 +123,10 @@ export function createQuest({ send, cleanVessel, accountName = () => '', campSto
     snapshot(session, [], true);
   }
 
-  function remove(session, now) {
+  function remove(session, now, parked = false) {
     pushRewards(session, now);
+    if (parked) save(session);
+    else if (journal.get(session.key)?.questRun) journal.set(session.key, { ...journal.get(session.key), questRun: null });
     world.removeSquad(session.key);
     sessions.delete(session.key);
     if (session.client) session.client.questSession = null;
@@ -90,7 +135,7 @@ export function createQuest({ send, cleanVessel, accountName = () => '', campSto
   function advance(now = clock()) {
     elapsed += Math.max(0, now - last);
     last = now;
-    for (const session of sessions.values()) if (session.deadline !== null && now >= session.deadline) remove(session, now);
+    for (const session of sessions.values()) if (session.deadline !== null && now >= session.deadline) remove(session, now, true);
     if (now >= nextPrune) {
       nextPrune = now + 30_000;
       for (const [key, batches] of receipts) {
@@ -129,11 +174,20 @@ export function createQuest({ send, cleanVessel, accountName = () => '', campSto
       const key = client.questKey || clientKey(client, msg.key);
       if (!key) { error(client, 'Quest could not identify this connection.'); return; }
       client.questKey = key;
-      const session = sessions.get(key);
-      send(client, { t: 'qWelcome', seed, camps: [...(client.maxed ? openCamps(client) : session?.squad.camps ?? openCamps(client))] });
-      if (msg.resume && session && (!msg.instance || msg.instance === session.id)) connect(client, session);
-      else if (msg.instance) send(client, { t: 'qExit' });
-      pending(client);
+      if (!observers.has(key)) observers.set(key, new Set());
+      observers.get(key).add(client);
+      const saved = journal.get(key);
+      const session = sessions.get(key) ?? (msg.resume && !blocked(client, 'quest', false) ? restore(key, client, saved, clock()) : null);
+      send(client, {
+        t: 'qWelcome', seed,
+        camps: [...(client.maxed ? openCamps(client) : session?.squad.camps ?? openCamps(client, saved))],
+        stones: [...(session?.squad.stones ?? questStoneAttunements(saved?.questStones))],
+        instance: session?.id ?? journal.get(key)?.questRun?.id,
+      });
+      if (msg.resume && session && session.client !== client &&
+          (!session.client?.ws.open || msg.instance === session.id) && !blocked(client, 'quest', false)) connect(client, session);
+      else if (msg.instance && !session && !journal.get(key)?.questRun) send(client, { t: 'qExit' });
+      if (!session || session.client === client) pending(client);
       return;
     }
 
@@ -145,27 +199,28 @@ export function createQuest({ send, cleanVessel, accountName = () => '', campSto
       const remaining = batches.filter(({ batch }) => batch.id !== msg.id);
       if (remaining.length) receipts.set(client.questKey, remaining);
       else receipts.delete(client.questKey);
+      const saved = journal.get(client.questKey);
+      if (saved?.questRun?.rewards?.some(({ id }) => id === msg.id)) {
+        journal.set(client.questKey, { ...saved, questRun: { ...saved.questRun, rewards: saved.questRun.rewards.filter(({ id }) => id !== msg.id) } });
+      }
       return;
     }
     if (msg.t === 'qEnter') {
-      const existing = sessions.get(client.questKey);
-      if (existing) { connect(client, existing); return; }
-      if (!Array.isArray(msg.vessels) || msg.vessels.length < 1 || msg.vessels.length > QUEST_SQUAD_LIMIT) {
-        error(client, 'Pick between one and five Draft vessels.'); return;
-      }
-      const vessels = msg.vessels.map(cleanVessel);
-      if (vessels.some((v) => !v?.botId) || new Set(vessels.map((v) => v.botId)).size !== vessels.length) {
-        error(client, 'Every squad member must be a different Draft vessel.'); return;
-      }
-      const unlocked = [...openCamps(client)];
+      if (blocked(client, 'quest')) return;
+      const saved = journal.get(client.questKey);
+      const existing = sessions.get(client.questKey) ?? restore(client.questKey, client, saved, clock());
+      if (existing) { connect(client, existing); pending(client); return; }
+      const vessels = squadVessels(msg.vessels, cleanVessel);
+      if (!vessels) { error(client, 'Pick between one and five different Draft vessels.'); return; }
+      const unlocked = [...openCamps(client, saved)];
       const start = msg.camp ?? QUEST_START_CAMP.id;
       if (!unlocked.includes(start)) { error(client, 'Travel to that camp in Quest to unlock it.'); return; }
       const display = (client.account && accountName(client.account)) || 'Guest';
-      const squad = world.addSquad(client.questKey, vessels, display, { unlocked, start });
+      const squad = world.addSquad(client.questKey, vessels, display, { unlocked, attuned: saved?.questStones, start });
       if (!squad) { error(client, 'This squad could not enter Tidelands.'); return; }
-      const joined = { id: randomUUID(), key: client.questKey, squad, phase: nextPhase++ % SNAP_EVERY, client: null, deadline: null, known: new Set(), sent: 0, spoke: -Infinity };
-      sessions.set(client.questKey, joined);
+      const joined = newSession(client.questKey, squad);
       connect(client, joined);
+      for (const other of observers.get(joined.key)) if (other !== client) send(other, { t: 'qRun', instance: joined.id });
       return;
     }
 
@@ -173,11 +228,18 @@ export function createQuest({ send, cleanVessel, accountName = () => '', campSto
     if (msg.t === 'qMove') world.input(session.key, msg.seq, msg.x, msg.y);
     else if (msg.t === 'qStance') {
       if (!world.setStance(session.key, msg.hostile) && !msg.hostile && session.squad.hostile) send(client, { t: 'qNote', text: 'Your squad is still in a feud. Blades stay raised a little longer.' });
-    } else if (msg.t === 'qRefit') {
-      const vessel = cleanVessel(msg.vessel);
-      if (!vessel?.botId || !world.refit(session.key, vessel)) { send(client, { t: 'qNote', text: 'Loadouts can only be changed inside a camp.' }); return; }
-      session.known.clear();
-      send(client, { t: 'qRefit', botId: vessel.botId, study: vessel.study });
+    } else if (msg.t === 'qSquad') {
+      const { squad } = session;
+      if (!world.canChangeSquad(squad)) { error(client, 'Return to a camp to change your squad.'); return; }
+      const current = new Map(squad.members.map(({ spec }) => [spec.botId, spec]));
+      const vessels = squadVessels(msg.vessels, (pick) => typeof pick === 'string' ? current.get(pick) : cleanVessel(pick));
+      if (!vessels) { error(client, 'Pick between one and five different Draft vessels.'); return; }
+      pushRewards(session, clock());
+      world.changeSquad(squad, vessels);
+      save(session);
+      snapshot(session, [], false, true);
+    } else if (msg.t === 'qCard') {
+      if (!world.setCommand(session.squad, msg.botId, msg.card, msg.x, msg.y)) send(client, { t: 'qNote', text: 'Choose a standing bot and a card it can use. Ground marks must stay near your squad.' });
     } else if (msg.t === 'qChat') {
       const text = cleanChat(msg.text), now = clock();
       if (!text || now - session.spoke < CHAT_GAP_MS) return;
@@ -187,17 +249,22 @@ export function createQuest({ send, cleanVessel, accountName = () => '', campSto
     }
     else if (msg.t === 'qLeave') {
       remove(session, clock());
-      send(client, { t: 'qExit' });
+      for (const other of observers.get(session.key)) send(other, { t: 'qExit' });
     }
   }
 
   function onClose(client) {
+    const watching = observers.get(client.questKey);
+    watching?.delete(client);
+    if (!watching?.size) observers.delete(client.questKey);
     const session = client.questSession;
     if (!session || session.client !== client) return;
     session.client = null;
+    client.questSession = null;
     session.deadline = clock() + REJOIN_MS;
     session.squad.lastInput = -1000;
     pushRewards(session, clock());
+    save(session);
   }
 
   function renameAccount(account, username) {
@@ -205,5 +272,9 @@ export function createQuest({ send, cleanVessel, accountName = () => '', campSto
     if (session) session.squad.display = username;
   }
 
-  return { onMessage, onClose, renameAccount, advance, world };
+  function saveRuns() {
+    for (const session of sessions.values()) { pushRewards(session, clock()); save(session); }
+  }
+
+  return { onMessage, onClose, renameAccount, advance, hasRun, saveRuns, world };
 }

@@ -41,7 +41,7 @@ export class DelveScreen {
     this.run = null;
     this.mode = null;
     this.combatRoster = new CombatRoster();
-    $('#dv-leave').addEventListener('click', () => { location.hash = '#draft'; });
+    $('#dv-leave').addEventListener('click', () => { this.endRunView(); });
     const cv = $('#dv-canvas');
     cv.addEventListener('pointermove', (e) => this.onPointer(e));
     cv.addEventListener('pointerleave', () => { this.pointer = null; this.arena.opts.ghostMark = null; });
@@ -119,6 +119,8 @@ export class DelveScreen {
 
   // ---------------------------------------------------------------- lobby
 
+  get combatActive() { return this.run ? !this.result : !!this.onlineActivity; }
+
   enter() {
     this.connect();
     this.arena.resize();
@@ -175,7 +177,8 @@ export class DelveScreen {
     const core = $('#dv-go');
     $('#dv-seal').dataset.state = this.search ? 'searching' : 'idle';
     const locked = (!this.party || this.party.leader) && !this.unlocked(D);
-    core.disabled = this.search?.phase === 'cancelling' || (!this.search && !this.party?.ready && locked);
+    const blocked = this.app.combatBlock('delve');
+    core.disabled = this.search?.phase === 'cancelling' || (!this.search && !this.party?.ready && (locked || !!blocked));
     if (this.party) core.setAttribute('aria-pressed', String(this.party.ready));
     else core.removeAttribute('aria-pressed');
     $('#dv-go-big').textContent = this.search ? 'Cancel' : this.party ? 'Ready' : online ? 'Find party' : 'Descend';
@@ -184,7 +187,8 @@ export class DelveScreen {
     this.paintSearchTimer();
     $('#dv-code').textContent = this.party?.code ? `Code ${this.party.code}` : '';
     const line = $('#dv-line');
-    if (this.search?.phase === 'cancelling') line.textContent = 'Cancelling the search…';
+    if (blocked && !this.search && !this.party?.ready) line.textContent = blocked;
+    else if (this.search?.phase === 'cancelling') line.textContent = 'Cancelling the search…';
     else if (this.search?.phase === 'matched') line.textContent = `${players.length} players matched for ${D.name}. Waiting for more players to join.`;
     else if (this.search?.phase === 'searching') line.textContent = `Searching for players in ${D.name}. A solo delve starts if nobody joins in time.`;
     else if (this.search) line.textContent = 'Connecting to Delve…';
@@ -314,8 +318,9 @@ export class DelveScreen {
   }
 
   sendInvite(msg) {
+    if (this.app.combatBlock('delve', true)) return;
     this.withServer(() => {
-      if (this.app.active !== 'delve' || this.run || this.party || this.lobbyMode !== 'solo') return;
+      if (this.app.active !== 'delve' || this.run || this.party || this.lobbyMode !== 'solo' || this.app.combatBlock('delve', true)) return;
       this.hello();
       this.sendBots();
       this.send(msg);
@@ -343,6 +348,7 @@ export class DelveScreen {
     this.updateSearch(search);
     this.withServer(() => {
       if (this.search !== search) return;
+      if (this.app.combatBlock('delve', true)) { this.updateSearch(null); return; }
       search.phase = 'searching';
       this.hello();
       this.send({ t: 'dqJoin', dungeon, bots: this.botVessels() });
@@ -404,6 +410,7 @@ export class DelveScreen {
   descend() {
     if (this.run) return;
     if (this.search) { this.cancelSearch(); return; }
+    if (!this.party?.ready && this.app.combatBlock('delve', true)) return;
     const D = DUNGEON_BY_ID[this.party?.dungeon || this.prefs.dungeon];
     if ((!this.party || this.party.leader) && !this.party?.ready && !this.unlocked(D)) { toast(`${D.name} opens at level ${D.level}.`); return; }
     if (this.party) this.send({ t: 'dpReady', ready: !this.party.ready, revision: this.party.revision });
@@ -412,6 +419,7 @@ export class DelveScreen {
   }
 
   startLocal(dungeonId) {
+    if (this.app.combatBlock('delve', true)) return;
     const s = this.c;
     const me = { ...vesselForFight(s), owner: this.app.username, params: s.mind.params.slice() };
     const bots = this.botSlots().map((slot) => ({ ...vesselForFight(slot), owner: this.app.username, params: slot.mind.params.slice(), bot: true }));
@@ -465,6 +473,11 @@ export class DelveScreen {
   }
 
   startOnline(m) {
+    if (!m.completed && this.app.combatBlock('delve', true)) {
+      this.updateSearch(null);
+      this.send({ t: 'dleave', activity: m.activity });
+      return;
+    }
     if (m.resumed && this.mode === 'local') return;
     if (m.completed && this.result && this.onlineActivity?.id === m.activity) return;
     this.search = null;
@@ -498,6 +511,7 @@ export class DelveScreen {
 
   beginRunView() {
     this.result = null;
+    this.app.refreshCombat();
     this.resultShown = false;
     this.combatLearned = false;
     this.lastXp = 0;
@@ -576,6 +590,7 @@ export class DelveScreen {
   finishRun(result, lessons, delay) {
     const run = this.run;
     this.result = result;
+    this.app.refreshCombat();
     const award = () => ({
       learned: this.app.learnCombat(this.combatContext, lessons),
       xp: this.app.gainXp(result.xp || 0, 'delve'),
@@ -982,6 +997,7 @@ export class DelveScreen {
     $('#dv-run .dv-mod-flight')?.remove();
     this.renderLobby();
     this.app.checkpoint('delve', true);
+    this.app.refreshCombat();
   }
 
   // ---------------------------------------------------------------- frame

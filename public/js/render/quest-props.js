@@ -22,6 +22,8 @@ const SPEC = {
   crate: [47, 69], barrel: [37, 73], shelter: [84, 128], cart: [68, 100],
   rack: [54, 91], wreck: [72, 84], lantern: [35, 119], banner: [47, 147],
   fire: [42, 41], shrub: [49, 70], reed: [42, 71], fungi: [37, 43],
+  saltbush: [54, 55], heather: [54, 62], copperTree: [118, 222], pine: [91, 212],
+  cairn: [45, 121], hay: [52, 70], trough: [58, 42], hive: [34, 82], kiln: [58, 104], winch: [54, 102],
 };
 
 function shadow(ctx, w, d) {
@@ -60,7 +62,7 @@ function rock(ctx, v, rng) {
   if (v === 3 || v === 8) flat(ctx, poly([[12, 2], [23, -12], [38, -8], [34, 7], [19, 9]]), '#918776', S, 1.1);
 }
 
-function tree(ctx, v, rng) {
+function tree(ctx, v, rng, colors = LEAF) {
   const top = PROFILE.tree[v];
   const widths = [51, 59, 67, 64, 47, 76, 72, 56, 58, 68];
   const width = widths[v];
@@ -75,7 +77,7 @@ function tree(ctx, v, rng) {
       [lean + side * width * 0.80, -top * 0.63]], 15, 4), wood, S);
   }
   woodGrain(ctx, -9, 1, 19, top * 0.51, v);
-  const col = LEAF[v % 5];
+  const col = colors[v % 5];
   const crown = (cx, cy, r, h) => {
     const p = Array.from({ length: 13 }, (_, i) => {
       const a = (i / 13) * TAU, k = rng.range(0.79, 1.12);
@@ -352,13 +354,13 @@ function fire(ctx, v, rng) {
   if (v % 3 === 1) lines(ctx, [[-21,0,-15,-23,16,-23,22,1]], '#514142', 2.5, S);
 }
 
-function shrub(ctx, v, rng) {
-  const col = LEAF[v % 5], n = 4 + (v % 5);
+function shrub(ctx, v, rng, colors = LEAF) {
+  const col = colors[v % 5], n = 4 + (v % 5);
   shadow(ctx, 24, 7);
   for (let i = 0; i < n; i++) {
     const x = i / (n - 1) * 51 - 26, h = rng.range(12, 37) + (v % 2) * 7;
     const stem = blob([[x * 0.36,2],[x - 7,-h * 0.49],[x - 4,-h * 0.89],[x + 2,-h],[x + 11,-h * 0.55],[x + 8, -h * 0.26]], 0.53);
-    cel(ctx, stem, i % 3 ? col : LEAF[(v + 2) % 5], S, 2.5, 1.0);
+    cel(ctx, stem, i % 3 ? col : colors[(v + 2) % 5], S, 2.5, 1.0);
     lines(ctx, [[x * 0.54, 1, x + 3, -h * 0.65, x + 2, -h + 3]], '#9da37986', 1.12, S);
     if ((v % 3 === 1 || v % 3 === 2) && i % 2 === 0) {
       flat(ctx, ell(x + 1, -h * 0.69, 3, 2.4), v % 3 === 1 ? '#c7a969' : '#9f665f', S, 0.9);
@@ -390,7 +392,120 @@ function fungi(ctx, v, rng) {
   }
 }
 
-const DRAW = { rock, tree, log, column, crate, barrel, shelter, cart, rack, wreck, lantern, banner, fire, shrub, reed, fungi };
+function pine(ctx, v, rng) {
+  const height = PROFILE.tree[v] + 21, lean = (v % 5 - 2) * 6;
+  shadow(ctx, 49, 13);
+  cel(ctx, poly([[-14, 5], [-7, -58], [lean - 4, -height + 10], [lean + 5, -height + 10], [10, -53], [17, 3]]), TIMBER[v % 5], S);
+  const colors = ['#41685b', '#4d6a5f', '#527362', '#577261', '#45635b'];
+  for (let i = 3; i >= 0; i--) {
+    const y = -height * (0.25 + i * 0.16), cx = lean * i / 4;
+    const w = 45 + (3 - i) * 4 + rng.range(-5, 7) - i * 7;
+    const tier = poly([[cx - w, y + 7], [cx - w * 0.69, y - 10], [cx - w * 0.37, y - 18],
+      [cx + 2, y - height * 0.30], [cx + w * 0.45, y - 11], [cx + w, y + 5],
+      [cx + w * 0.48, y + 2], [cx + 7, y + 14], [cx - w * 0.28, y + 8]]);
+    cel(ctx, tier, colors[(v + i) % colors.length], S, 6, 3);
+    lines(ctx, [[cx - w * 0.6, y, cx - w * 0.25, y - 8, cx, y - 17],
+      [cx + 9, y - 9, cx + w * 0.54, y - 2]], i % 2 ? '#a8ae8c91' : '#a4bbaf55', 1.4, S);
+  }
+}
+
+function cairn(ctx, v, rng) {
+  shadow(ctx, 28, 11);
+  const count = 3 + v % 4;
+  let base = 4;
+  for (let i = 0; i < count; i++) {
+    const w = 30 - i * 3 + rng.range(-4, 3), h = 13 + rng.range(-3, 5);
+    const x = rng.range(-5, 5);
+    cel(ctx, poly([[x - w, base - 2], [x - w + 5, base - h + 4], [x - w * 0.29, base - h],
+      [x + w * 0.79, base - h + 1], [x + w, base - 4], [x + w * 0.59, base + 2]]), STONE[(v + i) % 5], S, 4, 2);
+    lines(ctx, [[x - w * 0.54, base - 3, x + 4, base - 2, x + w * 0.6, base - 5]], '#a7a586b5', 1.05, S);
+    base -= h - 2;
+  }
+  if (v % 2) rune(ctx, 0, base + 12, 4, '#d8c38c', v, S);
+}
+
+function hay(ctx, v, rng) {
+  shadow(ctx, 35, 10);
+  const w = 30 + v % 5 * 2, h = 27 + v % 4 * 4, lean = v % 2 ? -4 : 5;
+  const stack = blob([[-w, 4], [-w + 3, -h * 0.61], [lean - 13, -h], [lean + 10, -h - 6],
+    [w - 7, -h * 0.74], [w, 3], [w * 0.4, 9], [-w * 0.5, 8]]);
+  const colors = ['#a58c54', '#ad915c', '#9b8556', '#b19357', '#9a794d'];
+  cel(ctx, stack, colors[v % 5], S, 5, 2);
+  inside(ctx, stack, () => {
+    for (let i = 0; i < 25; i++) {
+      const x = rng.range(-w - 5, w + 5), y = rng.range(-h - 4, 9);
+      lines(ctx, [[x - 3, y + 1, x + 12, y - 3]], rng.pick(['#dbc18592', '#725c3fb8']), 1.05, S);
+    }
+    for (const x of [-12, 15]) lines(ctx, [[x, 10, x - 8, -4, x + 2, -h + 2, x + 5, -h - 6]], '#56483a', 2.4, S);
+  });
+}
+
+function trough(ctx, v, rng) {
+  shadow(ctx, 46, 9);
+  const w = 36 + v % 4 * 3;
+  for (const x of [-w + 5, w - 5]) brick(ctx, x, 7, 10, 16, TIMBER[v % 5]);
+  cel(ctx, poly([[-w, -15], [-w + 6, 0], [w - 5, 0], [w, -15], [w - 8, -26], [-w + 8, -26]]),
+    TIMBER[v % 5], S, 4, 2);
+  flat(ctx, blob([[-w + 5, -15], [-w + 12, -22], [w - 12, -22], [w - 5, -15], [w - 9, -11], [-w + 8, -11]]),
+    v % 3 ? '#628982' : '#777151', S, 1.2);
+  for (let i = 0; i < 5; i++) {
+    const x = rng.range(-w + 11, w - 21);
+    lines(ctx, [[x, -15 - i, x + 9, -15 - i]], i % 2 ? '#b6c2a0' : '#435c57', 1.1, S);
+  }
+}
+
+function hive(ctx, v) {
+  const h = 32 + v % 5 * 5, w = 16 + v % 4 * 2;
+  shadow(ctx, 21, 8);
+  for (const x of [-13, 13]) brick(ctx, x, 5, 7, 17, TIMBER[v % 5]);
+  for (let i = 0; i < 4; i++) {
+    const span = w * (1 - Math.abs(i - 1.35) * 0.13), y = -i * h / 4;
+    cel(ctx, blob([[-span, y - 4], [-span + 4, y - 12], [span - 3, y - 11], [span, y - 5], [span - 6, y + 1], [-span + 4, y + 2]]),
+      ['#a57748', '#ac8558', '#b49665', '#bd995f'][(i + v) % 4], S);
+  }
+  flat(ctx, ell(v % 2 ? 5 : -4, -7, 4, 2.2), '#342d27', S);
+  if (v % 3 === 0) cel(ctx, poly([[-w - 5, -h + 4], [-4, -h - 9], [w + 4, -h + 4], [w - 7, -h + 10]]), CLOTH[v % 5], S);
+}
+
+function kiln(ctx, v) {
+  shadow(ctx, 42, 16);
+  const h = 55 + v % 5 * 5, w = 31 + v % 4 * 3, chimney = (v % 3 - 1) * 12;
+  const dome = blob([[-w - 1, 4], [-w, -h * 0.55], [-17, -h + 7], [0, -h], [18, -h + 7], [w, -h * 0.56], [w + 2, 1], [13, 9]]);
+  cel(ctx, dome, ['#876957', '#9b795d', '#8e725f', '#a47d62', '#86766b'][v % 5], S, 6, 2.5);
+  inside(ctx, dome, () => {
+    for (let i = 1; i < 5; i++) {
+      const y = 2 - i * h * 0.19;
+      lines(ctx, [[-w, y, -w * 0.42, y - 6, w * 0.42, y - 8, w, y],
+        [Math.sin(v + i) * 16, y - 4, Math.sin(v + i) * 16, y + 7]], '#55463f9b', 1.4, S);
+    }
+  });
+  brick(ctx, chimney, -h + 17, 15, 28, STONE[v % 5]);
+  flat(ctx, blob([[-13, 4], [-13, -15], [-6, -27], [5, -28], [14, -17], [15, 4]]), '#332b2b', S);
+  lines(ctx, [[-8, 0, -4, -5, 0, -4, 4, -9, 11, 0]], '#d99659', 2, S);
+}
+
+function winch(ctx, v) {
+  shadow(ctx, 36, 10);
+  const h = 37 + v % 5 * 5, w = 31 + v % 3 * 4;
+  for (const x of [-w, w]) brick(ctx, x, 7, 13, h + 14, TIMBER[v % 5]);
+  cel(ctx, poly([[-w, -h + 5], [w, -h - 2], [w, -h + 15], [-w, -h + 18]]), '#987855', S);
+  const wheel = 12 + v % 4 * 2;
+  flat(ctx, ell(w - 9, -h + 12, wheel, wheel), '#4f4a48', S);
+  for (let i = 0; i < 6; i++) {
+    const a = i * TAU / 6 + v;
+    lines(ctx, [[w - 9, -h + 12, w - 9 + Math.cos(a) * wheel * 0.85, -h + 12 + Math.sin(a) * wheel * 0.85]], '#b39971', 2, S);
+  }
+  for (let i = 0; i < 6; i++) lines(ctx, [[-10 + i * 3, -h + 9, -9 + i * 3, -h + 20]], '#ccb47a', 1.43, S);
+  lines(ctx, [[7, -h + 20, 7, -8, 1, -3]], '#b9a17a', 1.8, S);
+}
+
+const DRAW = {
+  rock, tree, log, column, crate, barrel, shelter, cart, rack, wreck, lantern, banner, fire, shrub, reed, fungi,
+  pine, cairn, hay, trough, hive, kiln, winch,
+  copperTree: (ctx, v, rng) => tree(ctx, v, rng, ['#926247', '#aa734e', '#9d8249', '#846344', '#b08055']),
+  saltbush: (ctx, v, rng) => shrub(ctx, v, rng, ['#698579', '#879481', '#7f958e', '#a09e89', '#6f877c']),
+  heather: (ctx, v, rng) => shrub(ctx, v, rng, ['#787060', '#856e71', '#746177', '#9b797b', '#766b65']),
+};
 
 export function createQuestPropCache(density) {
   const images = new Map();
@@ -432,7 +547,16 @@ export function drawQuestPropLife(ctx, kind, v, time, phase) {
       ctx.fillStyle = alpha(i % 2 === 0 ? '#bbb2a0' : '#f0b36c', (1 - p) * (i % 2 === 0 ? 0.23 : 0.86));
       ctx.fill(ell(x, -28 - p * 103, 1.1 + p * (i % 2 ? 1.1 : 8), 1.2 + p * (i % 2 ? 1 : 5)));
     }
-  } else if ((kind === 'shrub' || kind === 'reed' || kind === 'fungi') && v % 4 === 0) {
+  } else if (kind === 'kiln' || kind === 'hive') {
+    const smoke = kind === 'kiln';
+    for (let i = 0; i < 4; i++) {
+      const k = (time * 0.32 + i * 0.24 + phase) % 1;
+      const x = smoke ? (v % 3 - 1) * 12 + k * 32 : Math.sin(k * TAU * 2) * (28 + i * 3);
+      const y = smoke ? -58 - v % 5 * 5 - k * 37 : -29 + Math.cos(k * TAU * 3) * 15;
+      ctx.fillStyle = alpha(smoke ? '#bba99b' : '#efd684', (1 - k) * (smoke ? 0.21 : 0.8));
+      ctx.fill(ell(x, y, smoke ? 3 + k * 11 : 2.1, smoke ? 3 + k * 7 : 1.25));
+    }
+  } else if (['shrub', 'reed', 'fungi', 'heather', 'saltbush'].includes(kind) && v % 4 === 0) {
     for (let i = 0; i < 3; i++) {
       const a = time * 0.7 + 7 * i + phase;
       ctx.fillStyle = alpha('#e5db9d', Math.max(0.05, Math.sin(a * 2 + i)) * 0.82);

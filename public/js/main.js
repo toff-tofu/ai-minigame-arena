@@ -45,13 +45,35 @@ if (account?.maxed && state.progress.xp < levelXp(MAX_LEVEL)) {
   }
 }
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const activities = account ? await openActivityStore(account.account, ['fight', 'delve']) : null;
+const combatModes = ['quest', 'fight', 'delve'];
+const activities = await openActivityStore(account?.account ?? null, account ? combatModes : ['quest']);
+const modeName = (mode) => mode[0].toUpperCase() + mode.slice(1);
 let awardingBattle = false;
 
 const app = {
   state,
   active: null,
   toast,
+  combatBlock(mode, announce = false) {
+    const active = combatModes.find((name) => name !== mode && screens[name]?.combatActive);
+    const text = active ? `Leave ${modeName(active)} before starting ${modeName(mode)}.` : '';
+    if (text && announce) toast(text);
+    return text;
+  },
+  refreshCombat() {
+    const active = combatModes.find((name) => screens[name]?.combatActive);
+    const banner = $('#activity-banner');
+    banner.hidden = !active || active === app.active;
+    if (!banner.hidden) {
+      $('#activity-banner-text').textContent = `${modeName(active)} in progress.`;
+      const link = $('#activity-banner-link');
+      link.href = `#${active}`;
+      link.textContent = `Return to ${modeName(active)}`;
+    }
+    if (app.active === 'quest' && !screens.quest.alive) screens.quest.paintLobby();
+    if (app.active === 'fight' && !screens.fight.match) screens.fight.paintGate();
+    if (app.active === 'delve' && !screens.delve.run) screens.delve.renderCoven();
+  },
   save(soon = false) { if (!awardingBattle) saveState(state, soon); },
   checkpoint(name = app.active, clear = false) {
     const screen = screens[name];
@@ -59,7 +81,7 @@ const app = {
     try {
       const data = screen.captureActivity();
       if (name === 'train') saveActivity(account?.account ?? null, name, data);
-      else if (data || clear) activities?.save(name, data);
+      else if (data || clear) activities.save(name, data);
     }
     catch (err) { console.warn('Could not capture the current activity.', err); }
   },
@@ -175,7 +197,7 @@ if (account) {
   screens.fight = new FightScreen(app);
   screens.delve = new DelveScreen(app);
   bindAutoCards(app, screens.fight, screens.delve);
-  progress.connect(() => app.save(), () => app.active === 'draft' && !screens.delve.run && !screens.fight.match, () => {
+  progress.connect(() => app.save(), () => app.active === 'draft' && !screens.quest.combatActive && !screens.delve.run && !screens.fight.match, () => {
     if (!applyLevel40()) return;
     app.refreshChip();
     screens.draft.build();
@@ -217,6 +239,7 @@ function route() {
     else a.removeAttribute('aria-current');
   }
   screens[next].enter?.();
+  app.refreshCombat();
   if (next === 'train' && !openedTraining) {
     openedTraining = true;
     const saved = loadActivity(account?.account ?? null, 'train');
@@ -256,7 +279,7 @@ document.getElementById('google-signin').addEventListener('click', () => app.sav
 function saveBeforeLeaving() {
   app.save();
   app.checkpoint();
-  for (const name of ['fight', 'delve']) if (name !== app.active) app.checkpoint(name);
+  for (const name of combatModes) if (name !== app.active) app.checkpoint(name);
 }
 window.addEventListener('pagehide', saveBeforeLeaving);
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveBeforeLeaving(); });
@@ -266,16 +289,25 @@ setInterval(() => {
   if (app.active === 'train') app.checkpoint('train');
 }, 5000);
 
-const returning = activities?.entries.find(([, saved]) => saved.data.id);
+const returning = activities.entries.find(([, saved]) => saved.data.id || saved.data.instance);
 if (!location.hash && returning) history.replaceState(history.state, '', `#${returning[0]}`);
 route();
-for (const [name, saved] of activities?.entries ?? []) {
+for (const [name, saved] of activities.entries) {
+  const { battle, dismissed } = saved.data;
+  if (battle && !battle.state.result && app.combatBlock(name)) {
+    // Older saves can contain two simultaneous solo runs. Resume the latest one.
+    activities.save(name, dismissed ? { dismissed } : null);
+    screens[name].dismissedActivity = dismissed;
+    continue;
+  }
   try { screens[name].restoreActivity(saved.data); }
   catch (err) {
     console.warn('Could not resume the saved activity.', err);
     activities.save(name, null);
   }
 }
+app.refreshCombat();
+screens.quest.connect();
 // Handy for poking at the game from the browser console.
 globalThis.skirry = { app, screens };
 

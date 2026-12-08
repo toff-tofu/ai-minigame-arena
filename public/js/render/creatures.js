@@ -5,10 +5,15 @@
 
 import { MONSTER_ART } from './monsters.js';
 import { BOSS_ART } from './bosses.js';
+import { drawQuestCreature } from './quest-creatures.js';
+import { drawQuestWildlife } from './quest-wildlife.js';
 import { style, cel, ell, lines, dark, alpha, INK, glow } from './inkkit.js';
 import { ALL } from '../sim/bestiary.js';
 
-export function creatureArt(type) { return MONSTER_ART[type] || BOSS_ART[type]; }
+export function creatureArt(type) {
+  const art = ALL[type]?.art;
+  return MONSTER_ART[type] || BOSS_ART[type] || (art && (art.wildlife ? drawQuestWildlife : drawQuestCreature));
+}
 
 const SIZE = (def) => (def.boss ? 1.8 : 1);
 
@@ -42,7 +47,7 @@ export function drawCreature(ctx, type, pose, ol = 1.6) {
   }
   if (pose.z) ctx.translate(0, -pose.z);
   ctx.scale(pose.facing || 1, 1);
-  art(ctx, pose, S);
+  art(ctx, pose, S, def.art);
   ctx.restore();
 }
 

@@ -18,6 +18,10 @@
 // a half of a heart, and two or three good combos fell most of them. Bosses
 // hit for a heart or more and change pattern as they weaken.
 
+import { QUEST_ENCOUNTERS, questCreatureType } from './quest-encounters.js';
+import { QUEST_FRONTIER_EXPANSION } from './quest-expansion.js';
+import { QUEST_COAST_WILDLIFE, QUEST_WILDLIFE } from './quest-wildlife.js';
+
 // ---------------------------------------------------------------- dungeons
 
 export const DUNGEONS = [
@@ -507,9 +511,182 @@ const COAST_CREATURES = {
     ],
   },
 };
-export const ALL = { ...MONSTERS, ...BOSSES, ...COAST_CREATURES };
+const QUEST_ATTACKS = { bite, charge, leap, bolt, lob, nova, spiral, slam, wave, spikes, rain, beam, zone, burrow, cone, lance, tongue, spin };
+const QUEST_IMPACTS = {
+  cask: 'dust', vent: 'fire', shell: 'spike', leaf: 'thorn', honey: 'spore', fern: 'thorn',
+  lichen: 'sound', shale: 'spike', iron: 'dust', wool: 'sound', heather: 'rune', grain: 'dust',
+  ice: 'ice', pine: 'fire', bark: 'thorn', frostwater: 'ice', eddy: 'water', rope: 'reed',
+  ochre: 'dust', fruit: 'spore', straw: 'dust', lantern: 'fire', mirror: 'water', glass: 'icicle',
+};
+const QUEST_SHOTS = {
+  cask: 'arrow', vent: 'ember', shell: 'bubble', leaf: 'feather', honey: 'ember', fern: 'spore',
+  lichen: 'skull', shale: 'shard', iron: 'arrow', wool: 'orb', heather: 'feather', grain: 'arrow',
+  ice: 'shard', pine: 'magma', bark: 'spore', frostwater: 'snow', eddy: 'bubble', rope: 'arrow',
+  ochre: 'ember', fruit: 'spore', straw: 'arrow', lantern: 'ember', mirror: 'bubble', glass: 'shard',
+};
+const missiles = new Set(['bolt', 'lob', 'nova', 'spiral']);
+
+function frontierAttacks(creature, motif, boss, lair) {
+  return creature.attacks.map(([kind, name], index) => {
+    const id = name.toLowerCase().replace(/[^a-z]+/g, '-');
+    const look = missiles.has(kind) ? QUEST_SHOTS[motif] : QUEST_IMPACTS[motif];
+    const options = { id, name, look };
+    if (kind === 'charge') Object.assign(options, { range: boss ? [55, 455] : [78, 315], dist: boss ? 375 : 290, wallStun: 0.65 });
+    if (kind === 'bolt') Object.assign(options, { count: index === 0 ? 3 : 2, speed: 335, range: [72, 465], tell: 380 });
+    if (kind === 'lance') Object.assign(options, { range: [0, 380], len: boss ? 400 : 320 });
+    if (kind === 'cone') Object.assign(options, { reach: boss ? 295 : 220, range: [0, boss ? 295 : 240] });
+    if (kind === 'wave' && boss) Object.assign(options, { repeat: lair ? 2 : 1, gap: 0.58, maxR: 340 });
+    if (kind === 'rain') Object.assign(options, { count: boss ? 5 : 2, scatter: boss ? 110 : 64 });
+    if (kind === 'beam') Object.assign(options, { arms: name.startsWith('Twin') || name.startsWith('Crossed') ? 2 : 1, len: boss ? 490 : 290 });
+    if (kind === 'spikes' && boss) Object.assign(options, { dirs: 3, fan: 0.4, n: 7 });
+    if (kind === 'nova' && boss) Object.assign(options, { count: 12, waves: lair ? 2 : 1 });
+    if (kind === 'lob' && boss) Object.assign(options, { count: 3, scatter: 94 });
+    if (kind === 'slam' && boss) Object.assign(options, { r: 108, range: [0, 146], at: 30 });
+    if (kind === 'zone') Object.assign(options, { look: motif === 'ice' || motif === 'frostwater' ? 'ice' : motif === 'vent' || motif === 'lantern' ? 'fire' : 'web',
+      r: boss ? 103 : 63, life: boss ? 4.7 : 3.2 });
+    if (kind === 'tongue') Object.assign(options, { range: [58, 365], len: 370, windup: 0.82 });
+    if (kind === 'spin') Object.assign(options, { reach: 95, range: [0, 140], speed: 124, cd: 4.5 });
+    const attack = QUEST_ATTACKS[kind](options);
+    if (boss && attack.dmg) attack.dmg *= 1.4;
+    if (boss && index === 2) attack.weight = 1.5;
+    return attack;
+  });
+}
+
+function frontierCreature(id, { motif, colors }, role, creature, title) {
+  const lairBoss = role.endsWith('lair'), boss = lairBoss || role.endsWith('hold');
+  const expansion = role === 'wild-lair' || role === 'watch-hold';
+  const { name, shape, move } = creature;
+  const ranged = move === 'kite' || move === 'orbit';
+  const heavy = ['golem', 'crab', 'beetle', 'boar'].includes(shape);
+  const attacks = frontierAttacks(creature, motif, boss, lairBoss);
+  const def = {
+    name, biome: 'bog', boss, move, r: boss ? (lairBoss ? 44 : 37) : heavy ? 19 : 15,
+    hp: boss ? (lairBoss ? 595 : 450) : heavy ? 56 : 37,
+    keep: expansion ? wildlifeDistance(move, attacks[0].range) : ranged ? (boss ? 220 : 185) : 58,
+    speed: boss ? (heavy ? 91 : 124) : heavy ? 111 : 151,
+    flies: ['bird', 'moth', 'ray', 'jelly'].includes(shape), blood: colors[1],
+    line: creature.attacks.map(([, label]) => label).join(' · '),
+    art: { shape, motif, colors, role: expansion ? (lairBoss ? 'lair' : 'hold') : role, ...(expansion && { expansion }) },
+    attacks,
+  };
+  if (boss) Object.assign(def, {
+    title, mass: 32, kbMul: 0.07, stunMul: 0.07,
+    phases: [
+      { at: 1, attacks: attacks.slice(0, 2).map(({ id }) => id) },
+      { at: 0.52, attacks: attacks.map(({ id }) => id), pace: lairBoss ? 1.18 : 1.13,
+        ...(lairBoss && { adds: [[questCreatureType(id, 'first'), 2], [questCreatureType(id, 'second'), 2]] }) },
+    ],
+  });
+  return [questCreatureType(id, role), def];
+}
+
+export const FRONTIER_CREATURES = Object.fromEntries(Object.entries(QUEST_ENCOUNTERS).flatMap(([id, area]) => {
+  const { enemies, lair, hold } = area;
+  return [
+    frontierCreature(id, area, 'first', enemies[0]), frontierCreature(id, area, 'second', enemies[1]),
+    frontierCreature(id, area, 'lair', lair.creature, lair.name), frontierCreature(id, area, 'hold', hold.creature, hold.name),
+  ];
+}));
+
+const EXPANSION_CREATURES = Object.fromEntries(Object.entries(QUEST_FRONTIER_EXPANSION).flatMap(([id, { lair, hold }]) => {
+  const area = QUEST_ENCOUNTERS[id];
+  return [
+    frontierCreature(id, area, 'wild-lair', lair.creature, lair.name),
+    frontierCreature(id, area, 'watch-hold', hold.creature, hold.name),
+  ];
+}));
+
+// Field monsters use authored combinations of pulls, movement, delays and area denial.
+// Keep each move's ID stable for snapshots and blink follow-ups.
+const wildlifeMoves = {
+  sidestepSnap: ['Double Snip', 'orbit', bite({ combo: 2, windup: 0.37, lunge: 135, arc: 1.25, reach: 58, dmg: 5, cd: 2.1 })],
+  grapple: ['Dragline', 'orbit', tongue({ range: [65, 260], len: 272, width: 22, dmg: 5, stun: 0.3, cd: 4.2 })],
+  tether: ['Tether Lash', 'kite', tongue({ range: [130, 387], len: 390, width: 18, windup: 0.9, dmg: 6, stun: 0.32, cd: 5 })],
+  skip: ['Skipstone', 'hop', leap({ range: [65, 260], dist: 260, lead: 0.22, r: 37, windup: 0.42, active: 0.31, dmg: 8, cd: 2.8 })],
+  ambush: ['Pounce', 'hop', leap({ range: [100, 345], dist: 345, lead: 0.5, r: 52, windup: 0.68, active: 0.26, dmg: 11 })],
+  vault: ['Vault', 'orbit', leap({ range: [135, 390], r: 73, dist: 390, active: 0.55, windup: 0.56, dmg: 10, cd: 4.1 })],
+  blinkCut: ['Slipside', 'orbit', blink({ behind: 43, range: [125, 390], then: 'blink-rake', windup: 0.5, active: 0.52, cd: 6 })],
+  doublePulse: ['Two Pulses', 'orbit', nova({ count: 6, waves: 2, twist: 0.52, active: 0.74, gap: 0.58, speed: 235, range: [50, 320], dmg: 5, cd: 4.7 })],
+  rollingChime: ['Rolling Chime', 'chase', wave({ repeat: 2, gap: 0.46, speed: 250, width: 19, maxR: 215, range: [0, 220], dmg: 6, cd: 5.2 })],
+  undertow: ['Backwash', 'orbit', wave({ speed: 155, maxR: 300, width: 38, kb: 290, windup: 0.96, dmg: 7, cd: 5.4 })],
+  needleWheel: ['Needle Wheel', 'orbit', spiral({ arms: 2, every: 0.29, spin: 3.5, active: 1.35, speed: 250, life: 1.8, range: [30, 340], dmg: 4, cd: 6 })],
+  crossspray: ['Cross Spray', 'orbit', bolt({ count: 5, spread: 0.26, speed: 268, dmg: 5, cd: 3.6, range: [72, 330] })],
+  lineBurst: ['Stitch Shot', 'kite', bolt({ burst: 3, gap: 0.17, active: 0.4, speed: 430, tell: 390, lead: true, dmg: 5, range: [110, 420], cd: 3.8 })],
+  longShot: ['Pinpoint', 'kite', bolt({ speed: 620, tell: 520, lead: true, windup: 1, range: [150, 525], dmg: 10, cd: 4 })],
+  bankShot: ['Bending Shot', 'kite', bolt({ count: 2, spread: 0.65, turn: 1.55, speed: 215, life: 2.15, dmg: 6, range: [135, 420], cd: 4.2 })],
+  ricochetFan: ['Hooked Fan', 'orbit', bolt({ count: 3, spread: 0.68, turn: 0.78, speed: 300, life: 1.6, dmg: 5, range: [100, 440], cd: 3.9 })],
+  stingingFan: ['Fan Breath', 'kite', cone({ reach: 245, range: [25, 245], arc: 1.38, windup: 0.78, active: 0.78, track: 0.35, tick: 0.24, dmg: 4 })],
+  doubleBeam: ['Crossed Sweep', 'orbit', beam({ arms: 2, len: 275, sweep: 1.3, width: 17, tick: 0.32, active: 0.92, range: [80, 265], dmg: 5, cd: 5.8 })],
+  pendulum: ['Pendulum', 'orbit', lance({ len: 280, width: 32, repeat: 2, windup: 0.81, range: [95, 275], dmg: 8, cd: 5.1 })],
+  fork: ['Forked Thrust', 'chase', spikes({ dirs: 2, fan: 0.63, n: 5, gap: 47, r: 23, step: 0.1, range: [55, 248], dmg: 8, cd: 4.2 })],
+  fault: ['Trip Lines', 'chase', spikes({ dirs: 3, fan: 0.46, n: 4, gap: 62, r: 23, step: 0.16, range: [45, 250], dmg: 7, cd: 5.5 })],
+  furrow: ['Running Furrow', 'chase', spikes({ n: 7, gap: 42, r: 24, step: 0.06, range: [70, 285], dmg: 8 })],
+  sandwake: ['Underfoot', 'wander', burrow({ speed: 230, active: 0.74, r: 48, range: [90, 285], dmg: 9, cd: 4.8 })],
+  mudring: ['Eruption Ring', 'wander', burrow({ speed: 178, active: 0.85, r: 62, nova: { count: 5, speed: 175, dmg: 4, life: 1.4 }, range: [50, 240], dmg: 8, cd: 5.6 })],
+  staggerRain: ['Delayed Fall', 'kite', rain({ count: 4, scatter: 85, r: 42, delay: 0.65, stagger: 0.27, range: [115, 470], dmg: 7, cd: 5.3 })],
+  fallingArc: ['Heavy Lob', 'kite', lob({ count: 2, scatter: 54, flight: 1.02, r: 62, range: [105, 410], dmg: 8, cd: 4.4 })],
+  lobPool: ['Lingering Spill', 'kite', lob({ r: 45, windup: 0.64, flight: 0.8, dmg: 6, cd: 5, pool: { r: 56, life: 2.8, dps: 4, slow: 0.65, look: 'web' } })],
+  sporeTrail: ['Following Haze', 'orbit', zone({ follow: 46, r: 49, life: 3.5, slow: 0.8, dps: 5, cd: 6.8, range: [65, 345] })],
+  boilingPool: ['Pressure Pool', 'chase', zone({ r: 84, life: 2.6, slow: 0.87, dps: 7, range: [0, 235], cd: 6.4 })],
+  guardBreak: ['Weight Drop', 'chase', slam({ r: 74, at: 60, range: [0, 128], windup: 0.94, dmg: 12, kb: 350, cd: 3.7 })],
+  sweepingSpin: ['Walking Wheel', 'chase', spin({ speed: 165, reach: 49, active: 0.98, tick: 0.32, dmg: 5, range: [0, 105], cd: 4.5 })],
+  lungeThrough: ['Hook Turn', 'chase', charge({ repeat: 2, dist: 168, speed: 435, range: [85, 235], dmg: 8, wallStun: 0.75, cd: 4.4 })],
+  trail: ['Bristle Run', 'chase', charge({ thornPath: true, dist: 218, speed: 386, range: [85, 250], dmg: 7, wallStun: 0.65, cd: 5.1 })],
+  emberTrack: ['Ember Run', 'chase', charge({ fire: true, dist: 240, speed: 370, range: [100, 260], dmg: 8, wallStun: 0.72, cd: 5.1 })],
+  blast: ['Short Fuse', 'chase', explode({ windup: 0.95, r: 86, dmg: 12 })],
+};
+
+const wildlifeBodies = {
+  limpet: [58, 19, 102], siphon: [46, 17, 109], skater: [32, 15, 173, true],
+  mimic: [59, 19, 105], burrower: [42, 15, 146], piper: [39, 16, 143],
+  spinner: [43, 16, 151], leaper: [36, 15, 158], stalker: [42, 16, 168],
+  bat: [31, 15, 166, true], bulwark: [66, 21, 112], lantern: [37, 15, 128, true],
+  marionette: [47, 17, 132], shoal: [32, 14, 143, true], stinger: [32, 14, 170, true],
+};
+
+function wildlifeDistance(move, [near, far]) {
+  // Attack range is measured from the target's body edge. Leave room for
+  // the windup after a chase, including the hop that closes half the gap.
+  if (move === 'hop') return Math.max(110, (near + 48) * 2);
+  if (move === 'chase') return Math.max(75, near + 55);
+  if (move === 'wander') return 150;
+  return Math.max(near + 45, Math.min(move === 'kite' ? 285 : 180, far * 0.78));
+}
+
+function wildlifeAttack(key, theme, name) {
+  const [label, , attack] = wildlifeMoves[key];
+  const look = attack.kind === 'zone' ? theme.zone : missiles.has(attack.kind) ? theme.shot : theme.impact;
+  return { ...attack, id: key, name: name ?? label, ...(look && { look }), ...(attack.nova && { nova: { ...attack.nova, look: theme.shot } }) };
+}
+
+const FIELD_CREATURES = Object.fromEntries(Object.entries(QUEST_WILDLIFE).flatMap(([area, species]) => {
+  const frontier = QUEST_ENCOUNTERS[area];
+  const local = QUEST_COAST_WILDLIFE[area] ?? {
+    motif: frontier.motif, colors: frontier.colors, shot: QUEST_SHOTS[frontier.motif], impact: QUEST_IMPACTS[frontier.motif],
+  };
+  const zone = ['fire', 'ice'].includes(local.impact) ? local.impact : 'web';
+  return species.map(({ id, name, body, detail, primary, secondary, signature }) => {
+    const [hp, r, speed, flies = false] = wildlifeBodies[body];
+    const attacks = [wildlifeAttack(primary, { ...local, zone }, signature), wildlifeAttack(secondary, { ...local, zone })];
+    if (primary === 'blinkCut' || secondary === 'blinkCut') attacks.push(bite({
+      id: 'blink-rake', name: 'Blind-Side Rake', dmg: 9, reach: 62, windup: 0.36, range: [0, 80], lunge: 220, cd: 2,
+    }));
+    const move = wildlifeMoves[primary][1];
+    return [id, {
+      name, biome: 'bog', hp, r, speed, flies, move, keep: wildlifeDistance(move, attacks[0].range), blood: local.colors[1], attacks,
+      line: attacks.slice(0, 2).map((attack) => attack.name).join(' · '),
+      art: { wildlife: true, shape: body, detail, motif: local.motif, colors: local.colors },
+    }];
+  });
+}));
+
+export const ALL = { ...MONSTERS, ...BOSSES, ...COAST_CREATURES, ...FRONTIER_CREATURES, ...FIELD_CREATURES, ...EXPANSION_CREATURES };
 export const MONSTER_IDS = Object.keys(MONSTERS);
 export const BOSS_IDS = Object.keys(BOSSES);
 // Stable type numbers for network snapshots.
-export const TYPE_LIST = [...MONSTER_IDS, ...BOSS_IDS, ...Object.keys(COAST_CREATURES)];
+export const TYPE_LIST = [
+  ...MONSTER_IDS, ...BOSS_IDS, ...Object.keys(COAST_CREATURES), ...Object.keys(FRONTIER_CREATURES),
+  ...Object.keys(FIELD_CREATURES), ...Object.keys(EXPANSION_CREATURES),
+];
 export const TYPE_INDEX = Object.fromEntries(TYPE_LIST.map((t, i) => [t, i]));
