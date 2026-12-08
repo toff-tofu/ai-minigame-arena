@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { accountId, handleAccount, onlineAccount, railwayOrigin } from './accounts.js';
+import { accountId, handleAccount, maxedAccount, onlineAccount, railwayOrigin } from './accounts.js';
 import { fileProgressStore, handleProgress, openLevel40Grant } from './progress.js';
 import { handleUpgrade } from './ws.js';
 import { createDelve } from './delve.js';
@@ -1137,7 +1137,7 @@ function onMessage(c, raw) {
 server.on('upgrade', (req, socket) => {
   if (shuttingDown || !req.url.startsWith('/ws')) { socket.destroy(); return; }
   handleUpgrade(req, socket, (ws) => {
-    const c = { id: nextId++, ws, vessel: null, account: onlineAccount(req), profile: null, match: null, side: 0, team: 0, room: null, party: null, lastMatch: null };
+    const c = { id: nextId++, ws, vessel: null, account: onlineAccount(req), maxed: maxedAccount(req), profile: null, match: null, side: 0, team: 0, room: null, party: null, lastMatch: null };
     clients.set(c.id, c);
     ws.on('message', (raw) => onMessage(c, raw));
     ws.on('close', () => {

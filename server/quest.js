@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { QuestWorld } from '../public/js/sim/quest.js';
-import { QUEST_SEED, QUEST_SQUAD_LIMIT, QUEST_START_CAMP, questCampUnlocks } from '../public/js/sim/quest-data.js';
+import { QUEST_CAMPS, QUEST_SEED, QUEST_SQUAD_LIMIT, QUEST_START_CAMP, questCampUnlocks } from '../public/js/sim/quest-data.js';
 
 const TICK_MS = 1000 / 60;
 const SNAP_EVERY = 4;
@@ -33,6 +33,8 @@ export function createQuest({ send, cleanVessel, accountName = () => '', campSto
   let last = clock(), nextPrune = last, elapsed = 0, frames = 0, nextPhase = 0;
 
   const error = (client, text) => send(client, { t: 'qError', text });
+  // A maxed account has every camp open without travelling to it.
+  const openCamps = (c) => questCampUnlocks(c.maxed ? QUEST_CAMPS.map(({ id }) => id) : camps.load(c.questKey));
   const clientKey = (c, token) => c.account || (/^[a-f0-9]{32}$/i.test(String(token || '')) ? `guest:${token}` : null);
 
   function pushRewards(session, now) {
@@ -128,7 +130,7 @@ export function createQuest({ send, cleanVessel, accountName = () => '', campSto
       if (!key) { error(client, 'Quest could not identify this connection.'); return; }
       client.questKey = key;
       const session = sessions.get(key);
-      send(client, { t: 'qWelcome', seed, camps: [...(session?.squad.camps ?? questCampUnlocks(camps.load(key)))] });
+      send(client, { t: 'qWelcome', seed, camps: [...(client.maxed ? openCamps(client) : session?.squad.camps ?? openCamps(client))] });
       if (msg.resume && session && (!msg.instance || msg.instance === session.id)) connect(client, session);
       else if (msg.instance) send(client, { t: 'qExit' });
       pending(client);
@@ -155,7 +157,7 @@ export function createQuest({ send, cleanVessel, accountName = () => '', campSto
       if (vessels.some((v) => !v?.botId) || new Set(vessels.map((v) => v.botId)).size !== vessels.length) {
         error(client, 'Every squad member must be a different Draft vessel.'); return;
       }
-      const unlocked = [...questCampUnlocks(camps.load(client.questKey))];
+      const unlocked = [...openCamps(client)];
       const start = msg.camp ?? QUEST_START_CAMP.id;
       if (!unlocked.includes(start)) { error(client, 'Travel to that camp in Quest to unlock it.'); return; }
       const display = (client.account && accountName(client.account)) || 'Guest';

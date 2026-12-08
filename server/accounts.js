@@ -16,6 +16,8 @@ const sessionCookie = secure ? '__Host-relay_session' : 'relay_session';
 const lifetime = 30 * 24 * 60 * 60;
 // Accounts whose verified Google email earns boosted XP, and by how much.
 const XP_BOOSTS = { 'hfanggamedev@gmail.com': 20 };
+// Accounts whose verified Google email starts at the highest level with every Quest camp open.
+const MAX_GRANTS = new Set(['berihuckl@gmail.com']);
 const token = () => randomBytes(32).toString('base64url');
 const digest = (value) => createHash('sha256').update(value).digest('base64url');
 const signature = (value) => createHmac('sha256', clientSecret).update('relay-session:' + value).digest('base64url');
@@ -40,12 +42,12 @@ function redirect(res, location, cookies) {
 
 export function accountSession(req) {
   if (!origin) return null;
-  const session = /^([\w-]{43})\.(\d{10,13})(?:\.x(\d{1,3}))?\.([\w-]{43})$/.exec(cookie(req, sessionCookie));
+  const session = /^([\w-]{43})\.(\d{10,13})(?:\.x(\d{1,3}))?(\.max)?\.([\w-]{43})$/.exec(cookie(req, sessionCookie));
   if (!session) return null;
-  const [, id, expires, boost, mac] = session;
-  const signed = id + '.' + expires + (boost ? '.x' + boost : '');
+  const [, id, expires, boost, maxed = '', mac] = session;
+  const signed = id + '.' + expires + (boost ? '.x' + boost : '') + maxed;
   if (Number(expires) <= Date.now() || !equal(mac, signature(signed))) return null;
-  return { id: 'google-' + id, signedInAt: Number(expires) - lifetime * 1000, xpBoost: boost ? Number(boost) : 1 };
+  return { id: 'google-' + id, signedInAt: Number(expires) - lifetime * 1000, xpBoost: boost ? Number(boost) : 1, maxed: Boolean(maxed) };
 }
 
 export function accountId(req) {
@@ -54,6 +56,10 @@ export function accountId(req) {
 
 export function onlineAccount(req) {
   return origin && req.headers.origin === origin.origin ? accountId(req) : null;
+}
+
+export function maxedAccount(req) {
+  return Boolean(onlineAccount(req) && accountSession(req).maxed);
 }
 
 export async function handleAccount(req, res, url, accountUsername, hasUsername = () => false) {
@@ -67,6 +73,7 @@ export async function handleAccount(req, res, url, accountUsername, hasUsername 
         username: account ? accountUsername(account) : null,
         usernameSet: Boolean(account && hasUsername(account)),
         xpBoost: session?.xpBoost ?? 1,
+        maxed: session?.maxed ?? false,
       }));
     return true;
   }
@@ -106,8 +113,10 @@ export async function handleAccount(req, res, url, accountUsername, hasUsername 
       if (!info.ok) throw new Error('Could not look up account');
       const { sub, email, email_verified: verified } = await info.json();
       if (typeof sub !== 'string' || !sub) throw new Error('Missing account identifier');
-      const boost = verified === true && typeof email === 'string' ? XP_BOOSTS[email.toLowerCase()] : 0;
-      const session = digest('relay-google:' + sub) + '.' + (Date.now() + lifetime * 1000) + (boost ? '.x' + boost : '');
+      const known = verified === true && typeof email === 'string' ? email.toLowerCase() : '';
+      const boost = XP_BOOSTS[known];
+      const session = digest('relay-google:' + sub) + '.' + (Date.now() + lifetime * 1000) + (boost ? '.x' + boost : '')
+        + (MAX_GRANTS.has(known) ? '.max' : '');
       redirect(res, new URL('/', origin).href, [expired, setCookie(sessionCookie, session + '.' + signature(session), lifetime)]);
     } catch {
       redirect(res, new URL('/?signin=failed', origin).href, [expired]);

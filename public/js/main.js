@@ -29,6 +29,11 @@ function applyLevel40() {
   return true;
 }
 if (progress?.level40GrantAvailable) applyLevel40();
+// A maxed account always sits at the highest level, which opens every unlock.
+if (account?.maxed && state.progress.xp < levelXp(MAX_LEVEL)) {
+  state.progress.xp = levelXp(MAX_LEVEL);
+  saveState(state);
+}
 // Normalize saved XP to the supported range.
 {
   const xp = cappedXp(state.progress.xp);
