@@ -1363,19 +1363,24 @@ details > * + * { margin-top: 10px; }
 }
 @media (min-width: 1101px) {
   .quest-lobby > .lobby-left { align-self: stretch; }
-  .quest-lobby > :is(.quest-map-panel, .quest-loadout) {
-    max-height: calc(100dvh - var(--top) - 2 * var(--lobby-gutter));
+  .quest-lobby > :is(.quest-map-panel, .quest-loadout) { max-height: calc(100dvh - var(--top) - 2 * var(--lobby-gutter)); }
+  .quest-lobby > .quest-loadout {
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
     scrollbar-color: var(--line-strong) transparent;
   }
-  .quest-map-panel { grid-auto-rows: max-content; scrollbar-gutter: stable; }
+  .quest-map-panel .quest-chart { width: min(100%, max(380px, calc(100dvh - var(--top) - 215px))); margin-inline: auto; }
 }
 .quest-lobby .gate-line { min-height: 2lh; margin: 0; }
 .quest-lobby .seal { width: min(100%, 208px); }
-.quest-map-panel { grid-column: 2; min-height: 0; }
+.quest-map-panel { grid-column: 2; display: flex; flex-direction: column; min-height: 0; padding: 6px; }
 .quest-map-panel .panel-head h3 { color: var(--quest-accent); }
+.quest-atlas-body {
+  min-width: 0; min-height: 0; padding: 10px 14px; overflow: hidden auto;
+  overscroll-behavior-y: contain; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent;
+}
+.quest-map-panel .quest-atlas-body { display: grid; grid-auto-rows: max-content; align-content: start; gap: var(--lobby-gap); }
 .quest-chart {
   position: relative; isolation: isolate; min-height: 0;
   aspect-ratio: 760 / 646; overflow: hidden;
@@ -1384,6 +1389,7 @@ details > * + * { margin-top: 10px; }
   background: #253f46;
   cursor: grab; touch-action: none; user-select: none;
 }
+.quest-chart:focus-visible { outline: none; border-color: var(--quest-accent); }
 .quest-chart[data-dragging='true'], .quest-chart[data-dragging='true'] * { cursor: grabbing; }
 .quest-chart-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px 12px; margin-bottom: 6px; }
 .quest-chart-actions { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -1444,9 +1450,13 @@ button.quest-camp-pin:focus-visible { outline: 2px solid #faecc0; }
 .quest-pack { max-width: min(690px, calc(100vw - 26px)); width: 100%; max-height: 86dvh; padding: 20px; color: var(--bone); overflow: auto; background: #263238; }
 .quest-pack::backdrop { background: #110e19a9; }
 .quest-pack .panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
-.quest-pack .quest-chart { aspect-ratio: 1.4; }
-#qt-world-map { max-width: min(1080px, calc(100vw - 26px)); scrollbar-gutter: stable; }
-#qt-world-map .quest-chart { aspect-ratio: 1.18; max-height: 68dvh; margin: 0 auto; }
+#qt-world-map {
+  position: fixed; inset: 0; width: min(1080px, calc(100% - 26px)); max-width: none;
+  padding: 6px; border: 0; overflow: hidden;
+}
+#qt-world-map[open] { display: flex; flex-direction: column; }
+#qt-world-map > .panel-head { flex: none; margin: 0; padding: 10px 14px 0; }
+#qt-world-map .quest-chart { width: min(100%, max(280px, 68dvh)); aspect-ratio: 1.18; margin-inline: auto; }
 #qt-live-pins { pointer-events: none; }
 #qt-live-pins > * { pointer-events: auto; }
 .quest-squad-pin { position: absolute; z-index: 1; width: 9px; height: 9px; border-radius: 50%; background: #c9cbe0; outline: 2px solid #263948; transform: translate(-50%, -50%); }

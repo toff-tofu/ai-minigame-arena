@@ -551,35 +551,37 @@
             <p class="fine">Quest sends XP and training rewards every few seconds and when you leave. Hunts, stronghold clears, and other field goals start fresh on your next visit.</p>
           </section>
         </div>
-        <section class="lobby-panel frame quest-map-panel" aria-labelledby="qt-chart-title" tabindex="0">
-          <div class="panel-head"><h3 id="qt-chart-title">Quest atlas</h3><span class="party-code" id="qt-camp-count"></span></div>
-          <div class="quest-chart-tools" id="qt-chart-tools">
-            <p class="fine" id="qt-chart-help">Drag to pan. Scroll or pinch to zoom.<span class="sr"> Use arrow keys to pan and plus or minus to zoom.</span></p>
-            <div class="quest-chart-actions" role="group" aria-label="Atlas controls">
-              <button type="button" class="btn btn-quiet" data-atlas="out" aria-label="Zoom out">−</button>
-              <button type="button" class="btn btn-quiet" data-atlas="in" aria-label="Zoom in">+</button>
-              <button type="button" class="btn btn-quiet" data-atlas="world">Whole world</button>
+        <section class="lobby-panel frame quest-map-panel" aria-labelledby="qt-chart-title">
+          <div class="quest-atlas-body">
+            <div class="panel-head"><h3 id="qt-chart-title">Quest atlas</h3><span class="party-code" id="qt-camp-count"></span></div>
+            <div class="quest-chart-tools" id="qt-chart-tools">
+              <p class="fine" id="qt-chart-help">Drag to pan. Scroll or pinch to zoom.<span class="sr"> Use arrow keys to pan and plus or minus to zoom.</span></p>
+              <div class="quest-chart-actions" role="group" aria-label="Atlas controls">
+                <button type="button" class="btn btn-quiet" data-atlas="out" aria-label="Zoom out">−</button>
+                <button type="button" class="btn btn-quiet" data-atlas="in" aria-label="Zoom in">+</button>
+                <button type="button" class="btn btn-quiet" data-atlas="world">Whole world</button>
+              </div>
             </div>
+            <div class="quest-chart" id="qt-chart-viewport" role="region" tabindex="0" aria-label="Quest map" aria-describedby="qt-chart-help">
+              <canvas id="qt-chart" width="760" height="646" aria-hidden="true"></canvas>
+              <div id="qt-chart-labels" class="quest-missions" aria-label="Regions and landmarks"></div>
+            </div>
+            <p class="fine quest-chart-summary" id="qt-chart-summary" hidden></p>
+            <p class="quest-legend">
+              <span><i aria-hidden="true"></i> Discovered camp</span>
+              <span class="quest-legend-locked"><i aria-hidden="true"></i> Undiscovered camp</span>
+              <span class="quest-legend-boss"><i aria-hidden="true"></i> Boss site</span>
+              <span class="quest-legend-hold"><i aria-hidden="true"></i> Stronghold</span>
+              <span class="quest-legend-stone"><i aria-hidden="true"></i> Unattuned Tidestone</span>
+              <span class="quest-legend-stone-lit"><i aria-hidden="true"></i> Attuned Tidestone</span>
+              <span class="quest-legend-raid"><i aria-hidden="true"></i> Raid ground</span>
+            </p>
+            <p class="fine" id="qt-stone-count"></p>
+            <label class="field quest-departure">
+              <span>Departure camp</span>
+              <select id="qt-camp-select"></select>
+            </label>
           </div>
-          <div class="quest-chart" id="qt-chart-viewport" role="region" tabindex="0" aria-label="Quest map" aria-describedby="qt-chart-help">
-            <canvas id="qt-chart" width="760" height="646" aria-hidden="true"></canvas>
-            <div id="qt-chart-labels" class="quest-missions" aria-label="Regions and landmarks"></div>
-          </div>
-          <p class="fine quest-chart-summary" id="qt-chart-summary" hidden></p>
-          <p class="quest-legend">
-            <span><i aria-hidden="true"></i> Discovered camp</span>
-            <span class="quest-legend-locked"><i aria-hidden="true"></i> Undiscovered camp</span>
-            <span class="quest-legend-boss"><i aria-hidden="true"></i> Boss site</span>
-            <span class="quest-legend-hold"><i aria-hidden="true"></i> Stronghold</span>
-            <span class="quest-legend-stone"><i aria-hidden="true"></i> Unattuned Tidestone</span>
-            <span class="quest-legend-stone-lit"><i aria-hidden="true"></i> Attuned Tidestone</span>
-            <span class="quest-legend-raid"><i aria-hidden="true"></i> Raid ground</span>
-          </p>
-          <p class="fine" id="qt-stone-count"></p>
-          <label class="field quest-departure">
-            <span>Departure camp</span>
-            <select id="qt-camp-select"></select>
-          </label>
         </section>
         <section class="lobby-panel lobby-right frame quest-loadout" aria-labelledby="qt-vessel-title">
           <div class="panel-head"><h3 id="qt-vessel-title">Your squad</h3><span class="party-code" id="qt-picks"></span></div>
@@ -618,34 +620,36 @@
       </div>
       <dialog class="frame quest-pack" id="qt-world-map" aria-labelledby="qt-live-title">
         <div class="panel-head"><h3 id="qt-live-title">Quest atlas</h3><form method="dialog"><button class="btn btn-quiet" type="submit">Close</button></form></div>
-        <div class="quest-chart-tools" id="qt-live-tools">
-          <p class="fine" id="qt-live-help">Drag to pan. Scroll or pinch to zoom.<span class="sr"> Use arrow keys to pan and plus or minus to zoom.</span></p>
-          <div class="quest-chart-actions" role="group" aria-label="Atlas controls">
-            <button type="button" class="btn btn-quiet" data-atlas="out" aria-label="Zoom out">−</button>
-            <button type="button" class="btn btn-quiet" data-atlas="in" aria-label="Zoom in">+</button>
-            <button type="button" class="btn btn-quiet" data-atlas="world">Whole world</button>
-            <button type="button" class="btn btn-quiet" data-atlas="locate">My squad</button>
+        <div class="quest-atlas-body">
+          <div class="quest-chart-tools" id="qt-live-tools">
+            <p class="fine" id="qt-live-help">Drag to pan. Scroll or pinch to zoom.<span class="sr"> Use arrow keys to pan and plus or minus to zoom.</span></p>
+            <div class="quest-chart-actions" role="group" aria-label="Atlas controls">
+              <button type="button" class="btn btn-quiet" data-atlas="out" aria-label="Zoom out">−</button>
+              <button type="button" class="btn btn-quiet" data-atlas="in" aria-label="Zoom in">+</button>
+              <button type="button" class="btn btn-quiet" data-atlas="world">Whole world</button>
+              <button type="button" class="btn btn-quiet" data-atlas="locate">My squad</button>
+            </div>
           </div>
+          <div class="quest-chart" id="qt-live-viewport" role="region" tabindex="0" aria-label="Quest field map" aria-describedby="qt-live-help">
+            <canvas id="qt-live-chart" width="760" height="646" aria-hidden="true"></canvas>
+            <div id="qt-live-labels" class="quest-missions"></div>
+            <div id="qt-live-pins" class="quest-missions"></div>
+            <span id="qt-you-are-here" class="quest-player-pin" title="You are here"></span>
+          </div>
+          <p class="fine quest-chart-summary" id="qt-live-summary" hidden></p>
+          <p class="quest-legend">
+            <span class="quest-legend-you"><i aria-hidden="true"></i> You</span>
+            <span class="quest-legend-ally"><i aria-hidden="true"></i> Other squad</span>
+            <span class="quest-legend-foe"><i aria-hidden="true"></i> Hostile squad</span>
+            <span class="quest-legend-boss"><i aria-hidden="true"></i> Boss site</span>
+            <span class="quest-legend-hold"><i aria-hidden="true"></i> Stronghold</span>
+            <span class="quest-legend-stone"><i aria-hidden="true"></i> Unattuned Tidestone</span>
+            <span class="quest-legend-stone-lit"><i aria-hidden="true"></i> Attuned Tidestone</span>
+            <span class="quest-legend-raid"><i aria-hidden="true"></i> Raid</span>
+          </p>
+          <p class="fine" id="qt-live-camp-count"></p>
+          <p class="fine" id="qt-live-stone-count"></p>
         </div>
-        <div class="quest-chart" id="qt-live-viewport" role="region" tabindex="0" aria-label="Quest field map" aria-describedby="qt-live-help">
-          <canvas id="qt-live-chart" width="760" height="646" aria-hidden="true"></canvas>
-          <div id="qt-live-labels" class="quest-missions"></div>
-          <div id="qt-live-pins" class="quest-missions"></div>
-          <span id="qt-you-are-here" class="quest-player-pin" title="You are here"></span>
-        </div>
-        <p class="fine quest-chart-summary" id="qt-live-summary" hidden></p>
-        <p class="quest-legend">
-          <span class="quest-legend-you"><i aria-hidden="true"></i> You</span>
-          <span class="quest-legend-ally"><i aria-hidden="true"></i> Other squad</span>
-          <span class="quest-legend-foe"><i aria-hidden="true"></i> Hostile squad</span>
-          <span class="quest-legend-boss"><i aria-hidden="true"></i> Boss site</span>
-          <span class="quest-legend-hold"><i aria-hidden="true"></i> Stronghold</span>
-          <span class="quest-legend-stone"><i aria-hidden="true"></i> Unattuned Tidestone</span>
-          <span class="quest-legend-stone-lit"><i aria-hidden="true"></i> Attuned Tidestone</span>
-          <span class="quest-legend-raid"><i aria-hidden="true"></i> Raid</span>
-        </p>
-        <p class="fine" id="qt-live-camp-count"></p>
-        <p class="fine" id="qt-live-stone-count"></p>
       </dialog>
       <dialog class="frame quest-pack quest-squad" id="qt-squad" aria-labelledby="qt-squad-title">
         <div class="panel-head"><h3 id="qt-squad-title">Squad &amp; cards</h3><form method="dialog"><button class="btn btn-quiet" type="submit">Close</button></form></div>
