@@ -5,8 +5,9 @@ import { cel, flat, lines, mix, poly, style, TAU } from './inkkit.js';
 import { drawQuestEmblem } from './quest-creatures.js';
 import { paintQuestGround, questFloorColor } from './quest-ground.js';
 import { createQuestPropCache, drawQuestPropLife } from './quest-props.js';
+import { drawExpeditionGround, drawExpeditionProp, expeditionProps } from './quest-expeditions.js';
 import { makeRng } from '../sim/rng.js';
-import { QUEST_BOUNDS, QUEST_LANDMARKS, QUEST_RADIUS, QUEST_REGIONS, QUEST_ROAD_NETWORK, QUEST_TILE, questRegion, questShore, questWater } from '../sim/quest-data.js';
+import { QUEST_BOUNDS, QUEST_LANDMARKS, QUEST_RADIUS, QUEST_REGIONS, QUEST_ROAD_NETWORK, QUEST_TILE, QUEST_VIEW_RANGE, questRegion, questShore, questWater } from '../sim/quest-data.js';
 import { QUEST_FRONTIER, questSubarea } from '../sim/quest-frontier.js';
 import { questPropDepth, questPropWidth } from '../sim/quest-scenery.js';
 import { HOLD_HALF_H, HOLD_HALF_W, QUEST_RAID_RADIUS, QUEST_RAID_SITES, QUEST_STONE_RADIUS, QUEST_STRONGHOLDS, QUEST_TIDESTONES } from '../sim/quest-sites.js';
@@ -26,9 +27,19 @@ export class QuestArena extends DungeonArena {
     this.scene = { props: [], theme: THEMES.bog, outdoors: true };
     this.quest = { id: 0, stones: new Set(), attune: null, raid: null, hostile: false };
     this.bubbles = new Map();
+    this.expeditions = {};
+    this.boats = new Map();
   }
 
   say(id, text) { this.bubbles.set(id, { text, until: this.time + 6.5 }); }
+
+  setExpeditions(data = {}) {
+    this.expeditions = data;
+    this.boats = new Map((data.boats ?? []).map(([id, x, y, angle, hp]) => {
+      const boat = this.boats.get(id) ?? { x, y, angle };
+      return [id, Object.assign(boat, { toX: x, toY: y, toAngle: angle, hp })];
+    }));
+  }
 
   setTerrain(map) {
     if (this.map?.seed === map.seed) return;
@@ -39,11 +50,22 @@ export class QuestArena extends DungeonArena {
   updateCamera(dt, snap = false) {
     if (!this.guide) return;
     const c = this.cam, guide = this.guide;
-    const zoom = clamp(Math.min(this.W / 1060, this.H / 573), 0.56, 1.07);
+    const wide = clamp(Math.min(this.W / 1413, this.H / 764), 0.42, 0.80);
+    // On larger displays, keep more of the view within server range while
+    // preserving the wider framing.
+    const fit = Math.hypot(this.W, this.H / TILT) / (2 * (QUEST_VIEW_RANGE - 100));
+    const zoom = clamp(fit, wide, wide * 1.18);
     const k = snap ? 1 : 1 - Math.exp(-dt * 10);
     c.x += (guide.x - c.x) * k;
     c.y += (guide.y - c.y) * k;
     c.zoom += (zoom - c.zoom) * k;
+    for (const boat of this.boats.values()) {
+      const turn = boat.toAngle - boat.angle;
+      const ease = snap ? 1 : 1 - Math.exp(-dt * 16);
+      boat.x += (boat.toX - boat.x) * ease;
+      boat.y += (boat.toY - boat.y) * ease;
+      boat.angle += Math.atan2(Math.sin(turn), Math.cos(turn)) * ease;
+    }
   }
 
   drawFloor(ctx) {
@@ -92,6 +114,8 @@ export class QuestArena extends DungeonArena {
       }
     }
     this.water = water;
+    const seen = (p, radius) => Math.abs(p.x - c.x) < width + radius && Math.abs(p.y - c.y) < height + radius;
+    props.push(...expeditionProps(this.expeditions, this.boats, seen, this.time));
     this.scene.props = props;
     this.scene.theme = THEMES[QUEST_REGIONS[questRegion(c.x, c.y)].theme];
   }
@@ -132,7 +156,9 @@ export class QuestArena extends DungeonArena {
       ctx.beginPath(); ctx.arc(x, y, radius - 7, 0, TAU); ctx.stroke();
     };
     const q = this.quest, c = this.cam;
-    const seen = (p, r) => Math.abs(p.x - c.x) < this.W / c.zoom + r && Math.abs(p.y - c.y) < this.H / c.zoom + r;
+    const width = this.W / (2 * c.zoom), height = this.H / (2 * c.zoom * TILT);
+    const seen = (p, r) => Math.abs(p.x - c.x) < width + r && Math.abs(p.y - c.y) < height + r;
+    drawExpeditionGround(ctx, { ...this.expeditions, id: q.id }, this.boats, this.time, show, seen);
     for (const stone of QUEST_TIDESTONES) {
       if (!seen(stone, 200)) continue;
       const lit = q.stones.has(stone.id), pulse = 0.5 + 0.5 * Math.sin(this.time * 2.1 + stone.x * 0.01);
@@ -299,6 +325,7 @@ export class QuestArena extends DungeonArena {
   }
 
   drawProp(ctx, entry) {
+    if (entry.expedition) { drawExpeditionProp(ctx, this, entry.expedition); return; }
     if (entry.solid) { this.drawBarrier(ctx, entry.solid); return; }
     const { kind, size, variant, x, y } = entry.art;
     const [sx, sy] = this.project(x, y, 0);

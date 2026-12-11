@@ -6,6 +6,7 @@ import { QUEST_BOUNDS, QUEST_CORE_EDGE, QUEST_FRONTIER, QUEST_FRONTIER_CAMPS, QU
 import { FRONTIER_STONE_PROPS, HOLD_GUARDS, HOLD_HALF_H, HOLD_HALF_W, QUEST_FRONTIER_LAIRS, QUEST_SCALE, QUEST_STRONGHOLDS, QUEST_TIDESTONES, STONE_PROPS, insideStronghold, strongholdHeart, strongholdProps, strongholdWalls } from './quest-sites.js';
 import { questLocalEnemies } from './quest-encounters.js';
 import { QUEST_FRONTIER_VISITORS, QUEST_WILDLIFE } from './quest-wildlife.js';
+import { questAdventureTerrain } from './quest-adventures.js';
 
 export const QUEST_SEED = 0x73a11de;
 export { QUEST_BOUNDS, QUEST_CORE_EDGE, QUEST_TILE } from './quest-frontier.js';
@@ -14,6 +15,7 @@ const TILE_CACHE_LIMIT = 1536;
 export const QUEST_SQUAD_LIMIT = 5;
 export const QUEST_SPEED = 212;
 export const QUEST_RADIUS = 87;
+export const QUEST_VIEW_RANGE = 1700;
 export const QUEST_CAMP_RADIUS = 400;
 
 const S = QUEST_SCALE;
@@ -218,11 +220,13 @@ export class Tidelands {
     const props = [];
     const roads = ROADS_BY_TILE.get(key) || [];
     const points = [];
+    const adventure = questAdventureTerrain(x, y, size);
     const dry = (a, b) => !questWater(a, b, 44);
     const nearbyCamps = QUEST_CAMPS.filter((p) => Math.abs(p.x - centerX) < 1350 && Math.abs(p.y - centerY) < 1350);
     const nearbyLairs = QUEST_LANDMARKS.filter((p) => Math.abs(p.x - centerX) < 850 && Math.abs(p.y - centerY) < 850);
     const add = (kind, x1, y1, w, h) => {
       if (!dry(x1, y1) || nearbyCamps.some((p) => within(x1, y1, p, QUEST_CAMP_RADIUS + 190))
+        || adventure.reserved(x1, y1, Math.max(w, h) / 2)
         || nearbyLairs.some((p) => within(x1, y1, p, p.subarea ? 315 + Math.max(w, h) / 2 : 195))
         || inHold(x1, y1, 330)
         || stones.some((p) => p.subarea && within(x1, y1, p, 170 + Math.max(w, h) / 2))) return;
@@ -276,12 +280,13 @@ export class Tidelands {
       x, y, size, rng: makeRng(seed ^ 0x654f4c3b), habitat: questRegion,
       camps: nearbyCamps, landmarks: nearbyLairs, piers: PIER_X, shore: questShore,
       sets: [...holds.map((h) => ({ ...h, props: strongholdProps(h), reach: HOLD_HALF_W + 200 })),
-        ...stones.map((p) => ({ ...p, props: p.subarea ? FRONTIER_STONE_PROPS : STONE_PROPS, reach: 140 }))],
+        ...stones.map((p) => ({ ...p, props: p.subarea ? FRONTIER_STONE_PROPS : STONE_PROPS, reach: 140 })), ...adventure.trees],
       onRoad: (px, py, pad) => onQuestRoad(roads, px, py, pad),
       place(prop, hit) {
         const { x: px, y: py, setPiece } = prop;
         const clearance = hit ? Math.max(hit.w, hit.h) * 0.5 : 8;
         if (questWater(px, py, clearance) || blocksQuestTile(solids, px, py, clearance)) return;
+        if (hit && adventure.reserved(px, py, clearance)) return;
         if (!setPiece && (nearbyCamps.some((p) => within(px, py, p, QUEST_CAMP_RADIUS + 45))
           || nearbyLairs.some((p) => within(px, py, p, p.subarea ? 300 : 165)) || inHold(px, py, 70)
           || stones.some((p) => within(px, py, p, 150)))) return;
@@ -312,6 +317,26 @@ export class Tidelands {
         if (insideTile(guard, tx, ty)) points.push({ ...guard, key: `hold:${hold.id}:${i}`, type: pool[i % pool.length], region: hold.region });
       }
     }
+    for (const clearing of adventure.clearings) {
+      const { id, radius, pack, bosses } = clearing;
+      const pool = questEnemiesAt(clearing.x, clearing.y);
+      for (let i = 0; i < pack + bosses.length; i++) {
+        const mini = bosses[i - pack];
+        const angle = i * 2.399963;
+        const distance = radius * (mini ? 0.30 : 0.53 + (i % 4) * 0.095);
+        const p = { x: clearing.x + Math.cos(angle) * distance, y: clearing.y + Math.sin(angle) * distance };
+        if (!insideTile(p, tx, ty)) continue;
+        const patrol = [p, {
+          x: clearing.x + Math.cos(angle + 0.65) * distance * 0.79,
+          y: clearing.y + Math.sin(angle + 0.65) * distance * 0.79,
+        }, {
+          x: clearing.x + Math.cos(angle - 0.52) * distance * 0.79,
+          y: clearing.y + Math.sin(angle - 0.52) * distance * 0.79,
+        }];
+        points.push({ ...p, key: `clearing:${id}:${i}`, type: mini?.[0] ?? pool[i % pool.length],
+          name: mini?.[1], boss: !!mini, region, clearing: id, patrol });
+      }
+    }
     const target = crowded ? 8 : 3;
     const cluster = landmarks[0] || { x: x + rng.range(250, 774), y: y + rng.range(250, 774) };
     for (let i = 0, tries = 0; i < target && tries < 40; tries++) {
@@ -319,6 +344,7 @@ export class Tidelands {
       const px = near ? clamp(cluster.x + rng.range(-365, 365), x + 45, x + 979) : x + rng.range(45, 979);
       const py = near ? clamp(cluster.y + rng.range(-365, 365), y + 45, y + 979) : y + rng.range(45, 979);
       if (!dry(px, py) || blocksQuestTile(solids, px, py, 36) || inHold(px, py, 120)
+        || adventure.reserved(px, py, 20)
         || nearbyCamps.some((p) => within(px, py, p, QUEST_CAMP_RADIUS + 330))) continue;
       if (points.some((p) => within(px, py, p, 105))) continue;
       const habitat = questRegion(px, py);

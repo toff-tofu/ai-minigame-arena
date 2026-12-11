@@ -505,7 +505,7 @@ test('the one-time level 40 grant preserves higher XP and excludes new accounts 
     activeSlot: 0, progress: { xp: levelXp(200) },
   };
   const journalId = (id) => 'quest-' + createHash('sha256').update('google-' + id).digest('base64url');
-  const journal = { questCamps: ['old-camp'], questStones: ['old-stone'], questRun: { id: 'old-run', rewards: ['old-reward'] } };
+  const journal = { questCamps: ['old-camp'], questStones: ['old-stone'], questPassages: ['sluice'], questRun: { id: 'old-run', rewards: ['old-reward'] } };
   writeFileSync(join(data, 'ladder.json'), JSON.stringify({
     [journalId(maxId)]: { id: journalId(maxId), ...journal },
     [journalId(highId)]: { id: journalId(highId), ...journal },

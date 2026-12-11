@@ -184,13 +184,16 @@ function locomote(world, f, m, t) {
   const speed = def.speed * m.pace * roamingSpeed(world, f);
   let dvx = 0, dvy = 0;
   if (speed <= 0 || !t) {
-    const home = !t && m.home;
+    const home = !t && (m.patrol?.[m.post] ?? m.home);
     const x = home ? home.x - f.x : 0, y = home ? home.y - f.y : 0;
     const d = Math.hypot(x, y);
     if (d > 42) {
-      steer(f, x / d * speed * 0.5, y / d * speed * 0.5);
+      steer(f, x / d * speed * (m.patrol ? 0.67 : 0.5), y / d * speed * (m.patrol ? 0.67 : 0.5));
       turnTo(f, Math.atan2(y, x), 3.2);
-    } else steer(f, 0, 0);
+    } else {
+      if (m.patrol && !t) m.post = (m.post + 1) % m.patrol.length;
+      steer(f, 0, 0);
+    }
     return;
   }
   const dx = t.x - f.x, dy = t.y - f.y, d = Math.hypot(dx, dy) || 1;
@@ -479,6 +482,7 @@ function release(world, f, m, a, t) {
       emit(world, { type: 'chant', who: f.side, x: f.x, y: f.y });
       break;
     case 'summon': {
+      if (world.blockMonsterReinforcements?.(f)) break;
       const alive = liveMonsters(world).filter((o) => o.mon.type === a.type).length;
       const n = Math.max(0, Math.min(a.count, a.max - alive));
       for (let i = 0; i < n; i++) {
@@ -856,20 +860,22 @@ function control(world, f) {
     const next = m.def.phases[m.phase + 1];
     if (next && f.hp / f.maxHp <= next.at) {
       m.phase += 1;
-      m.pace = (next.pace || 1) * (world.scale.pace || 1);
+      m.pace = (next.pace || 1) * (world.scale.pace || 1) * (m.tempo ?? 1);
       cancelMove(world, f, m);
       if (f.st === 'attack' || f.st === 'hurt') f.st = 'free';
       m.roar = 1.7;
       emit(world, { type: 'bossPhase', who: f.side, phase: m.phase, x: f.x, y: f.y });
       let i = 0;
       const R = world.room;
-      for (const [type, n] of next.adds || []) {
+      const adds = world.blockMonsterReinforcements?.(f) ? [] : next.adds ?? [];
+      for (const [type, n] of adds) {
         for (let k = 0; k < Math.round(n * (world.scale.adds || 1)); k++, i++) {
           const ang = (i / 6) * TAU + world.rng.range(-0.3, 0.3);
           const spot = m.home || world.encounter;
           const r = spot ? spot.radius * 0.60 : R ? Math.min(R.hw, R.hh) * 0.75 : 300;
-          spawnMonster(world, type, (spot?.x ?? 0) + Math.cos(ang) * r,
-            (spot?.y ?? 0) + Math.sin(ang) * r * 0.9, 1.3 + i * 0.12, m.home ? { home: m.home, reinforcement: f.side } : {});
+          const p = { x: (spot?.x ?? 0) + Math.cos(ang) * r, y: (spot?.y ?? 0) + Math.sin(ang) * r * 0.9 };
+          const at = m.home && world.terrain?.place ? world.terrain.place(p, ALL[type].r + 6) : p;
+          spawnMonster(world, type, at.x, at.y, 1.3 + i * 0.12, m.home ? { home: m.home, reinforcement: f.side } : {});
         }
       }
     }

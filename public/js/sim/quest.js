@@ -7,15 +7,16 @@ import { decodeParams, encodeParams, mindController } from './brain.js';
 import { initDungeonWorld, spawnMonster, dropHeart } from './monsters.js';
 import { makeRng } from './rng.js';
 import { isWeaponKind } from './arcana.js';
-import { QUEST_HALF, QUEST_LANDMARKS, QUEST_RADIUS, QUEST_REGIONS, QUEST_SEED, QUEST_SQUAD_LIMIT, QUEST_START_CAMP, Tidelands, questCamp, questCampAt, questCampById, questCampUnlocks, questEnemiesAt, questMarch, questMoveInput, questRegion } from './quest-data.js';
+import { QUEST_HALF, QUEST_LANDMARKS, QUEST_RADIUS, QUEST_REGIONS, QUEST_SEED, QUEST_SQUAD_LIMIT, QUEST_START_CAMP, QUEST_VIEW_RANGE, Tidelands, questCamp, questCampAt, questCampById, questCampUnlocks, questEnemiesAt, questMarch, questMoveInput, questRegion } from './quest-data.js';
 import { QUEST_RAID_RADIUS, QUEST_RAID_SITES, QUEST_STONE_RADIUS, QUEST_TIDESTONES, questStoneAttunements } from './quest-sites.js';
 import { ALL } from './bestiary.js';
+import { WEBBED_HALL, questPassages } from './quest-adventures.js';
+import { QuestExpeditions } from './quest-expeditions.js';
 
 const CELL = 256;
 const BIN_STRIDE = 1024;
-const WAKE_RANGE = 920;
+const WAKE_RANGE = 1200;
 const SLEEP_RANGE = 1480;
-const VIEW_RANGE = 1530;
 const RESPAWN_TICKS = 210;
 const MANUAL_CARD_TICKS = 480;
 const CARD_MARK_RANGE = 650;
@@ -127,10 +128,11 @@ function nearEffect(center, r, x, y, padding = 0) {
 }
 
 export class QuestWorld {
-  constructor(seed = QUEST_SEED, { onCampDiscovered = () => {}, onStoneAttuned = () => {} } = {}) {
+  constructor(seed = QUEST_SEED, { onCampDiscovered = () => {}, onStoneAttuned = () => {}, onPassageOpened = () => {} } = {}) {
     this.seed = seed;
     this.onCampDiscovered = onCampDiscovered;
     this.onStoneAttuned = onStoneAttuned;
+    this.onPassageOpened = onPassageOpened;
     this.rng = makeRng(seed ^ 0x2b97ad);
     this.map = new Tidelands(seed);
     this.actors = new FieldActors();
@@ -143,6 +145,7 @@ export class QuestWorld {
     this.raid = null;
     this.nextRaid = RAID_FIRST;
     this.lastRaidSite = -1;
+    this.expeditions = new QuestExpeditions(this);
     const world = createWorld({ fighters: [], seed, hitstop: false });
     world.fighters = this.actors;
     world.room = { hw: QUEST_HALF, hh: QUEST_HALF };
@@ -157,7 +160,8 @@ export class QuestWorld {
     world.indexBodies = () => this.index.rebuild(this.actors);
     world.nearby = (x, y, r) => this.index.near(x, y, r);
     world.delveFighting = true;
-    initDungeonWorld(world, { hp: 0.91, dmg: 0.73, bossHp: 0.78, adds: 0.48, pace: 1 });
+    world.blockMonsterReinforcements = (f) => this.expeditions.web.cut && f.mon.point?.hold === WEBBED_HALL.id;
+    initDungeonWorld(world, { hp: 0.96, dmg: 0.91, bossHp: 0.92, adds: 0.55, pace: 1.04 });
     this.world = world;
   }
 
@@ -171,7 +175,7 @@ export class QuestWorld {
     return nearest;
   }
 
-  addSquad(key, specs, display = '', { unlocked, attuned, start = QUEST_START_CAMP.id, checkpoint } = {}) {
+  addSquad(key, specs, display = '', { unlocked, attuned, passages, start = QUEST_START_CAMP.id, checkpoint } = {}) {
     const camps = questCampUnlocks(unlocked);
     if (this.players.has(key) || !specs.length || specs.length > QUEST_SQUAD_LIMIT || !camps.has(start)) return null;
     const { x, y } = questCampById(start);
@@ -182,6 +186,7 @@ export class QuestWorld {
       id: this.nextSquad++, team: 0, hostile: false, feudAt: -QUEST_FEUD_TICKS,
       stones: questStoneAttunements(attuned), slain: new Set(), hunt: null, hunts: 0, raids: 0, duels: 0,
       stone: null, stoneT: 0, news: [],
+      passages: questPassages(passages), crossings: 0, barge: null,
     };
     this.newHunt(squad);
     squad.members = specs.map((spec, rank) => this.makeUnit(spec, rank));
@@ -198,6 +203,7 @@ export class QuestWorld {
     return {
       center: { ...center }, killed, bosses, hunt: { ...hunt }, hunts, raids, duels, hostile, stone, stoneT, slain: [...squad.slain],
       feud: Math.max(0, QUEST_FEUD_TICKS - (this.world.tick - squad.feudAt)),
+      escort: this.expeditions.save(squad),
       respawn: squad.respawnAt ? Math.max(1, squad.respawnAt - this.world.tick) : 0, respawnCamp: squad.respawnCamp?.id,
       members: squad.members.map(({ spec: { params, paramsB64, ...vessel }, f, command }) => ({
         spec: { ...vessel, params: paramsB64 ?? encodeParams(params) },
@@ -207,17 +213,18 @@ export class QuestWorld {
     };
   }
 
-  loadSquad(key, saved, display, unlocked, attuned) {
+  loadSquad(key, saved, display, unlocked, attuned, passages) {
     if (!saved?.members?.length || saved.members.length > QUEST_SQUAD_LIMIT) return null;
     const specs = saved.members.map(({ spec }) => ({ ...spec, params: decodeParams(spec.params) }));
     if (specs.some(({ params }) => !params)) return null;
-    return this.addSquad(key, specs, display, { unlocked, attuned, checkpoint: saved });
+    return this.addSquad(key, specs, display, { unlocked, attuned, passages, checkpoint: saved });
   }
 
   restoreSquad(squad, saved) {
     const { center, killed, bosses, hunt, hunts, raids, duels, hostile, stone, stoneT } = saved;
     Object.assign(squad, { center: { ...center }, killed, bosses, hunt: { ...hunt }, hunts, raids, duels, hostile, stone, stoneT });
     squad.slain = new Set(saved.slain);
+    this.expeditions.restore(squad, saved.escort);
     squad.team = hostile ? 100 + squad.id : 0;
     squad.feudAt = this.world.tick - QUEST_FEUD_TICKS + saved.feud;
     squad.respawnCamp = questCampById(saved.respawnCamp) ?? null;
@@ -241,7 +248,7 @@ export class QuestWorld {
     const f = makeFighter(side, { ...unit.spec, team: squad.team }, point.x, point.y, -Math.PI / 2);
     f.squad = squad.key;
     f.iframes = 1.1;
-    f.delve = { speed: 1, calmRegen: 3.8 };
+    f.delve = { speed: 1, calmRegen: 1.35 };
     unit.f = f;
     this.actors.push(f);
   }
@@ -259,6 +266,7 @@ export class QuestWorld {
     const squad = this.players.get(key);
     if (!squad) return;
     squad.members.forEach(({ f }) => this.remove(f.side));
+    this.expeditions.release(squad);
     this.players.delete(key);
     if (!this.players.size) {
       this.refreshSpawns();
@@ -267,6 +275,7 @@ export class QuestWorld {
       initDungeonWorld(this.world, this.world.scale);
       for (const list of [this.world.shots, this.world.arcana, this.world.walls, this.world.hazards]) list.length = 0;
       this.raid = null;
+      this.expeditions.reset();
       this.nextRaid = this.world.tick + RAID_FIRST;
     }
     this.world.indexBodies();
@@ -290,6 +299,22 @@ export class QuestWorld {
   tell(squad, text) {
     squad.news.push(text);
     if (squad.news.length > 6) squad.news.shift();
+  }
+
+  crossPassage(squad, target) {
+    squad.center = { ...target };
+    squad.trail = [];
+    squad.input = UNAVAILABLE;
+    squad.crossings++;
+    for (const unit of squad.members) {
+      const { f, rank } = unit;
+      const place = this.map.place(formation(this.map, squad, rank, f), rad(f) + 2);
+      Object.assign(f, place, { vx: 0, vy: 0, kx: 0, ky: 0, questTarget: null, mark: null, cmd: -1 });
+      unit.command = null;
+      unit.lost = 0;
+      delete this.actions[f.side];
+    }
+    this.world.indexBodies();
   }
 
   newHunt(squad) {
@@ -450,8 +475,17 @@ export class QuestWorld {
         active.add(point.key);
         const record = this.spawns.get(point.key);
         if (record && (record.side || record.next > this.world.tick)) continue;
+        const tempo = point.clearing ? point.boss ? 1.18 : 1.35 : 1;
+        // Gate garrisons and lair bosses use their stationary posts. Glade
+        // packs roam open ground and pursue squads to the edge of the trees.
         const f = spawnMonster(this.world, point.type, point.x, point.y, 0.16,
-          { home: { x: point.x, y: point.y, radius: point.boss ? 540 : 375 }, point, credit: new Map() });
+          { home: { x: point.x, y: point.y, radius: point.clearing ? 515 : point.boss ? 540 : 375 },
+            point, credit: new Map(), patrol: point.patrol, post: 1, tempo, pace: this.world.scale.pace * tempo });
+        if (point.clearing) {
+          f.hp = f.maxHp = Math.round(f.maxHp * (point.boss ? 0.68 : 1.36));
+          f.delve = { ...f.delve, stagger: 1.2, push: 1.11 };
+          if (point.name) f.name = point.name;
+        }
         this.spawns.set(point.key, { side: f.side, next: 0, seen: this.world.tick });
       }
     });
@@ -555,6 +589,7 @@ export class QuestWorld {
     if (w.tick % 15 === 0) {
       this.refreshSpawns();
       this.updateRaid();
+      this.expeditions.update();
       for (const squad of this.players.values()) this.attune(squad);
     }
     w.indexBodies();
@@ -667,7 +702,8 @@ export class QuestWorld {
           squad.killed++;
           if (boss) squad.bosses++;
           squad.xp += boss ? 170 : 7 + Math.min(10, Math.ceil(f.maxHp / 12));
-          if (m.point?.boss && !squad.slain.has(m.point.hold || m.point.name)) {
+          if (m.point?.clearing && boss) this.tell(squad, `${f.name} falls. +170 XP`);
+          if (m.point?.boss && !m.point.clearing && !squad.slain.has(m.point.hold || m.point.name)) {
             squad.slain.add(m.point.hold || m.point.name);
             if (m.point.hold) squad.xp += XP.hold;
             this.tell(squad, m.point.hold ? `${m.point.name} is broken. +${170 + XP.hold} XP` : `${f.name} falls at ${m.point.name}.`);
@@ -707,15 +743,15 @@ export class QuestWorld {
     return events.filter((e) => {
       const actor = this.actors[e.to ?? e.who ?? e.by];
       const x = e.x ?? e.x1 ?? actor?.x, y = e.y ?? e.y1 ?? actor?.y;
-      return Number.isFinite(x) && nearEffect(center, VIEW_RANGE + 110, x, y);
+      return Number.isFinite(x) && nearEffect(center, QUEST_VIEW_RANGE + 110, x, y);
     });
   }
 
   snapshot(squad, events = []) {
     const w = this.world, center = squad.center;
-    const near = (x, y, r = 0) => nearEffect(center, VIEW_RANGE, x, y, r);
+    const near = (x, y, r = 0) => nearEffect(center, QUEST_VIEW_RANGE, x, y, r);
     const mine = squad.members.map(({ f }) => f);
-    const fighters = [...mine, ...this.index.near(center.x, center.y, VIEW_RANGE).filter((f) => f.squad !== squad.key)];
+    const fighters = [...mine, ...this.index.near(center.x, center.y, QUEST_VIEW_RANGE).filter((f) => f.squad !== squad.key)];
     const point = ({ x, y, r }) => near(x, y, r);
     const ends = ({ x1, y1, x2, y2 }) => near(x1, y1) || near(x2, y2);
     const snapshot = packDungeonWorld({
@@ -728,12 +764,15 @@ export class QuestWorld {
       shots: w.shots.filter(point), arcana: w.arcana.filter(point),
     });
     const ids = fighters.map((f) => f.side);
-    const metadata = fighters.filter((f) => !f.mon).map((f) => [f.side, { name: f.name, look: f.look, loadout: f.loadout }]);
+    const metadata = fighters.flatMap((f) => !f.mon
+      ? [[f.side, { name: f.name, look: f.look, loadout: f.loadout }]]
+      : f.mon.point?.name && f.mon.point.clearing ? [[f.side, { name: f.name }]] : []);
     const raid = this.raid;
     return {
       ids, metadata, snap: { ...snapshot, ri: 0, ph: 'fight' }, events: this.visibleEvents(center, events),
       center: [round(center.x), round(center.y)], region: questRegion(center.x, center.y),
       mine: mine.map((f) => f.side), seq: squad.seq, spawn: squad.spawnCount, kills: squad.killed, bosses: squad.bosses,
+      crossing: squad.crossings, expeditions: this.expeditions.snapshot(squad),
       respawn: squad.respawnAt ? Math.max(1, Math.ceil((squad.respawnAt - w.tick) / 60)) : 0,
       ...(squad.respawnCamp && { respawnCamp: squad.respawnCamp.id }),
       guides: [...this.players.values()].filter((p) => p !== squad && near(p.center.x, p.center.y)).map((p) =>

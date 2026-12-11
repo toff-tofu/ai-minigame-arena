@@ -5,6 +5,7 @@ import { ALL } from '../sim/bestiary.js';
 import { drawQuestChart } from '../render/quest.js';
 import { QuestAtlasCamera } from './quest-atlas-camera.js';
 import { el } from './widgets.js';
+import { BARGE, QUEST_CLEARINGS } from '../sim/quest-adventures.js';
 
 const areaCharts = new Map(QUEST_AREA_CHARTS.map((area) => [area.id, area]));
 const zoomStep = 1.45;
@@ -134,6 +135,8 @@ export function questAtlas({ canvas, markers, controls, summary, onCamp, onLocat
     { class: cls, title: name }, caption ? el('b', { text: name }) : null), site.x, site.y, 'detail')];
   const holds = new Map(QUEST_STRONGHOLDS.map((hold) => pin('quest-hold-pin', hold, hold.name, true)));
   const stones = new Map(QUEST_TIDESTONES.map((stone) => pin('quest-stone-pin', stone, stone.name ?? 'Tidestone')));
+  for (const clearing of QUEST_CLEARINGS) pin('quest-adventure-pin clearing', clearing, clearing.name, true);
+  pin('quest-adventure-pin barge', BARGE.dock, BARGE.name, true);
   const camps = new Map(QUEST_CAMPS.map((camp) => {
     const marker = onCamp
       ? el('button', { class: 'quest-camp-pin', type: 'button', onclick: () => onCamp(camp.id) })

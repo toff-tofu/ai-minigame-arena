@@ -22,6 +22,7 @@ export function createQuest({ send, cleanVessel, accountName = () => '', journal
   const world = new QuestWorld(seed, {
     onCampDiscovered: (squad, camp) => publishDiscovery(squad, { t: 'qCamps', camps: [...squad.camps], discovered: camp.id }),
     onStoneAttuned: (squad) => publishDiscovery(squad, { t: 'qStones', stones: [...squad.stones] }),
+    onPassageOpened: (squad) => journal.set(squad.key, { ...journal.get(squad.key), questPassages: [...squad.passages] }),
   });
   const sessions = new Map();
   const observers = new Map();
@@ -60,7 +61,7 @@ export function createQuest({ send, cleanVessel, accountName = () => '', journal
   function save(session) {
     const { key, squad, id } = session;
     journal.set(key, {
-      ...journal.get(key), questCamps: [...squad.camps], questStones: [...squad.stones],
+      ...journal.get(key), questCamps: [...squad.camps], questStones: [...squad.stones], questPassages: [...squad.passages],
       questRun: { id, squad: world.saveSquad(squad), rewards: (receipts.get(key) ?? []).map(({ batch }) => batch) },
     });
   }
@@ -68,7 +69,8 @@ export function createQuest({ send, cleanVessel, accountName = () => '', journal
   function restore(key, client, saved, now) {
     if (!saved?.questRun) return null;
     const { id, squad, rewards } = saved.questRun;
-    const opened = world.loadSquad(key, squad, (client.account && accountName(client.account)) || 'Guest', saved.questCamps, saved.questStones);
+    const opened = world.loadSquad(key, squad, (client.account && accountName(client.account)) || 'Guest',
+      saved.questCamps, saved.questStones, saved.questPassages);
     if (!opened) { journal.set(key, { ...saved, questRun: null }); return null; }
     if (!receipts.has(key) && rewards?.length) {
       receipts.set(key, rewards.map((batch) => ({ batch, expires: now + REWARD_MS })));
@@ -214,7 +216,9 @@ export function createQuest({ send, cleanVessel, accountName = () => '', journal
       const start = msg.camp ?? QUEST_START_CAMP.id;
       if (!unlocked.includes(start)) { error(client, 'Travel to that camp in Quest to unlock it.'); return; }
       const display = (client.account && accountName(client.account)) || 'Guest';
-      const squad = world.addSquad(client.questKey, vessels, display, { unlocked, attuned: saved?.questStones, start });
+      const squad = world.addSquad(client.questKey, vessels, display, {
+        unlocked, attuned: saved?.questStones, passages: saved?.questPassages, start,
+      });
       if (!squad) { error(client, 'This squad could not enter Tidelands.'); return; }
       const joined = newSession(client.questKey, squad);
       connect(client, joined);
@@ -224,6 +228,7 @@ export function createQuest({ send, cleanVessel, accountName = () => '', journal
 
     if (!session || session.client !== client) return;
     if (msg.t === 'qMove') world.input(session.key, msg.seq, msg.x, msg.y);
+    else if (msg.t === 'qInteract') world.expeditions.interact(session.squad, msg.id);
     else if (msg.t === 'qStance') {
       if (!world.setStance(session.key, msg.hostile) && !msg.hostile && session.squad.hostile) send(client, { t: 'qNote', text: 'Your squad is still in a feud. Blades stay raised a little longer.' });
     } else if (msg.t === 'qSquad') {

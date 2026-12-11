@@ -116,7 +116,7 @@ function questJournalId(key) {
 }
 if (!database) resetFileProgress(dataDir, (account) => {
   const id = questJournalId(account);
-  const { questCamps, questStones, questRun, ...profile } = ladder[id] ?? { id };
+  const { questCamps, questStones, questPassages, questRun, ...profile } = ladder[id] ?? { id };
   store.saveProfiles([profile]);
   ladder[id] = profile;
 });

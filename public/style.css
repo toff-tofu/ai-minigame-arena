@@ -1475,6 +1475,25 @@ button.quest-camp-pin:focus-visible { outline: 2px solid #faecc0; }
 .quest-legend-stone i { background: transparent; border: 1.5px solid #bfe9dc; }
 .quest-legend-stone-lit i { background: #8fe0cc; box-shadow: 0 0 8px #8fe0cc; }
 .quest-legend-raid i { background: #c4263d80; border: 1.5px solid #f08a8a; }
+.quest-adventure-pin, .quest-legend-clearing i, .quest-legend-barge i {
+  --marker: #f0a389;
+  background: var(--marker);
+  outline: 1px solid #372b36;
+}
+.quest-adventure-pin { position: absolute; width: 9px; height: 9px; transform: translate(-50%, -50%) rotate(45deg); }
+.quest-adventure-pin.barge, .quest-legend-barge i { --marker: #f4d095; }
+.quest-adventure-pin b {
+  position: absolute; left: 105%; top: 120%; transform: rotate(-45deg); transform-origin: 0 0;
+  width: max-content; color: var(--marker); font-size: 11px; text-shadow: 0 1px 3px #16141c, 0 0 5px #16141c;
+}
+.quest-legend-clearing i, .quest-legend-barge i { border-radius: 1px; transform: rotate(45deg); }
+.quest-escort { color: #ffe2ab; font-size: 14px; text-shadow: 0 1px 5px #20151c; }
+.quest-escort #qt-escort-routes { display: flex; justify-content: center; gap: 12px; color: #ffe2ab; font-size: 12px; }
+#qt-escort-routes span:first-child { color: #ffc0aa; }
+.quest-escort meter { width: min(150px, 50vw); display: block; margin: 2px auto 4px; accent-color: #ffd590; }
+.quest-goals li.danger { color: #f6ae94; }
+.quest-goals li.expedition { color: #ffe0a7; }
+#qt-interact { --edge: #e9b879; color: #ffe0a7; }
 .quest-legend-you i { background: #e6f5c5; box-shadow: 0 0 6px #e0f1a0; }
 .quest-legend-ally i { background: #c9cbe0; }
 .quest-legend-foe i { background: #ef6f7e; }

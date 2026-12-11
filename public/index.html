@@ -545,6 +545,7 @@
             <p class="fine">Your vessels fight on their own and return to the circle as you travel. The circle crosses rough terrain and pools. Use gates and openings to get past walls.</p>
             <p class="fine">Enter a camp on foot to discover it. Camps are safe ground where you can change loadouts with <kbd>L</kbd>. If your squad falls, you wake at your nearest discovered camp and keep your earned XP.</p>
             <p class="fine"><kbd>F</kbd> raises blades against other squads. <kbd>Enter</kbd> opens chat. <kbd>M</kbd> opens the map.</p>
+            <p class="fine">Use <kbd>E</kbd> when an interaction appears. The atlas marks the lantern barge and dangerous forest clearings.</p>
             <p class="fine">Hold your squad circle on a Tidestone for about 2½ seconds. The first attunement fully heals standing vessels and earns 60 XP.</p>
             <p class="fine">Camps and attuned Tidestones save automatically as you discover them. They follow your account when signed in. Guest discoveries stay tied to this browser.</p>
             <p class="fine">Quest sends XP and training rewards every few seconds and when you leave. Hunts, stronghold clears, and other field goals start fresh on your next visit.</p>
@@ -574,6 +575,8 @@
               <span class="quest-legend-stone"><i aria-hidden="true"></i> Unattuned Tidestone</span>
               <span class="quest-legend-stone-lit"><i aria-hidden="true"></i> Attuned Tidestone</span>
               <span class="quest-legend-raid"><i aria-hidden="true"></i> Raid ground</span>
+              <span class="quest-legend-clearing"><i aria-hidden="true"></i> Dangerous clearing</span>
+              <span class="quest-legend-barge"><i aria-hidden="true"></i> Lantern barge</span>
             </p>
             <p class="fine" id="qt-stone-count"></p>
             <label class="field quest-departure">
@@ -593,6 +596,11 @@
           <h2 id="qt-region"></h2>
           <p id="qt-subarea" class="quest-subarea"></p>
           <p class="clock-note" id="qt-region-status" role="status"></p>
+          <div class="quest-escort" id="qt-escort" hidden>
+            <p id="qt-escort-status"></p>
+            <p id="qt-escort-routes" hidden><span>Red lantern · Faster</span><span>Gold lantern · Safer</span></p>
+            <meter id="qt-escort-hull" min="0" max="100" value="100" aria-label="Barge hull"></meter>
+          </div>
           <div class="bossbar" id="qt-boss" hidden><b></b><small></small><div class="bar"><i></i></div></div>
         </div>
         <div class="dv-party" id="qt-health" aria-label="Squad health"></div>
@@ -610,6 +618,7 @@
           </form>
         </section>
         <div class="quest-run-controls row">
+          <button class="btn btn-quiet" id="qt-interact" type="button" hidden><span id="qt-interact-label"></span> <kbd>E</kbd></button>
           <button class="btn btn-quiet" id="qt-stance" type="button" aria-pressed="false"><span id="qt-stance-label">Blades sheathed</span> <kbd>F</kbd></button>
           <button class="btn btn-quiet" id="qt-open-squad" type="button">Squad &amp; cards <kbd>L</kbd></button>
           <button class="btn btn-quiet" id="qt-open-map" type="button">Map <kbd>M</kbd></button>

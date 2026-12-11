@@ -11,6 +11,7 @@ import { QUEST_AREA_CHARTS, QUEST_BOUNDS, QUEST_CORE_EDGE, QUEST_CAMPS, QUEST_CA
 import { QUEST_FRONTIER_VISITORS, QUEST_WILDLIFE } from '../public/js/sim/quest-wildlife.js';
 import { HOLD_HALF_H, QUEST_RAID_SITES, QUEST_STRONGHOLDS, QUEST_TIDESTONES, strongholdHeart, strongholdWalls } from '../public/js/sim/quest-sites.js';
 import { QUEST_PROPS, QUEST_PROP_VARIANTS } from '../public/js/sim/quest-scenery.js';
+import { BARGE, QUEST_CLEARINGS, SLUICE, WEBBED_HALL } from '../public/js/sim/quest-adventures.js';
 import { QUEST_FEUD_TICKS, QUEST_RAID_WAVES, QuestWorld } from '../public/js/sim/quest.js';
 import { makeRng } from '../public/js/sim/rng.js';
 import { applyDamage, createWorld, rad, releaseSpell, step, wallCut } from '../public/js/sim/sim.js';
@@ -35,6 +36,116 @@ function drive(field, squad, x, y, ticks) {
     field.tick();
   }
 }
+
+test('both Lantern Barge routes work through normal movement and unlock the return ferry', () => {
+  for (const [branch, route] of BARGE.routes.entries()) {
+    const field = new QuestWorld();
+    field.nextRaid = Infinity;
+    const squad = field.addSquad('escort', [1, 2, 3, 4, 5].map(spec));
+    assert.equal(field.expeditions.interact(squad, 'barge'), false, 'the dock cannot be used remotely');
+    occupy(field, squad, BARGE.dock.x, BARGE.dock.y);
+    assert.equal(field.expeditions.interact(squad, 'barge'), true);
+    let maxBoarders = 0;
+    for (let i = 0; i < 3300 && squad.barge; i++) {
+      const aim = squad.barge.route < 0 ? route.choice : field.expeditions.boat(squad.barge);
+      const dx = aim.x - squad.center.x, dy = aim.y - squad.center.y, d = Math.hypot(dx, dy);
+      if (i % 6 === 0) field.input(squad.key, squad.seq + 1, d > 57 ? dx / d : 0, d > 57 ? dy / d : 0);
+      field.tick();
+      if (squad.barge?.route >= 0) assert.equal(squad.barge.route, branch);
+      if (squad.barge) maxBoarders = Math.max(maxBoarders, squad.barge.sides.size);
+    }
+    assert.ok(maxBoarders >= route.waves.reduce((sum, count) => sum + count, 0));
+    assert.ok(squad.passages.has('barge'), route.name);
+    assert.ok(squad.xp >= 420);
+    const before = squad.members.map(({ f }) => f.hp);
+    assert.equal(field.expeditions.interact(squad, 'ferry'), true);
+    assert.deepEqual(squad.center, BARGE.dock);
+    assert.deepEqual(squad.members.map(({ f }) => f.hp), before);
+    assert.equal(field.expeditions.interact(squad, 'ferry'), false, 'crossings have a short cooldown');
+  }
+});
+
+test('an interrupted escort restores its route, hull, and unresolved boarders', () => {
+  const field = new QuestWorld();
+  const squad = field.addSquad('escort', [spec()]);
+  occupy(field, squad, BARGE.dock.x, BARGE.dock.y);
+  field.expeditions.interact(squad, 'barge');
+  occupy(field, squad, BARGE.routes[0].choice.x, BARGE.routes[0].choice.y);
+  field.expeditions.updateBarge(squad);
+  while (!squad.barge.wave) {
+    squad.center = field.expeditions.boat(squad.barge);
+    field.expeditions.updateBarge(squad);
+  }
+  squad.barge.hp = 72;
+  const saved = field.saveSquad(squad);
+  const next = new QuestWorld();
+  const resumed = next.loadSquad('escort', saved);
+  assert.equal(resumed.barge.hp, 72);
+  assert.equal(resumed.barge.route, 0);
+  assert.equal(resumed.barge.distance, squad.barge.distance);
+  assert.equal(resumed.barge.pending.length, BARGE.routes[0].waves[0]);
+  next.expeditions.updateBarge(resumed);
+  assert.equal(resumed.barge.sides.size, BARGE.routes[0].waves[0]);
+  next.removeSquad('escort');
+  assert.equal([...next.actors].filter((f) => f.mon).length, 0);
+});
+
+test('the Abbey Sluice stays open across departures and the Webbed Hall responds to the squad’s tactics', () => {
+  const journal = new Map();
+  const packets = [];
+  const quest = createQuest({ send: (_, msg) => packets.push(msg), cleanVessel: (v) => v, journal, pump: false });
+  const client = { account: 'explorer', ws: { open: true } };
+  quest.onMessage(client, { t: 'qHello' });
+  quest.onMessage(client, { t: 'qEnter', vessels: [spec()] });
+  const field = quest.world;
+  let squad = field.players.get('explorer');
+  occupy(field, squad, SLUICE.wheel.x, SLUICE.wheel.y);
+  quest.onMessage(client, { t: 'qInteract', id: 'wheel' });
+  assert.deepEqual(journal.get('explorer').questPassages, ['sluice']);
+  quest.onMessage(client, { t: 'qLeave' });
+  quest.onMessage(client, { t: 'qEnter', vessels: [spec()] });
+  squad = field.players.get('explorer');
+  assert.deepEqual(packets.findLast((msg) => msg.t === 'qStart').expeditions.passages, ['sluice']);
+  occupy(field, squad, SLUICE.entrances[0].x, SLUICE.entrances[0].y);
+  quest.onMessage(client, { t: 'qInteract', id: 'sluice' });
+  assert.deepEqual(squad.center, SLUICE.entrances[1]);
+  field.idle(120);
+
+  occupy(field, squad, WEBBED_HALL.scouts.x, WEBBED_HALL.scouts.y);
+  quest.onMessage(client, { t: 'qInteract', id: 'scouts' });
+  occupy(field, squad, WEBBED_HALL.postern[0].x, WEBBED_HALL.postern[0].y);
+  quest.onMessage(client, { t: 'qInteract', id: 'postern' });
+  assert.deepEqual(squad.center, WEBBED_HALL.postern[1]);
+  field.expeditions.updateSiege();
+  field.idle(450);
+  field.expeditions.updateSiege();
+  assert.ok(field.expeditions.web.sides.size > 0, 'the intact web winch calls reinforcements');
+  occupy(field, squad, WEBBED_HALL.winch.x, WEBBED_HALL.winch.y);
+  quest.onMessage(client, { t: 'qInteract', id: 'winch' });
+  const wave = field.expeditions.web.next;
+  field.idle(900);
+  field.expeditions.updateSiege();
+  assert.equal(field.expeditions.web.next, wave, 'the cut winch cannot call another wave');
+  quest.onMessage(client, { t: 'qLeave' });
+});
+
+test('forest clearings spawn dense packs and minibosses that can wipe five starter vessels', () => {
+  const field = new QuestWorld();
+  field.nextRaid = Infinity;
+  const squad = field.addSquad('party', [1, 2, 3, 4, 5].map(spec));
+  for (const site of QUEST_CLEARINGS) {
+    const points = [];
+    field.map.forTiles(site.x, site.y, site.radius, (tile) => points.push(...tile.points.filter((p) => p.clearing === site.id)));
+    assert.equal(points.filter(({ boss }) => boss).length, 2, site.name);
+    assert.equal(points.filter(({ boss }) => !boss).length, site.pack, site.name);
+    assert.ok(points.every(({ x, y, type }) => !field.map.blocked(x, y, ALL[type].r)), site.name);
+  }
+  const site = QUEST_CLEARINGS.at(-1);
+  occupy(field, squad, site.x, site.y);
+  for (let i = 0; i < 2400 && !squad.respawnAt; i++) field.tick();
+  assert.ok(squad.respawnAt, 'the standing starter squad was knocked out by the encounter');
+  assert.ok(squad.killed > 0, 'the squad fought back');
+});
 
 test('Tidelands has continuous paths, solid terrain, and regional populations', () => {
   const map = new Tidelands();

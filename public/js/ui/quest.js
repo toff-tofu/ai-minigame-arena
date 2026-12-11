@@ -4,6 +4,7 @@ import { QUEST_AREA_CHARTS, QUEST_CAMPS, QUEST_HALF, QUEST_LANDMARKS, QUEST_PIER
 import { QUEST_CHART_VIEWS, QUEST_FRONTIER, frontierRegion, questSubarea } from '../sim/quest-frontier.js';
 import { QUEST_RAID_SITES, QUEST_STRONGHOLDS, QUEST_TIDESTONES } from '../sim/quest-sites.js';
 import { QUEST_RAID_WAVES } from '../sim/quest.js';
+import { BARGE, QUEST_CLEARINGS, WEBBED_HALL } from '../sim/quest-adventures.js';
 import { cardTarget } from '../sim/constants.js';
 import { dungeonView } from '../sim/dungeon.js';
 import { ALL } from '../sim/bestiary.js';
@@ -100,6 +101,7 @@ export class QuestScreen {
     this.squadDialog = $('#qt-squad');
     this.chatInput = $('#qt-chat-input');
     $('#qt-stance').addEventListener('click', () => this.toggleStance());
+    $('#qt-interact').addEventListener('click', () => this.interact());
     $('#qt-open-squad').addEventListener('click', () => this.showSquad());
     $('#qt-squad-apply').addEventListener('click', () => this.applySquad());
     this.squadDialog.addEventListener('close', () => { if (this.active) this.arena.canvas.focus({ preventScroll: true }); });
@@ -371,6 +373,11 @@ export class QuestScreen {
     this.send({ t: 'qStance', hostile: !this.hostile });
   }
 
+  interact() {
+    if (!this.ready || this.respawn || !this.interaction) return;
+    this.send({ t: 'qInteract', id: this.interaction.id });
+  }
+
   showSquad() {
     if (!this.alive || this.squadDialog.open || !this.deployed.length) return;
     this.clearCardTarget();
@@ -538,9 +545,10 @@ export class QuestScreen {
       return;
     }
     const modal = this.mapDialog.open || this.squadDialog.open;
-    if (pressed && !event.repeat && !modal && (event.code === 'KeyF' || event.code === 'Enter')) {
+    if (pressed && !event.repeat && !modal && ['KeyE', 'KeyF', 'Enter'].includes(event.code)) {
       event.preventDefault();
-      if (event.code === 'KeyF') this.toggleStance();
+      if (event.code === 'KeyE') this.interact();
+      else if (event.code === 'KeyF') this.toggleStance();
       else this.chatInput.focus({ preventScroll: true });
       return;
     }
@@ -675,13 +683,14 @@ export class QuestScreen {
     const index = new Map(msg.ids.map((id, i) => [id, i]));
     const previous = new Map((this.ids || []).map((id, i) => [id, i]));
     const respawn = msg.spawn !== this.spawn;
+    const crossing = msg.crossing !== this.crossing;
     const oldFighters = this.view?.fighters;
     const oldAnim = this.arena.anim;
     const from = new Map(oldFighters?.map((f, i) => [this.ids[i], { x: f.x, y: f.y, aim: f.aim }]) || []);
-    if (this.view && !respawn) this.view.fighters = msg.ids.map((id) => oldFighters[previous.get(id)]);
+    if (this.view && !respawn && !crossing) this.view.fighters = msg.ids.map((id) => oldFighters[previous.get(id)]);
     else this.view = null;
     const vessels = msg.ids.map((id, i) => this.entities.get(id) || (msg.snap.f[i][22] ? null : { name: 'Vessel', look: {}, loadout: {} }));
-    this.arena.anim = respawn ? [] : msg.ids.map((id) => oldAnim[previous.get(id)]);
+    this.arena.anim = respawn || crossing ? [] : msg.ids.map((id) => oldAnim[previous.get(id)]);
     this.remapEffects(msg.snap, index);
     this.view = dungeonView(msg.snap, vessels, LAYOUT, this.view);
     // Vessels of a squad at odds with yours are drawn as the other side.
@@ -689,22 +698,24 @@ export class QuestScreen {
     this.targets = this.view.fighters.map((f, i) => {
       f.side = i;
       if (!f.mon) f.team = foes.has(msg.ids[i]) ? 2 : 0;
+      else if (vessels[i]?.name) f.name = vessels[i].name;
       const target = { x: f.x, y: f.y, aim: f.aim };
       const old = from.get(msg.ids[i]);
-      if (!respawn && old && Math.hypot(f.x - old.x, f.y - old.y) < 185) Object.assign(f, old);
+      if (!respawn && !crossing && old && Math.hypot(f.x - old.x, f.y - old.y) < 185) Object.assign(f, old);
       return target;
     });
     this.ids = msg.ids;
     this.arena.setWorld(this.view);
     this.arena.guides = msg.guides;
     this.authority = { x: msg.center[0], y: msg.center[1], at: performance.now() };
-    if (respawn || !this.guide || Math.hypot(this.authority.x - this.guide.x, this.authority.y - this.guide.y) > 500) {
+    if (respawn || crossing || !this.guide || Math.hypot(this.authority.x - this.guide.x, this.authority.y - this.guide.y) > 500) {
       this.guide = { x: this.authority.x, y: this.authority.y };
       this.arena.guide = this.guide;
       this.arena.reset(false);
       this.arena.updateCamera(1, true);
     }
     this.spawn = msg.spawn;
+    this.crossing = msg.crossing;
     this.respawn = msg.respawn;
     this.hostile = !!msg.hostile;
     this.raid = msg.raid || null;
@@ -715,6 +726,8 @@ export class QuestScreen {
       if (couldEditSquad !== this.canEditSquad) this.paintSquadChoices();
     }
     Object.assign(this.arena.quest, { id: msg.id, stones: new Set(msg.goals.stones), attune: msg.goals.attune || null, raid: this.raid, hostile: this.hostile });
+    this.arena.setExpeditions(msg.expeditions);
+    this.paintExpeditions(msg.expeditions);
     if (msg.players) {
       this.players = msg.players;
       if (this.mapDialog.open) this.paintPlayers();
@@ -742,6 +755,21 @@ export class QuestScreen {
     for (const a of s.h) a[5] = id(a[5]);
     for (const a of s.wl) a[7] = id(a[7]);
     for (const a of s.sh) a[4] = id(a[4]);
+  }
+
+  paintExpeditions(expeditions) {
+    this.interaction = expeditions?.action ?? null;
+    $('#qt-interact').hidden = !this.interaction;
+    if (this.interaction) setText('#qt-interact-label', this.interaction.label);
+    const escort = expeditions?.escort;
+    $('#qt-escort').hidden = !escort;
+    if (!escort) return;
+    const route = BARGE.routes[escort.route];
+    setText('#qt-escort-status', route
+      ? escort.away ? 'Return to the lantern barge' : `${route.name} · ${escort.progress}% to the landing`
+      : 'Choose a route at the lanterns');
+    $('#qt-escort-routes').hidden = !!route;
+    $('#qt-escort-hull').value = escort.hp;
   }
 
   paintHud(msg, index) {
@@ -790,10 +818,21 @@ export class QuestScreen {
   }
 
   paintGoals(msg, subarea) {
-    const { goals, raid } = msg, here = this.guide;
+    const { goals, raid, expeditions } = msg, here = this.guide;
     setText('#qt-stance-label', this.hostile ? (msg.feud ? `Blades raised · ${msg.feud}s` : 'Blades raised') : 'Blades sheathed');
     $('#qt-stance').setAttribute('aria-pressed', String(this.hostile));
     const rows = [];
+    if (expeditions?.escort?.route === -1) {
+      for (const [i, route] of BARGE.routes.entries()) rows.push(['expedition', route.name, `${i ? 'Safer' : 'Faster'} · ${bearing(here, route.choice)}`]);
+    } else if (!expeditions?.escort && !expeditions?.passages?.includes('barge') && Math.hypot(here.x - BARGE.dock.x, here.y - BARGE.dock.y) < 5400) {
+      rows.push(['expedition', BARGE.name, bearing(here, BARGE.dock)]);
+    }
+    const clearing = QUEST_CLEARINGS.find(({ id }) => id === expeditions?.clearing);
+    if (clearing) rows.push(['danger', clearing.name, `Danger · ${bearing(here, clearing)}`]);
+    if (expeditions?.web && !expeditions.web.cleared) {
+      if (expeditions.web.freed === null) rows.push(['expedition', 'Trapped scouts', bearing(here, WEBBED_HALL.scouts)]);
+      if (!expeditions.web.cut) rows.push(['expedition', 'Web winch', bearing(here, WEBBED_HALL.winch)]);
+    }
     if (raid) {
       const site = QUEST_RAID_SITES[raid[0]], clock = `${Math.floor(raid[3] / 60)}:${String(raid[3] % 60).padStart(2, '0')}`;
       const stage = raid[1] ? `wave ${raid[1]}/${QUEST_RAID_WAVES} · ${raid[2]} left` : 'gathering';
@@ -853,6 +892,8 @@ export class QuestScreen {
     this.guide = null;
     this.arena.guide = null;
     this.arena.guides = [];
+    this.arena.setExpeditions();
+    this.paintExpeditions();
     this.arena.bubbles.clear();
     this.players = [];
     this.raid = null;
