@@ -454,7 +454,7 @@ Object.assign(WEAPONS, {
   },
   trident: {
     name: 'Thunder trident', blurb: 'Hurl it and it sticks in the ground as a lightning rod that zaps foes nearby. Attack again to call a bolt down on the rod; the trident comes home with the thunder.',
-    reach: 300, arc: 0.3, moveMul: 1.02, slowDuring: 0.3, special: 'rod', ranged: true, rod: { speed: 900, range: 300, life: 7, every: 0.7, zap: 7, zapR: 170, strike: 18, strikeR: 92 },
+    reach: 300, arc: 0.3, moveMul: 1.02, slowDuring: 0.3, special: 'rod', ranged: true, rod: { speed: 900, range: 300, life: 7, every: 0.7, zap: 6, zapR: 170, strike: 16, strikeR: 92 },
     stats: { damage: 3, speed: 2, reach: 3 },
     combo: [step(0.2, 0.05, 0.26, 12, 160, 0, 0.2)],
   },

@@ -27,7 +27,6 @@ export class DraftScreen {
     this.demo = null;
     this.motes = [];
     $('#slot-new').addEventListener('click', () => this.app.createSlot());
-    $('#slot-duplicate').addEventListener('click', () => this.app.duplicateSlot());
     $('#slot-delete').addEventListener('click', () => {
       if (confirm(`Delete ${this.s.vessel.name}'s slot? Its appearance, loadout and training will be lost.`)) this.app.deleteSlot();
     });
@@ -72,7 +71,6 @@ export class DraftScreen {
     add.disabled = slots.length >= MAX_VESSELS;
     add.textContent = add.disabled ? 'Slots full' : '+ New vessel';
     $('#slot-delete').hidden = slots.length <= 1;
-    $('#slot-duplicate').hidden = add.disabled;
   }
 
   paintSlot(button, { vessel, mind }, redrawPortrait = true) {
