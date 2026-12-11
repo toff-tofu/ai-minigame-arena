@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { SAVE_KEY, setAccountSave } from '../public/js/store.js';
 import { levelXp } from '../public/js/sim/constants.js';
 
@@ -14,8 +15,9 @@ const trained = {
   mind: { rounds: 23 }, progress: { xp: levelXp(40) },
 };
 
-async function openAccount(t, device, cloud, deviceKey = key) {
+async function openAccount(t, device, cloud, deviceKey = key, wasSynced = false) {
   const items = new Map(device ? [[deviceKey, JSON.stringify(device)]] : []);
+  if (wasSynced) items.set(key + '.synced', createHash('sha256').update(JSON.stringify(device)).digest('hex'));
   const puts = [];
   const elements = new Map();
   const globals = {
@@ -95,4 +97,13 @@ test('the original device restores a larger, higher-level roster after an older 
   const { progress, puts } = await openAccount(t, original, older);
   assert.deepEqual(progress.save, original);
   assert.deepEqual(puts, [original]);
+});
+
+test('a synced level 200 device save accepts the Quest reset without a save conflict', async (t) => {
+  const device = { ...trained, progress: { xp: levelXp(200) } };
+  const cloud = { progress: { xp: levelXp(115) }, mind: trained.mind, vessel: trained.vessel };
+  const { progress, puts, items } = await openAccount(t, device, cloud, key, true);
+  assert.deepEqual(progress.save, cloud);
+  assert.deepEqual(JSON.parse(items.get(key)), cloud);
+  assert.deepEqual(puts, []);
 });

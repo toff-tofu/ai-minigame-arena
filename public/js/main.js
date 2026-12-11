@@ -8,7 +8,7 @@ import { initAudio, setSound } from './audio.js';
 import { portrait } from './render/art.js';
 import { Trainer } from './train/trainer.js';
 import { startScreenLoop } from './screen-loop.js';
-import { XP, XP_MULT, UNLOCKS, MAX_LEVEL, levelFor, levelXp, unlockLevel, cappedXp } from './sim/constants.js';
+import { XP, XP_MULT, UNLOCKS, MAX_LEVEL, levelFor, levelXp, unlockLevel } from './sim/constants.js';
 import { unlockName } from './ui/names.js';
 
 import { DraftScreen } from './ui/draft.js';
@@ -29,21 +29,6 @@ function applyLevel40() {
   return true;
 }
 if (progress?.level40GrantAvailable) applyLevel40();
-// A maxed account always sits at the highest level, which opens every unlock.
-if (account?.maxed && state.progress.xp < levelXp(MAX_LEVEL)) {
-  state.progress.xp = levelXp(MAX_LEVEL);
-  saveState(state);
-}
-// Normalize saved XP to the supported range.
-{
-  const xp = cappedXp(state.progress.xp);
-  if (xp !== state.progress.xp) {
-    const wasOver = state.progress.xp >= levelXp(MAX_LEVEL + 1);
-    state.progress.xp = xp;
-    saveState(state);
-    if (wasOver) setTimeout(() => toast(`Levels stop at ${MAX_LEVEL} for now, so your level was set to ${levelFor(xp)}.`, 7000), 900);
-  }
-}
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const combatModes = ['quest', 'fight', 'delve'];
 const activities = await openActivityStore(account?.account ?? null, account ? combatModes : ['quest']);

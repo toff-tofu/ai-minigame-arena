@@ -7,8 +7,8 @@ import { readFileSync } from 'node:fs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { accountId, handleAccount, maxedAccount, onlineAccount, railwayOrigin } from './accounts.js';
-import { fileProgressStore, handleProgress, openLevel40Grant } from './progress.js';
+import { accountId, handleAccount, onlineAccount, railwayOrigin } from './accounts.js';
+import { fileProgressStore, handleProgress, openLevel40Grant, resetFileProgress } from './progress.js';
 import { handleUpgrade } from './ws.js';
 import { createDelve } from './delve.js';
 import { createQuest } from './quest.js';
@@ -109,6 +109,17 @@ const dataDir = database ? null : dataDirectory();
 const store = database ? await openSupabaseStore(database) : openStore(dataDir);
 const ladder = database ? store.profiles : store.loadProfiles();
 const hall = database ? store.hall : store.loadHall();
+function questJournalId(key) {
+  const id = `quest-${createHash('sha256').update(key).digest('base64url')}`;
+  const resetId = id + '-level-200-reset';
+  return Object.hasOwn(ladder, resetId) ? resetId : id;
+}
+if (!database) resetFileProgress(dataDir, (account) => {
+  const id = questJournalId(account);
+  const { questCamps, questStones, questRun, ...profile } = ladder[id] ?? { id };
+  store.saveProfiles([profile]);
+  ladder[id] = profile;
+});
 const level40Grant = database ? store.level40Grant : openLevel40Grant(dataDir, Object.keys(ladder));
 const progressStore = database ? store : fileProgressStore(dataDir);
 const stopBackup = database && process.env.DATABASE_URL ? startRailwayBackup(database, process.env.DATABASE_URL) : null;
@@ -977,7 +988,6 @@ function leaveLastMatches(...group) {
 // Party dungeons (Delve) live in their own module.
 const delve = createDelve({ send, makeCode, cleanVessel, blocked });
 // Quest journals use the existing profile storage and write queue under their own ids.
-const questJournalId = (key) => `quest-${createHash('sha256').update(key).digest('base64url')}`;
 const quest = createQuest({
   send, cleanVessel, accountName: accountUsername, blocked,
   journal: {
@@ -1178,7 +1188,7 @@ function onMessage(c, raw) {
 server.on('upgrade', (req, socket) => {
   if (shuttingDown || !req.url.startsWith('/ws')) { socket.destroy(); return; }
   handleUpgrade(req, socket, (ws) => {
-    const c = { id: nextId++, ws, vessel: null, account: onlineAccount(req), maxed: maxedAccount(req), profile: null, match: null, side: 0, team: 0, room: null, party: null, lastMatch: null };
+    const c = { id: nextId++, ws, vessel: null, account: onlineAccount(req), profile: null, match: null, side: 0, team: 0, room: null, party: null, lastMatch: null };
     clients.set(c.id, c);
     ws.on('message', (raw) => onMessage(c, raw));
     ws.on('close', () => {

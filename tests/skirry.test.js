@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { once } from 'node:events';
 import { get } from 'node:http';
 import { fileURLToPath } from 'node:url';
@@ -495,13 +495,25 @@ test('the one-time level 40 grant preserves higher XP and excludes new accounts 
   const highId = 'b'.repeat(43);
   const signedInId = 'c'.repeat(43);
   const newId = 'd'.repeat(43);
+  const maxId = 'e'.repeat(43);
   const params = encodeParams(createMind(makeRng(1)));
   const saveAt = (xp) => ({ vessel: { name: 'Fern' }, mind: { params, rounds: 23 }, progress: { xp } });
   const lowSave = saveAt(levelXp(25));
   const highSave = saveAt(levelXp(51) + 123);
+  const maxSave = {
+    slots: [{ ...saveAt(0), vessel: { id: '1234567890abcdef', name: 'Wick', loadout: { spell: 'tempest' } } }],
+    activeSlot: 0, progress: { xp: levelXp(200) },
+  };
+  const journalId = (id) => 'quest-' + createHash('sha256').update('google-' + id).digest('base64url');
+  const journal = { questCamps: ['old-camp'], questStones: ['old-stone'], questRun: { id: 'old-run', rewards: ['old-reward'] } };
+  writeFileSync(join(data, 'ladder.json'), JSON.stringify({
+    [journalId(maxId)]: { id: journalId(maxId), ...journal },
+    [journalId(highId)]: { id: journalId(highId), ...journal },
+    ['google-' + maxId]: { id: 'google-' + maxId, bots: { '1234567890abcdef': { rating: 1340 } } },
+  }));
   mkdirSync(join(data, 'progress'));
   writeFileSync(join(data, '.level-30-granted'), '');
-  for (const [id, save] of [[lowId, lowSave], [highId, highSave]]) {
+  for (const [id, save] of [[lowId, lowSave], [highId, highSave], [maxId, maxSave]]) {
     writeFileSync(join(data, 'progress', `google-${id}.json`), JSON.stringify({ revision: 'original', save }));
   }
 
@@ -531,8 +543,8 @@ test('the one-time level 40 grant preserves higher XP and excludes new accounts 
   await startServer();
   const signedInAfter = Date.now();
 
-  function headers(id, signedInAt) {
-    const session = `${id}.${signedInAt + 30 * 24 * 60 * 60 * 1000}`;
+  function headers(id, signedInAt, suffix = '') {
+    const session = `${id}.${signedInAt + 30 * 24 * 60 * 60 * 1000}${suffix}`;
     const signature = createHmac('sha256', secret).update('relay-session:' + session).digest('base64url');
     return { Origin: origin, Cookie: `relay_session=${session}.${signature}`, 'X-Relay-Save-Account': `google-${id}` };
   }
@@ -559,6 +571,19 @@ test('the one-time level 40 grant preserves higher XP and excludes new accounts 
   assert.equal((await put(newId, lowSave, null)).status, 200);
   assert.equal((await fetch(url)).status, 401);
 
+  const reset = await read(maxId);
+  assert.notEqual(reset.revision, 'original');
+  assert.deepEqual(reset.save, { ...maxSave, progress: { xp: levelXp(115) } });
+  assert.equal((await put(maxId, maxSave, reset.revision)).status, 422);
+  assert.deepEqual(await read(maxId), reset);
+  const ladder = storedLadder(data);
+  assert.deepEqual(ladder[journalId(maxId)], { id: journalId(maxId) });
+  assert.deepEqual(ladder[journalId(highId)], { id: journalId(highId), ...journal });
+  assert.equal(ladder['google-' + maxId].bots['1234567890abcdef'].rating, 1340);
+  const account = await (await fetch(origin + '/api/account', { headers: headers(maxId, signedInAfter, '.max') })).json();
+  assert.ok(account.signedIn);
+  assert.equal(account.maxed, undefined);
+
   // Even an older client holding the current revision cannot replace a
   // trained save with a new device's untrained vessel.
   const starter = { vessel: { name: 'New vessel' }, mind: { params }, progress: { xp: levelXp(40) } };
@@ -582,6 +607,7 @@ test('the one-time level 40 grant preserves higher XP and excludes new accounts 
   await startServer();
   assert.deepEqual((await read(lowId)).save, lowSave);
   assert.deepEqual((await read(newId)).save, lowSave);
+  assert.deepEqual(await read(maxId), reset);
 });
 
 test('a bot keeps its own name, shown under its owner\'s public username', { timeout: 10_000 }, async (t) => {

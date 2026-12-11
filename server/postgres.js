@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
 
 const GRANT = 'level-40-accounts.json';
+const RESET_LEVEL_200 = new URL('../supabase/migrations/20261211021515_cap_account_level_and_reset_quest.sql', import.meta.url);
 export const IMPORTED = 'railway-import';
 
 export function supabasePool(value = process.env.SKIRRY_DATABASE_URL) {
@@ -59,6 +60,11 @@ export async function openSupabaseStore(pool) {
     waiting = true;
     await delay(1000);
   }
+  // The journal reset must complete before the server loads Quest progress.
+  await transaction(pool, async (db) => {
+    await db.query("set local statement_timeout = '90s'");
+    await db.query(readFileSync(RESET_LEVEL_200, 'utf8'));
+  });
   const { rows } = await pool.query("select kind,id,body from skirry.records where kind <> 'progress'");
   const meta = new Map(rows.filter((row) => row.kind === 'meta').map(({ id, body }) => [id, body]));
   if (!meta.has(GRANT)) throw new Error('Supabase is missing the level 40 rollout record.');

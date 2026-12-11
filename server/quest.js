@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { QuestWorld } from '../public/js/sim/quest.js';
-import { QUEST_CAMPS, QUEST_SEED, QUEST_SQUAD_LIMIT, QUEST_START_CAMP, questCampUnlocks } from '../public/js/sim/quest-data.js';
+import { QUEST_SEED, QUEST_SQUAD_LIMIT, QUEST_START_CAMP, questCampUnlocks } from '../public/js/sim/quest-data.js';
 import { questStoneAttunements } from '../public/js/sim/quest-sites.js';
 
 const TICK_MS = 1000 / 60;
@@ -31,8 +31,6 @@ export function createQuest({ send, cleanVessel, accountName = () => '', journal
   let last = clock(), nextPrune = last, elapsed = 0, frames = 0, nextPhase = 0;
 
   const error = (client, text) => send(client, { t: 'qError', text });
-  // A maxed account has every camp open without travelling to it.
-  const openCamps = (c, saved) => questCampUnlocks(c.maxed ? QUEST_CAMPS.map(({ id }) => id) : saved?.questCamps);
   const clientKey = (c, token) => c.account || (/^[a-f0-9]{32}$/i.test(String(token || '')) ? `guest:${token}` : null);
   const hasRun = (c) => {
     const key = c.account || c.questKey;
@@ -180,7 +178,7 @@ export function createQuest({ send, cleanVessel, accountName = () => '', journal
       const session = sessions.get(key) ?? (msg.resume && !blocked(client, 'quest', false) ? restore(key, client, saved, clock()) : null);
       send(client, {
         t: 'qWelcome', seed,
-        camps: [...(client.maxed ? openCamps(client) : session?.squad.camps ?? openCamps(client, saved))],
+        camps: [...(session?.squad.camps ?? questCampUnlocks(saved?.questCamps))],
         stones: [...(session?.squad.stones ?? questStoneAttunements(saved?.questStones))],
         instance: session?.id ?? journal.get(key)?.questRun?.id,
       });
@@ -212,7 +210,7 @@ export function createQuest({ send, cleanVessel, accountName = () => '', journal
       if (existing) { connect(client, existing); pending(client); return; }
       const vessels = squadVessels(msg.vessels, cleanVessel);
       if (!vessels) { error(client, 'Pick between one and five different Draft vessels.'); return; }
-      const unlocked = [...openCamps(client, saved)];
+      const unlocked = [...questCampUnlocks(saved?.questCamps)];
       const start = msg.camp ?? QUEST_START_CAMP.id;
       if (!unlocked.includes(start)) { error(client, 'Travel to that camp in Quest to unlock it.'); return; }
       const display = (client.account && accountName(client.account)) || 'Guest';

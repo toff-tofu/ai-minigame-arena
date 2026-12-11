@@ -46,10 +46,10 @@ test('ten deep weapons, five deep spells and twenty deep cloaks unlock between l
   assert.equal(Math.max(...UNLOCKS.filter((u) => u.items.some(([k, v]) => DEEP_WEAPONS.includes(v) || DEEP_SPELLS.includes(v) || DEEP_CLOAKS.includes(v))).map((u) => u.level)), 90);
 });
 
-test('twenty-three abyss weapons, nineteen spells and twenty cloaks unlock between levels 92 and 200', () => {
+test('twenty-three abyss weapons, nineteen spells and twenty cloaks unlock between levels 92 and 199', () => {
   const abyss = UNLOCKS.filter((u) => u.level > 90).flatMap((u) => u.items);
   for (const [kind, n] of [['weapon', 23], ['spell', 19], ['cloak', 20]]) assert.equal(abyss.filter(([k]) => k === kind).length, n, kind);
-  assert.equal(Math.max(...UNLOCKS.map((u) => u.level)), 200);
+  assert.equal(Math.max(...UNLOCKS.map((u) => u.level)), MAX_LEVEL);
   assert.equal(new Set(abyss.map(([k, v]) => k + v)).size, 62);
   for (const [k, v] of abyss) {
     const def = { weapon: WEAPONS, spell: SPELLS, cloak: CLOAKS }[k][v];
@@ -57,16 +57,21 @@ test('twenty-three abyss weapons, nineteen spells and twenty cloaks unlock betwe
   }
 });
 
-test('XP advances past the old caps and stops at level 200', () => {
-  assert.equal(MAX_LEVEL, 200);
+test('XP stops at level 199 and old level 200 saves are reset to level 115', () => {
+  assert.equal(MAX_LEVEL, 199);
+  assert.equal(RESET_LEVEL, 115);
   assert.equal(cappedXp(levelXp(75) + 100), levelXp(75) + 100);
   for (const id of ['fangs', 'crescent', 'coffin', 'kusari']) {
     const level = unlockLevel('weapon', id);
     assert.equal(levelFor(cappedXp(levelXp(level))), level, `${id} can be unlocked`);
   }
-  assert.equal(levelFor(levelXp(201)), 200);
-  assert.equal(cappedXp(levelXp(201) - 1), levelXp(200));
-  assert.equal(cappedXp(levelXp(201)), levelXp(RESET_LEVEL));
+  assert.equal(levelFor(levelXp(200)), MAX_LEVEL);
+  assert.equal(levelFor(Infinity), MAX_LEVEL);
+  assert.equal(cappedXp(levelXp(200) - 1), levelXp(MAX_LEVEL));
+  for (const xp of [levelXp(200), levelXp(201), String(levelXp(200)), Infinity]) {
+    assert.equal(cappedXp(xp), levelXp(RESET_LEVEL));
+  }
+  assert.equal(unlockLevel('spell', 'tempest'), MAX_LEVEL);
 });
 
 test('mend heals far more and heals allies close by', () => {

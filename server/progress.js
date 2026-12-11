@@ -3,9 +3,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFile
 import { join } from 'node:path';
 import { accountSession, onlineAccount } from './accounts.js';
 import { decodeParams } from '../public/js/sim/brain.js';
-import { levelXp } from '../public/js/sim/constants.js';
+import { hasLegacyMaxXp, levelXp } from '../public/js/sim/constants.js';
 import { MAX_VESSELS } from '../public/js/store.js';
-import { wouldLoseProgress } from '../public/js/save-progress.js';
+import { normalizeSaveXp, wouldLoseProgress } from '../public/js/save-progress.js';
 
 // Big minds (up to about 90k weights each, twelve vessels and eight rivals) fit with room to spare.
 const MAX_SAVE_BYTES = 24 * 1024 * 1024;
@@ -37,6 +37,26 @@ function writeJson(file, record) {
   renameSync(file + '.tmp', file);
 }
 
+export function resetFileProgress(dataDir, resetQuest) {
+  const dir = join(dataDir, 'progress');
+  if (!existsSync(dir)) return;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isFile() || !/^google-[\w-]{43}\.json$/.test(entry.name)) continue;
+    const file = join(dir, entry.name);
+    let record;
+    try { record = readProgress(file); }
+    catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      console.warn('Could not read a local save for the level 200 reset.');
+      continue;
+    }
+    if (!hasLegacyMaxXp(record.save?.progress?.xp)) continue;
+    // Clear Quest before replacing the XP so an interrupted reset can be retried.
+    resetQuest(entry.name.slice(0, -5));
+    writeJson(file, { ...record, revision: randomUUID(), save: normalizeSaveXp(record.save) });
+  }
+}
+
 function grantLevel40(current) {
   if (!current.save?.progress || current.level40Granted) return current;
   const { save } = current;
@@ -60,7 +80,7 @@ export function fileProgressStore(dataDir) {
     saveProgress(id, expected, state) {
       if (version(readProgress(path(id))) !== expected) return false;
       mkdirSync(dir, { recursive: true });
-      writeJson(path(id), state);
+      writeJson(path(id), { ...state, save: normalizeSaveXp(state.save) });
       return true;
     },
   };
@@ -119,7 +139,7 @@ export async function handleProgress(req, res, store, level40Grant) {
       const { revision, save, level40Granted } = next;
       const level40GrantAvailable = eligible && !level40Granted;
       return res.writeHead(200, { 'Content-Type': 'application/json' })
-        .end(JSON.stringify({ revision, save, ...(level40GrantAvailable && { level40GrantAvailable }) }));
+        .end(JSON.stringify({ revision, save: normalizeSaveXp(save), ...(level40GrantAvailable && { level40GrantAvailable }) }));
     }
     return res.writeHead(503).end();
   }
@@ -145,6 +165,8 @@ export async function handleProgress(req, res, store, level40Grant) {
     return res.writeHead(400).end();
   }
 
+  if (hasLegacyMaxXp(save.progress.xp)) return res.writeHead(422).end();
+  save = normalizeSaveXp(save);
   const { state: current, version } = await store.readProgress(id);
   if ((req.headers['x-relay-save-revision'] || null) !== current.revision || wouldLoseProgress(save, current.save)) {
     return res.writeHead(409).end();

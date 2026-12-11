@@ -2,6 +2,13 @@ import { cappedXp, levelXp, START_LEVEL } from './sim/constants.js';
 
 export const saveSlots = (save) => Array.isArray(save.slots) ? save.slots : [save];
 
+export function normalizeSaveXp(save) {
+  if (!save?.progress) return save;
+  const xp = cappedXp(save.progress.xp);
+  if (xp === save.progress.xp) return save;
+  return { ...save, progress: { ...save.progress, xp } };
+}
+
 function hasProgress(save, allowLegacyStarter = false) {
   const xp = Number(save.progress?.xp);
   // A starter from another device may predate the level 1 default or have received the level 40 grant.

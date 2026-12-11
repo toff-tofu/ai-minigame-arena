@@ -1,6 +1,6 @@
 import { readSave, SAVE_KEY, setAccountSave, suspendSaves } from './store.js';
 import { openAccountCache } from './account-cache.js';
-import { saveSlots, wouldLoseProgress } from './save-progress.js';
+import { normalizeSaveXp, saveSlots, wouldLoseProgress } from './save-progress.js';
 
 const signIn = document.getElementById('google-signin');
 const signOut = document.getElementById('google-signout');
@@ -75,13 +75,18 @@ async function restoreProgress(account) {
   try { device = JSON.parse(await cache.read(key)); } catch { /* unreadable copy */ }
   let hasAccountCopy = Boolean(device);
   device ??= readSave();
-  let startingSave = device;
-  if (device && !device.pristine) {
-    pending = JSON.stringify(device);
-    cached = pending;
-    localWrite = hasAccountCopy
-      ? Promise.resolve(true)
-      : cache.write(key, pending, { ifMissing: true }).then(() => true, () => false);
+  let startingSave = normalizeSaveXp(device);
+  const normalizedDevice = device && startingSave !== device ? JSON.stringify(startingSave) : null;
+  if (startingSave && !startingSave.pristine) {
+    pending = normalizedDevice ?? JSON.stringify(startingSave);
+    if (hasAccountCopy && startingSave !== device) {
+      void cacheSave(pending);
+    } else {
+      cached = pending;
+      localWrite = hasAccountCopy
+        ? Promise.resolve(true)
+        : cache.write(key, pending, { ifMissing: true }).then(() => true, () => false);
+    }
   }
 
   async function readRemote() {
@@ -153,7 +158,9 @@ async function restoreProgress(account) {
         revision = remote.revision;
         return true;
       }
-      const changed = local && !wouldLoseProgress(local, remote.save) && await fingerprint(deviceSave) !== previous;
+      // Lowering legacy XP is a migration, even when the cached save was already synced.
+      const comparedSave = deviceSave === normalizedDevice && device ? JSON.stringify(device) : deviceSave;
+      const changed = local && !wouldLoseProgress(local, remote.save) && await fingerprint(comparedSave) !== previous;
       if (deviceSave !== pending) continue;
       if (changed) {
         const choice = await chooseSave(local, remote.save);

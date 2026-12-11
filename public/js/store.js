@@ -1,6 +1,6 @@
 // Saves the vessel slots and the progress shared by all of them.
 
-import { DEFAULT_LOOK, DEFAULT_LOADOUT, DEFAULT_PRAISE, CARD_TEMPLATES, MAX_CARDS, LOOK, WEAPONS, SPELLS, CLOAKS, ARENAS, START_LEVEL, levelXp, cardTarget, cleanRules } from './sim/constants.js';
+import { DEFAULT_LOOK, DEFAULT_LOADOUT, DEFAULT_PRAISE, CARD_TEMPLATES, MAX_CARDS, LOOK, WEAPONS, SPELLS, CLOAKS, ARENAS, cappedXp, cardTarget, cleanRules } from './sim/constants.js';
 import { createMind, encodeParams, decodeParams, growMoments, copyHead, encodeHalf, decodeHalf, archOf, isLegacyLength, DEFAULT_SHAPE, DEFAULT_SIZE } from './sim/brain.js';
 import { DEFAULT_SETTINGS, makeOptimizer } from './sim/es.js';
 import { PARTNER_ORDER } from './sim/partners.js';
@@ -202,7 +202,7 @@ export function loadState(raw = readSave()) {
     slots: slots.length ? slots : [freshVessel()],
     activeSlot,
     record: { wins: 0, losses: 0, draws: 0, ...raw?.record },
-    progress: { xp: levelXp(START_LEVEL), ...raw?.progress },
+    progress: { ...raw?.progress, xp: cappedXp(raw?.progress?.xp) },
     settings: { sound: true, shake: 1, autoPlay: true, queueMode: 'duel', ...settings },
     seenIntro: !!raw?.seenIntro,
     sparring: (Array.isArray(raw?.sparring) ? raw.sparring : []).map(readSparring).filter(Boolean).slice(-MAX_SPARRING),
@@ -230,7 +230,7 @@ function encodeState(s) {
     slots: s.slots.map(encodeVessel),
     activeSlot: s.activeSlot,
     record: s.record,
-    progress: s.progress,
+    progress: { ...s.progress, xp: cappedXp(s.progress.xp) },
     settings: s.settings,
     sparring: s.sparring.map((r) => ({ ...r, params: encodeParams(r.params) })),
   };

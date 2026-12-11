@@ -416,7 +416,7 @@ export const CLOAKS = {
   none: { name: 'No cloak', blurb: '', hidden: true },
 };
 
-// ---- The abyss kit (levels 92 to 200). Every item here has a mechanic of its
+// ---- The abyss kit (levels 92 to 199). Every item here has a mechanic of its
 // own (see abyss.js): none of them is a retuned older item. Three of the
 // weapons are throwers that lob over everything in the way.
 const TAU_C = Math.PI * 2;
@@ -705,19 +705,18 @@ export const ARENAS = [
 export const XP = { round: 1, practice: 25, practiceWin: 25, online: 50, onlineWin: 50, ranked: 90, rankedWin: 160, rankedStreak: 30, rankedStreakMax: 5 };
 // Every XP gain is multiplied by this before it is added.
 export const XP_MULT = 1.3;
-// Levels stop at MAX_LEVEL. A save found above it is set back to RESET_LEVEL.
-export const MAX_LEVEL = 200;
-export const RESET_LEVEL = 65;
+export const MAX_LEVEL = 199;
+export const RESET_LEVEL = 115;
 // A brand-new save starts at this level.
 export const START_LEVEL = 1;
 export const levelXp = (l) => 50 * (l - 1) * l; // total XP needed to reach level l
 export const levelFor = (xp) => { let l = 1; while (l < MAX_LEVEL && xp >= levelXp(l + 1)) l++; return l; };
-// The XP a save may hold: never below the start of START_LEVEL, above the cap
-// it drops back to RESET_LEVEL, and it never climbs past the start of MAX_LEVEL.
+// Level 200 was awarded by older builds. Those saves start again at level 115.
+export const hasLegacyMaxXp = (xp) => Number(xp) >= levelXp(200);
 export function cappedXp(xp) {
-  xp = Math.max(levelXp(START_LEVEL), Number(xp) || 0);
-  if (xp > levelXp(MAX_LEVEL + 1) - 1) return levelXp(RESET_LEVEL);
-  return Math.min(xp, levelXp(MAX_LEVEL));
+  xp = Number(xp) || 0;
+  if (hasLegacyMaxXp(xp)) return levelXp(RESET_LEVEL);
+  return Math.max(levelXp(START_LEVEL), Math.min(xp, levelXp(MAX_LEVEL)));
 }
 export const STARTER = {
   weapon: ['sword', 'dagger'], spell: ['blast', 'dash'], cloak: ['moth', 'bell'],
@@ -790,7 +789,7 @@ export const UNLOCKS = [
   { level: 86, items: [['spell', 'gale']] },
   { level: 88, items: [['weapon', 'kusari']] },
   { level: 90, items: [['cloak', 'void']] },
-  // ---- The abyss kit (levels 92 to 200), with three abyss throwers.
+  // ---- The abyss kit (levels 92 to 199), with three abyss throwers.
   { level: 92, items: [['weapon', 'bonesaw']] },
   { level: 94, items: [['cloak', 'aurora']] },
   { level: 96, items: [['spell', 'sunbeam']] },
@@ -852,7 +851,7 @@ export const UNLOCKS = [
   { level: 195, items: [['spell', 'starfall']] },
   { level: 196, items: [['weapon', 'prism']] },
   { level: 198, items: [['cloak', 'eclipse']] },
-  { level: 200, items: [['spell', 'tempest']] },
+  { level: MAX_LEVEL, items: [['spell', 'tempest']] },
 ];
 // The level an item unlocks at (1 for starter items).
 export function unlockLevel(kind, id) {
