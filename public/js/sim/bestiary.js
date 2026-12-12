@@ -117,7 +117,7 @@ export const MONSTERS = {
     name: 'Gloom Moth', biome: 'grove', tier: 1, cost: 1, flies: true,
     line: 'Dusty wings that shed glowing spores in threes.',
     hp: 24, r: 15, speed: 150, move: 'orbit', keep: 260, blood: '#b8a3d8',
-    attacks: [bolt({ id: 'spores', count: 3, spread: 0.32, speed: 260, dmg: 6, look: 'spore', windup: 0.55 })],
+    attacks: [bolt({ id: 'spores', count: 3, spread: 0.32, speed: 260, dmg: 6, look: 'spore', windup: 0.55, popAtRange: true })],
   },
   creeper: {
     name: 'Bramble Creeper', biome: 'grove', tier: 2, cost: 2,
@@ -456,7 +456,7 @@ export const BOSSES = {
     attacks: [
       burrow({ id: 'surface', active: 1.5, speed: 360, r: 116, dmg: 18, kb: 520, cd: 4.6, look: 'water', range: [0, 900], nova: { count: 10, speed: 220, dmg: 8, look: 'bubble' } }),
       bite({ id: 'gulp', windup: 0.7, arc: 1.6, reach: 140, dmg: 18, kb: 300, lunge: 420, drain: 20, cd: 2.6, range: [0, 220] }),
-      bolt({ id: 'bubbles', count: 5, spread: 0.5, speed: 170, turn: 1.4, size: 12, life: 4, dmg: 9, cd: 3.4, look: 'bubble', range: [0, 900] }),
+      bolt({ id: 'bubbles', count: 5, spread: 0.5, speed: 170, turn: 1.4, size: 12, life: 4, dmg: 9, cd: 3.4, look: 'bubble', range: [0, 900], popAtRange: true }),
       lob({ id: 'bile', count: 4, scatter: 160, flight: 1, r: 58, dmg: 8, cd: 5, pool: { look: 'poison', r: 70, life: 5, dps: 6, slow: 0.7 }, look: 'bottle', range: [0, 900] }),
       spiral({ id: 'gush', arms: 3, spin: -1.6, every: 0.14, active: 3, dmg: 8, cd: 6, look: 'bubble' }),
       summon({ id: 'spawn', type: 'leech', count: 3, cd: 12, max: 7 }),
@@ -492,8 +492,8 @@ const COAST_CREATURES = {
   wrackwisp: {
     name: 'Wrack Wisp', biome: 'bog', hp: 48, r: 14, speed: 115, flies: true,
     move: 'kite', keep: 195, blood: '#81ab9d',
-    attacks: [bolt({ id: 'saltlight', count: 3, spread: 0.4, cd: 2.5, look: 'bubble' }),
-      nova({ id: 'wash', range: [0, 120], count: 7, speed: 210, look: 'bubble' })],
+    attacks: [bolt({ id: 'saltlight', count: 3, spread: 0.4, cd: 2.5, look: 'bubble', popAtRange: true }),
+      nova({ id: 'wash', range: [0, 120], count: 7, speed: 210, look: 'bubble', popAtRange: true })],
   },
   ballastguard: {
     name: 'Ballast Guard', title: 'Keeper of the Black Buoy', biome: 'bog', boss: true,

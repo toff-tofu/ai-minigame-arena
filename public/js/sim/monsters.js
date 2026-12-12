@@ -95,6 +95,7 @@ function fireBolt(world, f, ang, a, x = f.x + Math.cos(ang) * (rad(f) + 6), y = 
   world.bolts.push({
     id: nextId(world), x, y, ang, speed: a.speed * (f.delve?.boltSpeed ?? 1), turn: a.turn || 0, r: (a.size || 8) * (f.delve?.boltSize ?? 1),
     dmg: a.dmg * world.scale.dmg, kb: a.kb ?? 120, life: a.life || 3, t: 0, team: f.team, owner: f.side, look: a.look || 'orb',
+    popAtRange: a.popAtRange,
   });
 }
 
@@ -119,7 +120,8 @@ function clearTells(world, f) {
 }
 
 function addWave(world, f, x, y, a) {
-  world.waves.push({ id: nextId(world), x, y, r: rad(f) * 0.6, speed: a.speed, maxR: a.maxR, width: a.width || 26, dmg: a.dmg * world.scale.dmg, kb: a.kb ?? 240, team: f.team, owner: f.side, hit: new Set(), look: a.look || 'dust' });
+  const startR = rad(f) * 0.6;
+  world.waves.push({ id: nextId(world), x, y, r: startR, startR, speed: a.speed, maxR: a.maxR, width: a.width || 26, dmg: a.dmg * world.scale.dmg, kb: a.kb ?? 240, team: f.team, owner: f.side, hit: new Set(), look: a.look || 'dust' });
   emit(world, { type: 'waveStart', x, y, look: a.look || 'dust' });
 }
 
@@ -983,6 +985,7 @@ function update(world) {
   // Projectiles.
   for (let i = world.bolts.length - 1; i >= 0; i--) {
     const b = world.bolts[i];
+    const flight = b.popAtRange ? Math.min(dt, b.life - b.t) : dt;
     b.t += dt;
     if (b.turn) {
       let best = null, bd = 700;
@@ -993,21 +996,28 @@ function update(world) {
       }
       if (best) b.ang = wrapAngle(b.ang + clamp(angleDiff(Math.atan2(best.y - b.y, best.x - b.x), b.ang), -b.turn * dt, b.turn * dt));
     }
-    const nx = b.x + Math.cos(b.ang) * b.speed * dt, ny = b.y + Math.sin(b.ang) * b.speed * dt;
-    let pop = b.t >= b.life || outOfBounds(world, nx, ny, 10);
-    if (!pop && (world.terrain || world.walls.length) && wallCut(world, b.x, b.y, nx, ny) < 1) { pop = true; emit(world, { type: 'boltBlocked', x: b.x, y: b.y }); }
+    const nx = b.x + Math.cos(b.ang) * b.speed * flight, ny = b.y + Math.sin(b.ang) * b.speed * flight;
+    let end = outOfBounds(world, nx, ny, 10) ? 'bounds' : b.t >= b.life ? 'range' : null;
+    if ((!end || (end === 'range' && b.popAtRange)) && (world.terrain || world.walls.length) && wallCut(world, b.x, b.y, nx, ny) < 1) {
+      end = 'wall';
+      emit(world, { type: 'boltBlocked', x: b.x, y: b.y });
+    }
     b.x = nx; b.y = ny;
-    if (!pop) {
+    if (!end) {
       for (const v of world.fighters) {
         if (v.st === 'dead' || v.hidden || v.air || v.team === b.team) continue;
         if (Math.hypot(v.x - b.x, v.y - b.y) < rad(v) + b.r) {
           hitTarget(world, world.fighters[b.owner] || null, v, b.dmg, Math.cos(b.ang), Math.sin(b.ang), b.kb, 0.12, 'bolt');
-          pop = true;
+          end = 'hit';
           break;
         }
       }
     }
-    if (pop) { world.bolts.splice(i, 1); emit(world, { type: 'boltPop', x: b.x, y: b.y, look: b.look }); }
+    if (end) {
+      world.bolts.splice(i, 1);
+      const type = end === 'range' && b.popAtRange ? 'boltRangePop' : 'boltPop';
+      emit(world, { type, x: b.x, y: b.y, look: b.look, ...(type === 'boltRangePop' && { r: b.r }) });
+    }
   }
 
   // Marked strikes (slams, rain, spikes, landings, lobs, traps).

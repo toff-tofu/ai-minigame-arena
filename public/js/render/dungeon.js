@@ -20,6 +20,7 @@ import { play } from '../audio.js';
 const TAU = Math.PI * 2;
 const FLOOR_HALF = 700;
 const FLOOR_SCALE = 1.25;
+const BOLT_HEIGHT = 22;
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const easeOut = (k) => 1 - (1 - k) * (1 - k);
 const RED = '#e0303f';
@@ -286,6 +287,12 @@ export class DungeonArena extends Arena {
         case 'boltPop':
           fx.sparks(e.x, e.y, 18, 0, -1, 5, lookOf(e.look).glow, 160);
           break;
+        case 'boltRangePop': {
+          const { glow, core } = lookOf(e.look);
+          fx.effect({ kind: 'boltRangePop', x: e.x, y: e.y, r: e.r, color: glow, dur: 0.24 });
+          fx.sparks(e.x, e.y, BOLT_HEIGHT, 0, -1, 7, core, 120);
+          break;
+        }
         case 'boltBlocked':
           fx.sparks(e.x, e.y, 22, 0, -1, 10, CANDLE, 300);
           snd('clang', { pan, gap: 0.1 });
@@ -870,10 +877,13 @@ export class DungeonArena extends Arena {
   drawWaves(ctx, w) {
     for (const wv of w.waves || []) {
       const col = wv.look === 'fire' ? '#ff8a3a' : wv.look === 'sound' ? '#f4c56a' : RED;
-      ctx.strokeStyle = alpha(col, 0.35);
+      const startR = wv.startR ?? 0;
+      const progress = clamp((wv.r - startR) / Math.max(1, (wv.maxR ?? Infinity) - startR), 0, 1);
+      const fade = 1 - progress ** 1.5;
+      ctx.strokeStyle = alpha(col, 0.35 * fade);
       ctx.lineWidth = wv.width;
       ctx.beginPath(); ctx.arc(wv.x, wv.y, Math.max(1, wv.r), 0, TAU); ctx.stroke();
-      ctx.strokeStyle = alpha(col, 0.95);
+      ctx.strokeStyle = alpha(col, 0.95 * fade);
       ctx.lineWidth = 3;
       ctx.beginPath(); ctx.arc(wv.x, wv.y, Math.max(1, wv.r + wv.width / 2), 0, TAU); ctx.stroke();
       if (wv.look === 'sound') { ctx.setLineDash([6, 8]); ctx.beginPath(); ctx.arc(wv.x, wv.y, Math.max(1, wv.r - wv.width / 2), 0, TAU); ctx.stroke(); ctx.setLineDash([]); }
@@ -984,7 +994,7 @@ export class DungeonArena extends Arena {
     if (!tr) { tr = []; this.boltTrails.set(b.id, tr); if (this.boltTrails.size > 300) this.boltTrails.delete(this.boltTrails.keys().next().value); }
     if (!tr.length || Math.hypot(tr[tr.length - 1][0] - b.x, tr[tr.length - 1][1] - b.y) > 5) tr.push([b.x, b.y]);
     if (tr.length > 7) tr.shift();
-    const h = 22;
+    const h = BOLT_HEIGHT;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineCap = 'round';
@@ -1177,7 +1187,14 @@ export class DungeonArena extends Arena {
   drawDungeonEffects(ctx, base, ground) {
     for (const e of this.fx.effects) {
       const k = e.t / e.dur;
-      if (e.kind === 'summonCircle') {
+      if (e.kind === 'boltRangePop') {
+        ctx.setTransform(base);
+        const [x, y] = this.project(e.x, e.y, BOLT_HEIGHT);
+        const z = this.cam.zoom, grow = easeOut(k);
+        ctx.strokeStyle = alpha(e.color, 0.9 * (1 - grow));
+        ctx.lineWidth = Math.max(1, 3 * z * (1 - k));
+        ctx.beginPath(); ctx.arc(x, y, e.r * z * (1 + 1.5 * grow), 0, TAU); ctx.stroke();
+      } else if (e.kind === 'summonCircle') {
         ground();
         ctx.save();
         ctx.translate(e.x, e.y);

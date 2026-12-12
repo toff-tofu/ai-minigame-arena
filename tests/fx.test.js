@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 // The art module constructs matrices at load time. Shake calculations don't use them.
 globalThis.DOMMatrix ??= class DOMMatrix {};
 const { Fx } = await import('../public/js/render/fx.js');
+const { DungeonArena } = await import('../public/js/render/dungeon.js');
 
 test('stacked screen shake caps the combined offset and preserves its direction', () => {
   const fx = new Fx();
@@ -32,4 +33,18 @@ test('clearing effects resets both screen shake and directional kick', () => {
   fx.shake(1, 10, -5);
   fx.clear();
   assert.deepEqual(fx.shakeOffset(), { x: 0, y: 0, rot: 0 });
+});
+
+test('all three strokes of a sound wave fade as it expands', () => {
+  const levels = [];
+  const ctx = {
+    beginPath() {}, arc() {}, setLineDash() {},
+    stroke() { levels.push(Number(this.strokeStyle.match(/,([^,]+)\)$/)[1])); },
+  };
+  const wave = { x: 0, y: 0, r: 20, startR: 20, maxR: 320, width: 26, look: 'sound' };
+  for (const r of [20, 170, 320]) DungeonArena.prototype.drawWaves(ctx, { waves: [{ ...wave, r }] });
+  for (let i = 0; i < 3; i++) {
+    assert.ok(levels[i] > levels[i + 3] && levels[i + 3] > levels[i + 6]);
+    assert.equal(levels[i + 6], 0);
+  }
 });

@@ -570,7 +570,7 @@ export function packDungeonWorld(w) {
     b: w.bolts.map((b) => [b.id, r1(b.x), r1(b.y), r2(b.ang), b.r, b.look]),
     s: w.strikes.map((s) => [s.id, s.shape === 'line' ? 1 : 0, r1(s.x), r1(s.y), s.r || 0, r1(s.x2 || 0), r1(s.y2 || 0), s.w || 0, r2(s.t), r2(s.delay), s.look, s.trap ? 1 : 0]),
     tl2: w.tells.map((t) => [r1(t.x), r1(t.y), r1(t.x2), r1(t.y2), t.w, r2(t.k), t.look]),
-    wv: w.waves.map((x) => [x.id, r1(x.x), r1(x.y), r1(x.r), x.width, x.look]),
+    wv: w.waves.map((x) => [x.id, r1(x.x), r1(x.y), r1(x.r), x.width, x.look, r1(x.startR ?? 0), x.maxR]),
     bm: w.beams.map((x) => [x.id, (x.segs || []).map((s) => s.map(r1)), x.width, r2(x.t), r2(x.dur), x.look]),
     z: w.zones.map((x) => [x.id, r1(x.x), r1(x.y), x.r, r2(x.t), x.life, x.look]),
     lb: w.lobs.map((x) => [x.id, r1(x.x0), r1(x.y0), r1(x.x1), r1(x.y1), r2(x.t), r2(x.dur), x.look, Math.round(x.h)]),
@@ -646,7 +646,7 @@ export function dungeonView(snap, vessels, layout, view) {
   view.bolts = snap.b.map(([id, x, y, ang, r, look]) => ({ id, x, y, ang, r, look, speed: 300 }));
   view.strikes = snap.s.map(([id, line, x, y, r, x2, y2, w, t, delay, look, trap]) => ({ id, shape: line ? 'line' : 'circle', x, y, r, x2, y2, w, t, delay, look, trap: !!trap }));
   view.tells = snap.tl2.map(([x, y, x2, y2, w, k, look]) => ({ x, y, x2, y2, w, k, look }));
-  view.waves = snap.wv.map(([id, x, y, r, width, look]) => ({ id, x, y, r, width, look }));
+  view.waves = snap.wv.map(([id, x, y, r, width, look, startR, maxR]) => ({ id, x, y, r, width, look, startR, maxR }));
   view.beams = snap.bm.map(([id, segs, width, t, dur, look]) => ({ id, segs, width, t, dur, look }));
   view.zones = snap.z.map(([id, x, y, r, t, life, look]) => ({ id, x, y, r, t, life, look }));
   view.lobs = snap.lb.map(([id, x0, y0, x1, y1, t, dur, look, h]) => ({ id, x0, y0, x1, y1, t, dur, look, h }));

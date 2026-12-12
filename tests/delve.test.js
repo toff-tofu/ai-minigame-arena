@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { makeRng } from '../public/js/sim/rng.js';
 import { createMind, encodeParams, decodeParams } from '../public/js/sim/brain.js';
 import { applyDamage, createWorld, step } from '../public/js/sim/sim.js';
-import { DELVE, Dungeon, planRun, dungeonView, MAX_PARTY } from '../public/js/sim/dungeon.js';
+import { DELVE, Dungeon, planRun, dungeonView, packDungeonWorld, MAX_PARTY } from '../public/js/sim/dungeon.js';
 import { dropHeart, initDungeonWorld, spawnMonster } from '../public/js/sim/monsters.js';
 import { spellCostOf } from '../public/js/sim/cloaks.js';
 import { MAX_HP } from '../public/js/sim/constants.js';
@@ -186,6 +186,50 @@ test('a snapshot rebuilds the room for a client', () => {
   assert.ok(view.fighters.some((f) => f.mon), 'monsters arrive in the view');
   assert.equal(view.room.hw, d.room.hw);
   assert.equal(view.traps.length, d.room.traps.length);
+});
+
+test('selected enemy orbs burst at full travel distance, with ordinary pops on early exits', () => {
+  for (const [type, moveId, bounds, expected] of [
+    ['gloommoth', 'spores', 1200, 'boltRangePop'],
+    ['wrackwisp', 'saltlight', 1200, 'boltRangePop'],
+    ['gloommoth', 'spores', 300, 'boltPop'],
+    ['acolyte', 'mote', 1200, 'boltPop'],
+  ]) {
+    const w = createWorld({ fighters: [] });
+    w.room = { hw: bounds, hh: bounds };
+    initDungeonWorld(w);
+    const move = ALL[type].attacks.find((a) => a.id === moveId);
+    const enemy = spawnMonster(w, type, 0, 0, 0, { move, mt: move.windup, data: {} });
+    enemy.aim = 0;
+    step(w, []);
+    const center = w.bolts.find((b) => b.ang === 0);
+    assert.ok(center, `${type} fires an orb`);
+    const maxX = center.x + center.speed * (center.life - center.t);
+    const pops = [];
+    for (let i = 0; i < 240 && w.bolts.length; i++) {
+      w.events.length = 0;
+      w.ext.update(w);
+      pops.push(...w.events);
+    }
+    assert.equal(w.bolts.length, 0);
+    assert.equal(pops.length, move.count);
+    assert.ok(pops.every((p) => p.type === expected));
+    if (expected === 'boltRangePop') assert.ok(Math.abs(pops.find((p) => p.y === 0).x - maxX) < 1e-8);
+  }
+});
+
+test('expanding enemy waves carry their starting and ending radii in client snapshots', () => {
+  const w = createWorld({ fighters: [] });
+  initDungeonWorld(w);
+  const move = ALL.priest.attacks[0];
+  spawnMonster(w, 'priest', 0, 0, 0, { move, mt: move.windup, data: {} });
+  step(w, []);
+  const snap = JSON.parse(JSON.stringify(packDungeonWorld(w)));
+  const view = dungeonView(snap, [], { traps: [], props: [] });
+  const [wave] = view.waves;
+  assert.equal(wave.startR, 9);
+  assert.equal(wave.maxR, move.maxR);
+  assert.ok(wave.r > wave.startR);
 });
 
 test('an invite circle waits until all six players are ready', async () => {
