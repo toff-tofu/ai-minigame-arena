@@ -5,12 +5,14 @@ import { Match, viewFromSnapshot } from '../sim/match.js';
 import { captureBattle, restoreBattle } from '../sim/battle-checkpoint.js';
 import { createWorld, spellCost, step } from '../sim/sim.js';
 import { decodeParams } from '../sim/brain.js';
+import { TITLES } from '../sim/today.js';
 import { Autopilot } from '../sim/planner.js';
 import { Arena } from '../render/arena.js';
 import { portrait, iconCanvas, idlePose, drawVessel, WISP, BLOOD } from '../render/art.js';
 import { $, el, heartsHTML, drawSealTicks, lobbyCard, partyInviteControls, partySlot, renderCommandCards, toast, fmt } from './widgets.js';
 import { SelfFightControls } from './self-fight-controls.js';
 import { CombatRoster, captureCombatContext, combatContext, restoreCombatContext, vesselForFight, addSparring } from '../store.js';
+import { Today, replayLink, shareText, watchReplay } from './today.js';
 import { play } from '../audio.js';
 import { battleTimestamp, newActivityId, restoreBattleTime } from '../activity-checkpoint.js';
 
@@ -35,7 +37,7 @@ const saveId = (v) => { try { localStorage.setItem(ID_KEY, JSON.stringify(v)); }
 const clock = (ms) => { const t = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 const MODE_NAME = { duel: 'duel', team: 'pair fight', ffa: 'free-for-all', squad: 'squad fight', squad4: '4v4 squad fight', squad5: '5v5 squad fight' };
 // Modes you can only see in your history, never queue for.
-const HISTORY_NAME = { ...MODE_NAME, challenge: 'hall challenge', defense: 'hall defense' };
+const HISTORY_NAME = { ...MODE_NAME, challenge: 'hall challenge', defense: 'hall defense', daily: 'daily challenge' };
 const SQUAD_SIZES = { squad: 3, squad4: 4, squad5: 5 };
 const MAX_SQUAD = 5;
 const isSquad = (mode) => !!SQUAD_SIZES[mode];
@@ -61,6 +63,7 @@ export class FightScreen {
     this.rivals = [];
     this.net = { state: 'idle', since: 0, waiting: { duel: 0, team: 0, ffa: 0, squad: 0, squad4: 0, squad5: 0 }, online: 0, fights: 0, party: null, profile: null, ladder: [], hall: null };
     this.loadRivals();
+    this.today = new Today(app, this);
     $('#seal-core').addEventListener('click', () => {
       if (this.gateMode === 'self') this.startSelf();
       else if (this.net.state === 'searching' || this.roomCode) this.cancel();
@@ -448,10 +451,10 @@ export class FightScreen {
       small.textContent = 'Stop looking';
       if (mode === 'ffa') {
         const waiting = n.waiting.ffa || 1;
-        line.textContent = `Looking for a rated free-for-all. ${waiting} waiting. At least ${FFA_MIN} players needed.`;
+        line.textContent = `Looking for a rated free-for-all. ${waiting} waiting. After 20 seconds, saved bots can fill the empty places.`;
       } else {
         const others = Math.max(0, (n.waiting[mode] || 0) - (n.party?.members.length || 1));
-        line.textContent = `Looking for a ${MODE_NAME[mode]}. ${others ? `${others} other${others === 1 ? '' : 's'} looking too.` : 'Nobody else is looking yet.'}${Date.now() - n.since > 6000 ? ' If nobody turns up within 20 seconds, a house rival steps in for an unrated fight.' : ''}`;
+        line.textContent = `Looking for a ${MODE_NAME[mode]}. ${others ? `${others} other${others === 1 ? '' : 's'} looking too.` : 'Nobody else is looking yet.'}${Date.now() - n.since > 6000 ? ' If nobody turns up within 20 seconds, another player\'s saved bot steps in and the fight still counts. If none fits, you fight a house rival unrated.' : ''}`;
       }
     } else if (isSquad(mode)) {
       const size = this.squadSize;
@@ -464,7 +467,7 @@ export class FightScreen {
     } else if (mode === 'ffa') {
       big.textContent = 'Find a fight';
       small.textContent = 'Everyone for themselves';
-      line.textContent = `Rated. At least ${FFA_MIN} players to start, up to ${FFA_MAX} in an invite circle.`;
+      line.textContent = `Rated. ${FFA_MIN} fighters to start, up to ${FFA_MAX} in an invite circle.`;
     } else {
       big.textContent = leaderBlocked ? 'Ready' : 'Find a fight';
       small.textContent = leaderBlocked ? 'Your leader starts' : mode === 'team' ? 'Two against two' : 'One against one';
@@ -503,7 +506,8 @@ export class FightScreen {
       onCreate: () => this.withServer(() => this.send({ t: 'partyCreate' })),
       onJoin: (code) => this.withServer(() => this.send({ t: 'partyJoin', code })),
       onLeave: () => this.send({ t: 'partyLeave' }),
-    }));
+    }), el('button', { type: 'button', class: 'btn btn-quiet', text: `Share ${vessel.name}`, title: `Make a link that lets a friend fight ${vessel.name} without an account`,
+      onclick: () => this.withServer(() => { this.hello(); this.send({ t: 'link' }); }) }));
   }
 
   renderStanding() {
@@ -537,7 +541,8 @@ export class FightScreen {
       host.append(el('ol', { class: 'recent', 'aria-label': 'Recent fights' }, ...hist.slice(0, 8).map((h) => el('li', { class: h.score === 1 ? 'w' : h.score === 0 ? 'l' : 'd', title: h.mode === 'defense' ? `Your bot ${h.bot} ${h.score === 1 ? 'held off' : h.score === 0 ? 'fell to' : 'drew with'} ${h.vs.join(' and ')} in the hall` : `${h.score === 1 ? 'Won' : h.score === 0 ? 'Lost' : 'Drew'} against ${h.vs.join(' and ')} (${HISTORY_NAME[h.mode] || 'duel'}, ${h.reason === 'ko' ? 'knockout' : 'time'})` },
         el('b', { text: h.score === 1 ? 'W' : h.score === 0 ? 'L' : 'D' }),
         el('span', { text: h.vs.join(' & ') }),
-        el('small', { text: `${h.delta >= 0 ? '+' : '−'}${Math.abs(h.delta)}` })))));
+        el('small', { text: `${h.delta >= 0 ? '+' : '−'}${Math.abs(h.delta)}` }),
+        h.replay && Date.now() - h.at < 7 * 864e5 ? el('button', { type: 'button', class: 'link', text: 'Watch', onclick: () => watchReplay(h.replay) }) : null))));
     }
   }
 
@@ -576,14 +581,14 @@ export class FightScreen {
     mine.innerHTML = '';
     list.innerHTML = '';
     const after = h?.after ?? 2;
-    $('#hall-line').textContent = `Each bot keeps its own rating. After ${after} rated fights it is saved here. You may duel each saved bot once, and the hall picks which one at random: its rating, and some of yours, ride on it.`;
+    $('#hall-line').textContent = `Each bot keeps its own rating. After ${after} rated fights it is saved here. You may duel each saved bot once a day, and the hall picks which one at random: its rating, and some of yours, ride on it.`;
     const rows = h?.mine || [];
     const owner = this.app.username;
     if (!rows.length) mine.append(el('li', { class: 'empty', text: 'Your bots have no rated fights yet.' }));
     for (const b of rows) {
       mine.append(el('li', { class: 'me' },
         b.look ? portrait(b.look, b.loadout || { weapon: 'sword', spell: 'blast', cloak: 'moth' }, 30, 30, { scale: 0.42, feet: -4, weapon: false }) : el('span'),
-        el('span', { class: 'nm', text: b.name }, el('small', { text: owner ? `${owner} · ${b.wins}–${b.losses}` : `${b.wins}–${b.losses}` })),
+        el('span', { class: 'nm', text: b.name }, el('small', { text: `${b.wins}–${b.losses}` }), this.titlePicker(b)),
         el('span', { class: 'tr', text: tierOf(b.rating).name }),
         el('b', { text: String(b.rating) }),
         el('span', { class: `tag${b.saved ? ' saved' : ''}`, text: b.saved ? 'In the hall' : `${b.toGo} to go` })));
@@ -591,7 +596,7 @@ export class FightScreen {
     const others = h?.others || [];
     const left = h?.left ?? others.filter((b) => b.ready).length;
     const busy = (this.match && !this.match.result) || this.net.state === 'searching';
-    const go = el('button', { type: 'button', class: 'btn', text: left ? `Duel a random bot (${left} left)` : 'All dueled', title: left ? 'The hall picks a saved bot you have not dueled yet. Rated. Each bot can be dueled once.' : 'You have dueled every saved bot. New ones appear as players save them.' });
+    const go = el('button', { type: 'button', class: 'btn', text: left ? `Duel a random bot (${left} left)` : 'All dueled today', title: left ? 'The hall picks a saved bot you have not dueled today. Rated.' : 'You have dueled every saved bot today. They are ready again after midnight UTC.' });
     go.disabled = !left || busy;
     go.addEventListener('click', () => this.challenge());
     $('#hall-note').replaceChildren(go);
@@ -601,18 +606,43 @@ export class FightScreen {
     for (const b of others) {
       list.append(el('li', {},
         portrait(b.look, b.loadout || { weapon: 'sword', spell: 'blast', cloak: 'moth' }, 30, 30, { scale: 0.42, feet: -4, weapon: false }),
-        el('span', { class: 'nm', text: b.name }, el('small', { text: `${b.owner} · ${b.wins}–${b.losses}` })),
+        el('span', { class: 'nm', text: b.name }, b.title ? el('small', { class: 'title', text: b.title }) : null, el('small', { text: `${b.owner} · ${b.wins}–${b.losses}` })),
         el('span', { class: 'tr', text: tierOf(b.rating).name }),
         el('b', { text: String(b.rating) }),
-        el('span', { class: `tag${b.ready ? '' : ' saved'}`, text: b.ready ? 'Unfought' : 'Dueled' })));
+        el('span', { class: `tag${b.ready ? '' : ' saved'}`, text: b.ready ? 'Ready' : 'Dueled today' })));
     }
   }
 
-  challenge() {
+  // Earned titles for one of your bots. The best is worn until you pick another.
+  titlePicker(b) {
+    if (!b.titles?.length) return el('small', { class: 'title', text: 'No title yet. Win a rated fight.' });
+    const pick = el('select', { class: 'title', 'aria-label': `Title for ${b.name}`, title: TITLES.map((t) => `${t.name}: ${t.how}`).join('\n') },
+      ...b.titles.map((t) => el('option', { value: t.id, text: t.name, selected: t.name === b.title })));
+    pick.addEventListener('change', () => this.send({ t: 'wear', bot: b.botId, title: pick.value }));
+    return pick;
+  }
+
+  renderRivalry(rivals) {
+    const host = $('#rivalry');
+    host.hidden = !rivals.length;
+    host.replaceChildren(el('div', { class: 'panel-head' }, el('h3', { text: 'Rivalries' })),
+      el('dl', { class: 'lobby-stats' }, ...rivals.flatMap((r) => [el('dt', { text: r.name }),
+        el('dd', { text: `${r.wins} won, ${r.losses} lost${r.nemesis ? ' · your nemesis' : ''}` })])));
+  }
+
+  // Scars come from the ladder, not the save, so they stay out of what gets saved.
+  showScars() {
+    for (const slot of this.s.slots) {
+      Object.defineProperty(slot.vessel.look, 'scars', { value: this.botRecord(slot)?.scars || 0, enumerable: false, configurable: true });
+    }
+  }
+
+  challenge(revenge) {
+    if (revenge) location.hash = '#fight';
     if (this.app.combatBlock('fight', true)) return;
     if (this.mode === 'local' && this.match && !this.match.result) return;
     if (this.net.state === 'searching' || this.roomCode || this.net.ffa) this.cancel();
-    this.withServer(() => { this.hello(); this.send({ t: 'challenge' }); play('pick'); });
+    this.withServer(() => { this.hello(); this.send({ t: 'challenge', revenge }); play('pick'); });
   }
 
   async loadRivals() {
@@ -785,12 +815,14 @@ export class FightScreen {
 
 
   onNet(m) {
+    if (this.today.onNet(m)) return;
     const n = this.net;
     const lobby = () => { if (this.app.active === 'fight') this.renderLobby(); };
     switch (m.t) {
       case 'welcome':
         if (m.key) saveId({ id: m.id, key: m.key });
         n.profile = m.profile;
+        this.showScars();
         lobby();
         break;
       case 'online':
@@ -1074,7 +1106,10 @@ export class FightScreen {
     if (this.app.active === 'fight') play('pick');
     if (m.resumed && this.app.active === 'fight') {
       toast('Back in the fight. Your vessel kept fighting while you were away.', 4000);
-    } else if (!m.resumed && this.vsBots) toast('Nobody else was looking, so a house rival stepped in. This fight is unrated.', 5000);
+    } else if (m.mode === 'daily') toast('Today\'s challenge. Your best score of three tries counts.', 4000);
+    else if (!m.resumed && this.vsBots) toast('Nobody else was looking, so a house rival stepped in. This fight is unrated.', 5000);
+    const ghosts = m.vessels.filter((v) => v.ghost);
+    if (ghosts.length && m.mode !== 'challenge' && !m.resumed) toast(`Nobody else was looking, so ${ghosts.length === 1 ? `${who(ghosts[0])} stepped` : 'saved bots stepped'} in. This fight is rated.`, 5000);
     if (m.mode === 'challenge' && !m.resumed) {
       const foe = m.vessels.find((v) => v.team !== m.team);
       toast(`A rated duel against ${foe ? who(foe) : 'a saved bot'}${foe?.botRating ? `, rated ${foe.botRating}` : ''}.`, 5000);
@@ -1111,7 +1146,7 @@ export class FightScreen {
   onOver(m) {
     if (this.mode !== 'online' || !this.match || this.match.result || m.activity !== this.onlineActivity?.id) return;
     this.net.state = 'idle';
-    if (m.profile) this.net.profile = m.profile;
+    if (m.profile) { this.net.profile = m.profile; this.showScars(); }
     this.showResult(m.result, m);
     if (this.sentCharacter !== this.app.character) this.hello();
     if (this.app.active !== 'fight') {
@@ -1147,8 +1182,9 @@ export class FightScreen {
         const unit = el('div', { class: `hud-unit${i === this.side ? ' self' : ''}` },
           el('div', { class: 'hud-portrait' }, portrait(v[i].look, v[i].loadout, 64, 64, { scale: 0.95, feet: -8, weapon: false })),
           el('div', { class: 'hud-name', text: self && !mine ? `Bot · ${v[i].name}` : v[i].name },
-            !self && v[i].owner && v[i].owner !== v[i].name ? el('span', { class: 'owner hud-owner', text: v[i].ghost ? `${v[i].owner}'s saved bot` : v[i].owner }) : null),
-          el('div', { class: 'hearts', html: heartsHTML(MAX_HP, MAX_HP, mine ? '#e0a22e' : '#c4263d') }),
+            !self && v[i].owner && v[i].owner !== v[i].name ? el('span', { class: 'owner hud-owner', text: v[i].ghost ? `${v[i].owner}'s saved bot` : v[i].owner }) : null,
+            v[i].title ? el('span', { class: 'owner hud-owner title', text: v[i].title }) : null),
+          el('div', { class: 'hearts', html: heartsHTML(v[i].maxHp || MAX_HP, v[i].maxHp || MAX_HP, mine ? '#e0a22e' : '#c4263d') }),
           el('div', { class: 'spirit' }, el('i')),
           self ? el('div', { class: 'hud-values' }) : null,
           self ? el('div', { class: 'hud-spell' }) : null,
@@ -1158,7 +1194,7 @@ export class FightScreen {
         this.hudFor[i] = unit;
       }
     }
-    this.lastHp = v.map(() => MAX_HP);
+    this.lastHp = v.map((x) => x.maxHp || MAX_HP);
   }
 
 
@@ -1307,11 +1343,11 @@ export class FightScreen {
       const hp = Math.max(0, f.hp);
       if (Math.abs(hp - this.lastHp[i]) > 0.01) {
         const ally = (this.vessels[i].team ?? i) === (this.vessels[this.side].team ?? this.side);
-        host.querySelector('.hearts').innerHTML = heartsHTML(hp, MAX_HP, ally ? '#e0a22e' : '#c4263d');
+        host.querySelector('.hearts').innerHTML = heartsHTML(hp, this.vessels[i].maxHp || MAX_HP, ally ? '#e0a22e' : '#c4263d');
         host.classList.toggle('down', hp <= 0);
         if (hp < this.lastHp[i]) {
           const svgs = host.querySelectorAll('.hearts svg');
-          const idx = Math.min(svgs.length - 1, Math.floor(hp / (MAX_HP / HEARTS)));
+          const idx = Math.min(svgs.length - 1, Math.floor(hp / ((this.vessels[i].maxHp || MAX_HP) / HEARTS)));
           svgs[idx]?.classList.add('lost');
         }
         this.lastHp[i] = hp;
@@ -1479,7 +1515,8 @@ export class FightScreen {
     const box = el('div', { class: 'result-box frame' },
       el('h2', { class: draw ? '' : won ? 'win' : 'lose', text: draw ? 'Draw' : won ? (ffa ? 'Last one standing' : 'Victory') : 'Defeat' }),
       el('p', { class: 'why', text: why }),
-      this.mode === 'online' && !this.rated
+      this.matchMode === 'daily' ? el('p', { class: 'delta up', html: `Score <b>${extra.score ?? 0}</b>` })
+        : this.mode === 'online' && !this.rated
         ? el('p', { class: 'delta', text: this.vsBots ? 'Unrated: fights with house rivals do not change your rating or record.' : 'Friendly: no rating change and nothing added to your record.' })
         : extra.delta !== undefined && this.mode === 'online' && this.rated
         ? el('p', { class: `delta ${extra.delta >= 0 ? 'up' : 'down'}`, html: `Rating <b>${extra.delta >= 0 ? '+' : '−'}${Math.abs(extra.delta)}</b> to ${this.net.profile?.rating ?? ''}, ${tierOf(this.net.profile?.rating ?? 1000).name}${extra.repeat ? `<br><small>Worth ${Math.round(Math.max(0.1, 0.6 ** extra.repeat) * 100)}%: fight ${extra.repeat + 1} against them in a day. Repeat fights count for less.</small>` : ''}` })
@@ -1505,16 +1542,27 @@ export class FightScreen {
       again.addEventListener('click', () => self ? this.startSelf() : this.ownFoe ? this.startOwn(this.ownFoe) : this.startLocal(this.rival));
       buttons.append(again);
     } else {
-      if (this.matchMode !== 'friendly' && this.matchMode !== 'challenge') {
+      if (this.matchMode === 'daily') {
+        const again = el('button', { type: 'button', class: 'btn btn-primary', text: 'Try again' });
+        again.addEventListener('click', () => { this.endMatchView(); this.today.startDaily(); });
+        buttons.append(again);
+      } else if (this.matchMode !== 'friendly' && this.matchMode !== 'challenge') {
         const find = el('button', { type: 'button', class: 'btn btn-primary', text: 'Find another fight' });
         find.addEventListener('click', () => { this.endMatchView(); this.queue(); });
         buttons.append(find);
       }
-      if ((v.length === 2 || ffa) && !this.rematchGone && this.matchMode !== 'challenge') {
+      if ((v.length === 2 || ffa) && !this.rematchGone && !['challenge', 'daily'].includes(this.matchMode) && !v.some((x) => x.ghost)) {
         const again = el('button', { type: 'button', id: 'rematch-btn', class: 'btn', text: ffa ? 'Fight again with this group' : 'Ask for a rematch' });
         again.addEventListener('click', () => { this.send({ t: 'rematch' }); again.disabled = true; });
         buttons.append(again);
       }
+    }
+    if (extra.replay) {
+      const watch = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Watch replay' });
+      watch.addEventListener('click', () => watchReplay(extra.replay));
+      const share = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Share' });
+      share.addEventListener('click', () => shareText({ title: 'Share this fight', note: 'Anyone can watch it for 7 days, without an account.', text: replayLink(extra.replay) }));
+      buttons.append(watch, share);
     }
     const back = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Back to the gate' });
     back.addEventListener('click', () => this.endMatchView());

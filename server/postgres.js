@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import pg from 'pg';
 
 const GRANT = 'level-40-accounts.json';
+const EXTRAS = new URL('../supabase/migrations/20261224200000_replays_and_friend_links.sql', import.meta.url);
 const RESET_LEVEL_200 = new URL('../supabase/migrations/20261211021515_cap_account_level_and_reset_quest.sql', import.meta.url);
 // The production database already holds this marker, so keep its original name.
 export const IMPORTED = 'railway-import';
@@ -57,6 +58,16 @@ export async function openSupabaseStore(pool) {
     await db.query("set local statement_timeout = '90s'");
     await db.query(readFileSync(RESET_LEVEL_200, 'utf8'));
   });
+  // Replays and friend links have a table of their own. Without it the game
+  // still runs: replays last until the server restarts, and links are refused.
+  let extras = true;
+  try {
+    const { rows: [{ found }] } = await pool.query("select to_regclass('skirry.extras') is not null as found");
+    if (!found) await transaction(pool, (db) => db.query(readFileSync(EXTRAS, 'utf8')));
+  } catch (err) {
+    extras = false;
+    console.warn('Replays and friend links will not be saved. Run supabase/migrations/20261224200000_replays_and_friend_links.sql in Supabase.', err.code ?? err.name);
+  }
   const { rows } = await pool.query("select kind,id,body from skirry.records where kind <> 'progress'");
   const meta = new Map(rows.filter((row) => row.kind === 'meta').map(({ id, body }) => [id, body]));
   if (!meta.has(GRANT)) throw new Error('Supabase is missing the level 40 rollout record.');
@@ -109,6 +120,25 @@ export async function openSupabaseStore(pool) {
           [id, body, version],
         );
       return rowCount === 1;
+    },
+    async saveExtra(kind, id, data) {
+      if (!extras) { if (kind === 'replay') return; throw new Error('The extras table is missing.'); }
+      await pool.query(
+        `insert into skirry.extras (kind,id,data) values ($1,$2,$3)
+         on conflict (kind,id) do update set data=excluded.data`, [kind, id, data],
+      );
+    },
+    async readExtra(kind, id) {
+      if (!extras) return null;
+      const { rows: [row] } = await pool.query('select data from skirry.extras where kind=$1 and id=$2', [kind, id]);
+      return row?.data ?? null;
+    },
+    async pruneExtra(kind, before, keep) {
+      if (!extras) return;
+      await pool.query(
+        `delete from skirry.extras where kind=$1 and (id < $2 or id not in (
+           select id from skirry.extras where kind=$1 order by id desc limit $3))`, [kind, before, keep],
+      );
     },
     close: () => pool.end(),
   };

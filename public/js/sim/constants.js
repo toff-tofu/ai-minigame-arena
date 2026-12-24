@@ -678,7 +678,9 @@ export const LOOK = {
   eyes: ['round', 'sleepy', 'bright', 'glow'],
   mark: ['moon', 'eye', 'runes', 'spots', 'none'],
   wool: ['#efe4d0', '#d8bd92', '#9a8c86', '#433746', '#c7875f', '#b5c6bb', '#e08a4a', '#7a8a5c', '#5b6f8c', '#2a2430'],
-  cloak: ['#a8243a', '#3d5c8c', '#4a6b39', '#6a3d7c', '#c08a2b', '#2f2934', '#1f6b6b', '#8c4a2b', '#d0c8b8', '#5a1830'],
+  cloak: ['#a8243a', '#3d5c8c', '#4a6b39', '#6a3d7c', '#c08a2b', '#2f2934', '#1f6b6b', '#8c4a2b', '#d0c8b8', '#5a1830',
+    // One for each month's season, earned on the ladder instead of by level. See today.js.
+    '#a9dcec', '#e8b7c8', '#7fb8a4', '#6f8fd0', '#c9d86a', '#f2d16b', '#ff7a45', '#5f5bd6', '#d9822b', '#8f3fae', '#73808c', '#16224a'],
 };
 export const KIND_NAMES = { lamb: 'Lamb', fox: 'Fox', cat: 'Cat', hare: 'Hare', owl: 'Owl', frog: 'Frog', bat: 'Bat' };
 

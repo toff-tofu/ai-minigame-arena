@@ -32,6 +32,7 @@
         <span class="path-step">Quest</span><small>Explore the far coast</small></a>
     </nav>
     <div class="chip" id="vessel-chip">
+      <button class="today-chip" id="today-chip" type="button" hidden></button>
       <span class="chip-portrait" id="chip-portrait"></span>
       <span class="chip-text"><strong id="chip-name">Vessel</strong><span id="chip-mind">A fresh mind</span></span>
       <span class="chip-level" id="chip-level" title="Your level"><b id="chip-lv">1</b><i><em id="chip-xp"></em></i></span>
@@ -61,6 +62,23 @@
     </form>
   </dialog>
 
+  <ul class="award-feed" id="award-feed" role="status"></ul>
+  <dialog class="save-conflict away-dialog frame" id="away-dialog" aria-labelledby="away-title" aria-describedby="away-summary">
+    <h2 class="ornate" id="away-title">While you were away</h2>
+    <p id="away-summary"></p>
+    <ol class="recent news" id="away-list"></ol>
+    <form method="dialog"><button class="btn btn-primary">Continue</button></form>
+  </dialog>
+  <dialog class="replay-dialog" id="replay-dialog" aria-label="Replay">
+    <div id="replay-frame"></div>
+    <form method="dialog" class="row"><button class="btn btn-quiet" type="button" id="replay-share">Share</button><button class="btn btn-quiet">Close</button></form>
+  </dialog>
+  <dialog class="save-conflict share-dialog frame" id="share-dialog" aria-labelledby="share-title" aria-describedby="share-note">
+    <h2 class="ornate" id="share-title"></h2>
+    <p id="share-note"></p>
+    <textarea id="share-text" rows="4" readonly aria-label="Text to share"></textarea>
+    <form method="dialog" class="row"><button class="btn btn-primary" type="button" id="share-copy">Copy</button><button class="btn btn-quiet">Close</button></form>
+  </dialog>
   <main>
     <p class="account-status" id="account-status" role="status" hidden></p>
     <!-- DRAFT -->
@@ -387,14 +405,19 @@
           </section>
         </div>
 
-        <div class="lobby-panel lobby-right frame folio" data-folio="lobby" data-start="standing">
-          <div class="folio-tabs" role="tablist" aria-label="Standing, ladder, hall and practice">
+        <div class="lobby-panel lobby-right frame folio" data-folio="lobby-2" data-start="today">
+          <div class="folio-tabs" role="tablist" aria-label="Today, standing, ladder, hall and practice">
+            <button type="button" role="tab" data-page="today" id="lobby-tab-today"><span>Today</span><small id="tab-today"></small></button>
             <button type="button" role="tab" data-page="standing"><span>Standing</span></button>
             <button type="button" role="tab" data-page="ladder"><span>Ladder</span></button>
             <button type="button" role="tab" data-page="hall"><span>Hall</span><small id="tab-hall"></small></button>
             <button type="button" role="tab" data-page="practice"><span>Practice</span></button>
           </div>
-          <section class="folio-page lobby-page standing" data-page="standing" id="standing" aria-label="Your standing"></section>
+          <section class="folio-page lobby-page today" data-page="today" id="today" aria-label="Today"><p class="fine">Waiting for the server.</p></section>
+          <section class="folio-page lobby-page standing" data-page="standing" aria-label="Your standing">
+            <div class="lobby-page" id="standing"></div>
+            <div class="lobby-page" id="rivalry" hidden></div>
+          </section>
           <section class="folio-page lobby-page ladder" data-page="ladder" aria-labelledby="ladder-title">
             <div class="panel-head"><h3 id="ladder-title">Ladder</h3><span id="ladder-note"></span></div>
             <ol class="ladder-list" id="ladder-list"></ol>

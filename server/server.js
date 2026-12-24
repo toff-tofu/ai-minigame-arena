@@ -12,12 +12,15 @@ import { fileProgressStore, handleProgress, openLevel40Grant, resetFileProgress 
 import { handleUpgrade } from './ws.js';
 import { createDelve } from './delve.js';
 import { createQuest } from './quest.js';
+import { createJournal } from './journal.js';
+import { createReplays, replayId, shownVessel, Tape } from './replays.js';
 import { openStore } from './db.js';
 import { openSupabaseStore, supabasePool } from './postgres.js';
 import { Match } from '../public/js/sim/match.js';
 import { combatPraise } from '../public/js/sim/combat-experience.js';
 import { decodeParams, encodeParams } from '../public/js/sim/brain.js';
 import { Autopilot } from '../public/js/sim/planner.js';
+import { applyTwist, dayKey, noteFeats, seasonOf, titlesOf } from '../public/js/sim/today.js';
 import { WEAPONS, SPELLS, CLOAKS, LOOK, DEFAULT_LOOK, CARD_SIGILS, MAX_CARDS, FFA_MIN, FFA_MAX, ARENAS, cardTarget, cleanRules, cleanText } from '../public/js/sim/constants.js';
 
 const ROOT = resolve(fileURLToPath(new URL('../public', import.meta.url)));
@@ -47,6 +50,8 @@ const server = createServer(async (req, res) => {
       res.end(JSON.stringify({ ok: true, online: clients.size, matches: matches.size, waiting: waitingCounts() }));
       return;
     }
+    if (url.pathname.startsWith('/api/replay/')) return await replays.serve(req, res, url.pathname.slice(12));
+    if (url.pathname.startsWith('/api/duel/')) return await journal.serveLink(req, res, url.pathname.slice(10));
     let path = decodeURIComponent(url.pathname);
     if (path.endsWith('/')) path += 'index.html';
     const file = normalize(join(ROOT, path));
@@ -143,7 +148,7 @@ function profileFor(id, key) {
 }
 
 function createProfile(id, key) {
-  const fresh = { id, key, name: 'Vessel', look: null, rating: START_RATING, best: START_RATING, wins: 0, losses: 0, draws: 0, kos: 0, dealt: 0, taken: 0, fights: 0, streak: 0, history: [], joined: Date.now() };
+  const fresh = { id, key, name: 'Vessel', look: null, rating: START_RATING, best: START_RATING, wins: 0, losses: 0, draws: 0, kos: 0, dealt: 0, taken: 0, fights: 0, streak: 0, history: [], joined: Date.now(), season: seasonOf().id };
   ladder[fresh.id] = fresh;
   saveLadder(fresh.id);
   return fresh;
@@ -215,7 +220,7 @@ function rankOf(p) {
 }
 
 function publicProfile(p) {
-  const { key, met, username, ...rest } = p;
+  const { key, met, username, challenged, journal: kept, ...rest } = p;
   return { ...rest, name: profileName(p), rank: rankOf(p), players: Object.values(ladder).filter((o) => o.fights).length };
 }
 
@@ -229,7 +234,8 @@ function ladderTop(n = 25) {
 // Each vessel slot (a "bot") keeps its own rating inside its owner's profile:
 // profile.bots[botId] = { name, look, loadout, rating, best, fights, wins, losses, draws }.
 // After HALL_AFTER rated fights a bot is saved to the hall, where other players
-// may duel it once each. The hall picks the foe at random; players do not choose.
+// may duel it once a day each. The hall picks the foe at random; players do not
+// choose, except to take revenge once on a bot that beat theirs.
 // Its rating, and its owner's, rides on those duels.
 const HALL_AFTER = 2;
 const DEFENSE_SHARE = 0.5; // an owner's own rating moves half as much while their bot defends
@@ -237,8 +243,8 @@ const DEFENSE_SHARE = 0.5; // an owner's own rating moves half as much while the
 const botRecord = (profile, botId) => (botId && profile?.bots?.[botId]) || null;
 const freshBot = (v) => ({ name: v.name, look: v.look, loadout: v.loadout, rating: START_RATING, best: START_RATING, fights: 0, wins: 0, losses: 0, draws: 0 });
 const hallKey = (pid, botId) => `${pid}.${botId}`;
-// profile.challenged[key] marks a hall bot this player has already dueled (once, ever).
-const dueled = (profile, key) => !!profile?.challenged?.[key];
+// profile.challenged[key] is the day this player last dueled a hall bot.
+const dueled = (profile, key) => profile?.challenged?.[key] === dayKey();
 
 // What the hall keeps of a vessel: enough to field it again.
 const hallVessel = (v) => ({ name: v.name, look: v.look, loadout: v.loadout, cards: v.cards, rules: v.rules, rounds: v.rounds, params: v.paramsB64 });
@@ -249,7 +255,7 @@ function hallEntryView(key, e, viewer) {
   if (!owner || !b) return null;
   return {
     key, name: b.name, owner: profileName(owner), look: b.look, loadout: b.loadout, rounds: e.vessel.rounds,
-    rating: b.rating, wins: b.wins, losses: b.losses, draws: b.draws, fights: b.fights,
+    rating: b.rating, wins: b.wins, losses: b.losses, draws: b.draws, fights: b.fights, title: journal.titleFor(owner, b), scars: b.scars || 0,
     mine: viewer?.id === e.pid, ready: !dueled(viewer, key),
   };
 }
@@ -260,6 +266,7 @@ function hallList(viewer) {
   // Your bots, saved or still on their way to the hall.
   const mine = Object.entries(viewer?.bots || {}).map(([botId, b]) => ({
     botId, name: b.name, look: b.look, loadout: b.loadout, rating: b.rating, wins: b.wins, losses: b.losses, draws: b.draws, fights: b.fights,
+    title: journal.titleFor(viewer, b), titles: titlesOf(b, viewer.journal?.crowns).map(({ id, name }) => ({ id, name })), scars: b.scars || 0,
     saved: !!hall[hallKey(viewer.id, botId)], toGo: Math.max(0, HALL_AFTER - b.fights),
   })).sort((a, b) => b.rating - a.rating);
   const left = all.filter((e) => !e.mine && e.ready).length;
@@ -337,7 +344,8 @@ const seatVessel = (c) => c.fightVessel || c.vessel;
 function publicVessel(c, team) {
   const v = seatVessel(c), owner = c.owner || c;
   const bot = c.ghost ? botRecord(ladder[c.ghost.pid], c.ghost.botId) : botRecord(owner.profile, v.botId);
-  return { name: v.name, owner: v.owner ?? owner.vessel?.owner, look: v.look, loadout: v.loadout, cards: v.cards, rules: v.rules, rounds: v.rounds, params: v.paramsB64, team, rating: owner.profile?.rating ?? START_RATING, botRating: bot?.rating, pid: owner.profile?.id, ghost: !!c.ghost };
+  const profile = c.ghost ? ladder[c.ghost.pid] : owner.profile;
+  return { name: v.name, title: bot ? journal.titleFor(profile, bot) : null, maxHp: v.maxHp, owner: v.owner ?? owner.vessel?.owner, look: bot?.scars ? { ...v.look, scars: bot.scars } : v.look, loadout: v.loadout, cards: v.cards, rules: v.rules, rounds: v.rounds, params: v.paramsB64, team, rating: owner.profile?.rating ?? START_RATING, botRating: bot?.rating, pid: owner.profile?.id, ghost: !!c.ghost };
 }
 
 // A squad's second and third vessels take seats of their own. Like house
@@ -378,6 +386,29 @@ function makeBot(avoid = []) {
   const pool = rivals.filter((r) => !avoid.includes(r.name));
   const v = (pool.length ? pool : rivals)[Math.floor(Math.random() * (pool.length || rivals.length))];
   return { id: nextId++, ws: { open: false, send() {} }, vessel: v, profile: null, bot: true, autopilot: new Autopilot(), match: null, side: 0, team: 0, party: null, lastMatch: null };
+}
+
+// Other players' saved bots to stand in for missing opponents, closest in
+// rating first and rarely the same one twice. Null when the hall has too few.
+const GHOST_MEETINGS = 3; // a day against the same player's bots before house rivals take over
+function standIns(units, count) {
+  const now = Date.now();
+  const players = units.flat();
+  const mine = new Set(profileIds(players));
+  const target = unitRating(players);
+  const open = Object.entries(hall).flatMap(([key, e]) => {
+    const bot = botRecord(ladder[e.pid], e.botId);
+    if (!bot || mine.has(e.pid)) return [];
+    const met = Math.max(...players.map((c) => (c.profile ? recentMeetings(c.profile, [e.pid], now) : 0)));
+    return met >= GHOST_MEETINGS ? [] : [{ key, cost: Math.abs(bot.rating - target) + met * 150 + Math.random() * 60 }];
+  }).sort((a, b) => a.cost - b.cost);
+  const seats = [];
+  for (const { key } of open) {
+    if (seats.length === count) break;
+    const seat = ghostSeat(key);
+    if (seat) seats.push(seat);
+  }
+  return seats.length === count ? seats : null;
 }
 
 const unitOf = (c) => (c.party ? c.party.members : [c]);
@@ -559,11 +590,27 @@ function tryMatch() {
     const [b] = units.splice(i, 1);
     startMatch([a.members, b.members], 'team', [...a.entries, ...b.entries]);
   }
-  // Anyone left waiting too long gets house rivals instead.
-  if (!rivals.length) return;
+  // Anyone left waiting too long faces other players' saved bots, for a rating,
+  // or house rivals when the hall cannot fill the fight.
+  const late = (e) => now - e.since >= BOT_AFTER && e.unit.every((c) => c.ws.open);
+  const waiting = queue.filter((e) => e.mode === 'ffa' && late(e));
+  while (waiting.length) {
+    const first = waiting.shift();
+    const group = [first, ...waiting.filter((e) => !clash(first.unit, e.unit))].slice(0, FFA_MIN - 1);
+    const bots = standIns(group.map((e) => e.unit), FFA_MIN - group.length);
+    for (const e of group.slice(1)) waiting.splice(waiting.indexOf(e), 1);
+    if (bots) startMatch([...group.map((e) => e.unit), ...bots.map((b) => [b])], 'ffa', group);
+  }
   for (const e of [...queue]) {
-    if (e.mode === 'ffa') continue;
-    if (now - e.since < BOT_AFTER || !e.unit.every((c) => c.ws.open)) continue;
+    if (e.mode === 'ffa' || !late(e)) continue;
+    const size = SQUAD_SIZES[e.mode] || 1;
+    const partner = e.mode === 'team' && e.unit.length === 1 ? 1 : 0;
+    const ghosts = standIns([e.unit], partner + (e.mode === 'team' ? 2 : size));
+    if (ghosts) {
+      startMatch([[...e.unit, ...ghosts.splice(0, partner)], ghosts], e.mode, [e]);
+      continue;
+    }
+    if (!rivals.length) continue;
     const names = e.unit.map((c) => c.vessel.name);
     const bot = () => { const b = makeBot(names); names.push(b.vessel.name); return b; };
     if (e.mode === 'duel') startMatch([e.unit, [bot()]], 'duel', [e]);
@@ -575,7 +622,7 @@ function tryMatch() {
 }
 setInterval(tryMatch, 2000);
 
-function startMatch(sides, mode, entries = []) {
+function startMatch(sides, mode, entries = [], daily = null) {
   for (const e of entries) { const i = queue.indexOf(e); if (i >= 0) queue.splice(i, 1); }
   const humans = sides.flat().filter((c) => !c.bot);
   if (humans.some((c) => blocked(c, 'fight', false))) {
@@ -590,17 +637,19 @@ function startMatch(sides, mode, entries = []) {
     leaveQueue(c); c.lastMatch = null; c.team = team; players.push(c);
     // In a squad fight each player brings three vessels: the lead seat plus two puppets.
     c.fightVessel = isSquad(mode) && c.squad ? c.squad[0] : null;
-    if (c.fightVessel) for (const v of c.squad.slice(1)) { const p = makePuppet(c, v); p.team = team; players.push(p); }
+    if (daily) c.fightVessel = { ...applyTwist(c.vessel, daily.twist, c.bot), study: null };
+    else if (c.fightVessel) for (const v of c.squad.slice(1)) { const p = makePuppet(c, v); p.team = team; players.push(p); }
   }));
-  const seed = Math.floor(Math.random() * 2 ** 31);
+  const seed = daily?.seed ?? Math.floor(Math.random() * 2 ** 31);
   const vessels = players.map((c) => ({ ...seatVessel(c), team: c.team }));
   const learn = vessels.flatMap((v, i) => v.study !== null && !players[i].bot ? [i] : []);
   // Every queued fight takes place in a random clearing, each with its own shape and traps.
-  const arena = ARENAS[Math.floor(Math.random() * ARENAS.length)].id;
+  const arena = daily?.arena ?? ARENAS[Math.floor(Math.random() * ARENAS.length)].id;
   const match = new Match({ vessels, seed, learn, arena });
   // A saved player bot (a challenge) is rated; house rivals are not.
   const vsBots = players.some((c) => c.bot && !c.ghost);
   const m = { match, players, profiles: players.map((c) => c.profile), mode, vsBots, arena, seed, rated: mode !== 'friendly' && !vsBots, last: performance.now(), sendAcc: 0, events: [], doneAt: 0, rematch: players.map(() => false), id: nextId++, activity: randomUUID() };
+  if (m.rated || daily) Object.assign(m, { tape: new Tape(), replay: replayId(), day: daily?.day });
   matches.add(m);
   m.vessels = players.map((c) => publicVessel(c, c.team));
   players.forEach((c, side) => { c.match = m; c.side = side; });
@@ -767,6 +816,7 @@ async function saveMatchResult(m, r) {
   const expected = expectations(ratings);
   const botExpected = expectations(botRatings);
   const now = Date.now();
+  const defences = {};
   const outcomeOf = (team) => (r.winner < 0 ? 1 / ratings.length : r.winner === team ? 1 : 0);
   const scoreOf = (team) => (r.winner < 0 ? 0.5 : r.winner === team ? 1 : 0);
   // Work on copies so a failed save can be retried without applying Elo twice.
@@ -779,7 +829,8 @@ async function saveMatchResult(m, r) {
     if (!profile) return [];
     const team = teams[side];
     const p = copyOf(profile);
-    const opponents = m.profiles.filter((o, i) => o && teams[i] !== team).map((o) => o.id);
+    // Saved bots count as meetings with their owner, so one weak bot cannot be farmed.
+    const opponents = m.players.flatMap((o, i) => (teams[i] === team ? [] : [m.profiles[i]?.id ?? o.ghost?.pid ?? []].flat()));
     const repeat = recentMeetings(p, opponents, now);
     // A squad's stats are the sum of all of its vessels.
     const st = ownSides(m, m.players[side]).map((s) => r.stats[s]).reduce((a, b) => ({ kos: (a.kos || 0) + (b.kos || 0), dealt: a.dealt + b.dealt, taken: a.taken + b.taken }));
@@ -789,6 +840,7 @@ async function saveMatchResult(m, r) {
     p.rating += delta;
     p.best = Math.max(p.best, p.rating);
     tally(p, score);
+    p.seasonFights = (p.seasonFights || 0) + 1;
     if (score === 1) p.streak = Math.max(1, p.streak + 1); else if (score === 0) p.streak = Math.min(-1, p.streak - 1); else p.streak = 0;
     p.kos += st.kos || 0;
     p.dealt += Math.round(st.dealt);
@@ -797,11 +849,13 @@ async function saveMatchResult(m, r) {
     p.look = vessels[side].look;
     const vs = isSquad(m.mode)
       ? m.players.filter((o, i) => !o.puppet && teams[i] !== team).map((o) => (o.profile ? profileName(o.profile) : seatVessel(o).name))
-      : vessels.filter((v) => v.team !== team).map((v) => (v.owner && m.mode === 'challenge' ? `${v.name} (${v.owner})` : v.name));
-    p.history = [{ at: now, mode: m.mode, score, vs, delta, repeat, rating: p.rating, reason: r.reason, time: r.time }, ...p.history].slice(0, 12);
+      : vessels.filter((v) => v.team !== team).map((v) => (v.owner && m.players[vessels.indexOf(v)].ghost ? `${v.name} (${v.owner})` : v.name));
+    p.history = [{ at: now, mode: m.mode, score, vs, delta, repeat, rating: p.rating, reason: r.reason, time: r.time, replay: m.replay }, ...p.history].slice(0, 12);
     noteMeetings(p, opponents, now);
     return [{ side, profile, updated: p, delta, repeat }];
   });
+  // A saved bot's rating, and its owner's, move less when the same player keeps coming back.
+  const ghostRepeat = Math.max(0, ...results.map((x) => x.repeat));
   // Each of a player's own vessels, and a saved bot, moves its own rating.
   const botChanges = {};
   const saved = [];
@@ -813,7 +867,9 @@ async function saveMatchResult(m, r) {
     const p = copyOf(profile);
     const team = teams[side];
     const rec = { ...(p.bots[botId] || freshBot(vessels[side])) };
-    const delta = eloDelta(kFor(rec.fights), outcomeOf(team), botExpected[team]);
+    const delta = eloDelta(kFor(rec.fights), outcomeOf(team), botExpected[team], m.players.some((o) => o.ghost) ? repeatFactor(ghostRepeat) : 1);
+    const foeSides = teams.flatMap((x, i) => (x === team ? [] : [seatBot(i)?.rating ?? START_RATING]));
+    noteFeats(rec, { score: scoreOf(team), hp: r.hp[side], time: r.time, rating: rec.rating - delta, foeRating: foeSides.reduce((a, b) => a + b, 0) / Math.max(1, foeSides.length), defending: !!g });
     rec.rating += delta;
     rec.best = Math.max(rec.best, rec.rating);
     tally(rec, scoreOf(team));
@@ -824,11 +880,12 @@ async function saveMatchResult(m, r) {
     // Its owner was not in this fight: they defend through their bot at half weight.
     if (g) {
       const score = scoreOf(team);
-      const own = eloDelta(kFor(p.fights) * DEFENSE_SHARE, outcomeOf(team), expected[team]);
+      const own = eloDelta(kFor(p.fights) * DEFENSE_SHARE, outcomeOf(team), expected[team], repeatFactor(ghostRepeat));
+      defences[side] = own;
       p.rating += own;
       p.best = Math.max(p.best, p.rating);
       const challenger = m.players.filter((o, i) => teams[i] !== team).map((o) => (o.profile ? profileName(o.profile) : seatVessel(o).name));
-      p.history = [{ at: now, mode: 'defense', score, vs: challenger, delta: own, bot: rec.name, rating: p.rating, reason: r.reason, time: r.time }, ...p.history].slice(0, 12);
+      p.history = [{ at: now, mode: 'defense', score, vs: challenger, delta: own, bot: rec.name, rating: p.rating, reason: r.reason, time: r.time, replay: m.replay }, ...p.history].slice(0, 12);
       results.push({ side: -1, profile, updated: p, delta: own, repeat: 0 });
     }
   });
@@ -850,12 +907,21 @@ async function saveMatchResult(m, r) {
   Object.assign(hall, hallChanges);
   m.ratingChanges = Object.fromEntries(results.filter((x) => x.side >= 0).map(({ side, delta, repeat }) => [side, { delta, repeat }]));
   m.botChanges = botChanges;
+  m.defences = defences;
   m.settled = true;
+}
+
+function keepReplay(m) {
+  const about = { mode: m.mode, arena: m.arena, at: Date.now(), result: m.match.result, vessels: m.vessels.map(shownVessel) };
+  m.tape.pack(about).then((body) => replays.save(m.replay, body)).catch((err) => console.warn('Could not keep a replay:', err.message));
 }
 
 function endMatch(m) {
   matches.delete(m);
   const snap = m.match.snapshot();
+  const watched = m.players.filter((c) => c.match === m);
+  journal.finished(m);
+  if (m.replay && m.match.result) keepReplay(m);
   for (const c of m.players) {
     if (c.match === m) {
       const lessons = m.match.experience?.lessonsFor(c.side);
@@ -863,13 +929,14 @@ function endMatch(m) {
       const squadLessons = own.length > 1 ? own.map((s) => ({ study: m.match.vessels[s].study, lessons: m.match.experience?.lessonsFor(s) || [] })) : undefined;
       const { delta = 0, repeat = 0 } = m.ratingChanges?.[c.side] || {};
       const bots = own.map((s) => m.botChanges?.[s]).filter(Boolean);
-      const end = { t: 'over', activity: m.activity, result: m.match.result, lessons, squadLessons, side: c.side, team: c.team, rated: m.rated, delta, repeat, bots, profile: c.profile ? publicProfile(c.profile) : null };
+      const end = { t: 'over', activity: m.activity, result: m.match.result, lessons, squadLessons, side: c.side, team: c.team, rated: m.rated, delta, repeat, bots, replay: m.replay, score: m.dailyScore, profile: c.profile ? publicProfile(c.profile) : null };
       if (c.account) fightResults.set(c.account, { start: { ...matchStart(m, c, snap, true), completed: true }, end, match: new WeakRef(m) });
       send(c, end);
       c.match = null;
       c.lastMatch = m;
     }
   }
+  for (const c of watched) journal.sendToday(c);
   if (m.mode === 'ffa') {
     const here = stillHere(m);
     if (here.length < FFA_MIN) for (const c of here) send(c, { t: 'opponentGone' });
@@ -893,7 +960,10 @@ setInterval(() => {
       const d = c.autopilot.tick(dt, { src: m.match.world, vessels: m.match.vessels, side: c.side, ring: m.match.world.ring });
       if (d) m.match.setCommand(c.side, d.card, d.x, d.y);
     }
+    const fresh = m.events.length;
     m.match.update(dt, m.events);
+    // Stop the tape a moment after the last blow, as the result appears.
+    if (m.tape && (!m.doneAt || now - m.doneAt < 2000)) m.tape.add(dt, m.events.slice(fresh), () => m.match.snapshot());
     m.sendAcc += dt;
     if (m.sendAcc >= 1 / 30 || m.events.length) {
       m.sendAcc = 0;
@@ -918,7 +988,10 @@ setInterval(() => {
     if (m.players.every((c) => c.match !== m || (!c.ws.open && !c.account))) {
       m.match.experience = null;
       let guard = 0;
-      while (!m.match.result && guard++ < 60 * 200) m.match.update(1 / 60);
+      while (!m.match.result && guard++ < 60 * 200) {
+        const events = m.match.update(1 / 60, []);
+        m.tape?.add(1 / 60, events, () => m.match.snapshot());
+      }
       if (settle(m, now)) endMatch(m);
     }
   }
@@ -964,7 +1037,18 @@ function leaveLastMatches(...group) {
 // ---------------------------------------------------------------- messages
 
 // Party dungeons (Delve) live in their own module.
-const delve = createDelve({ send, makeCode, cleanVessel, blocked });
+const replays = createReplays(store);
+const journal = createJournal({ ladder, hall, store, replays, send, saveLadder, writeLadder, clients, rivals, cleanVessel, profileName, hallKey, hallVessel });
+const delve = createDelve({
+  send, makeCode, cleanVessel, blocked,
+  onClear(c) {
+    if (!c.profile) return;
+    journal.played(c.profile);
+    journal.count(c.profile, 'rooms');
+    saveLadder(c.profile.id);
+    journal.sendToday(c);
+  },
+});
 // Quest journals use the existing profile storage and write queue under their own ids.
 const quest = createQuest({
   send, cleanVessel, accountName: accountUsername, blocked,
@@ -987,7 +1071,7 @@ function blocked(c, mode, announce = true) {
   return !!active;
 }
 
-const fightRequests = new Set(['queue', 'challenge', 'host', 'join', 'ffaStart', 'rematch']);
+const fightRequests = new Set(['queue', 'challenge', 'host', 'join', 'ffaStart', 'rematch', 'daily']);
 
 function onMessage(c, raw) {
   if (shuttingDown) return;
@@ -996,6 +1080,7 @@ function onMessage(c, raw) {
   if (!msg || typeof msg.t !== 'string') return;
   if (msg.t[0] === 'q' && msg.t !== 'queue') { quest.onMessage(c, msg); return; }
   if (typeof msg?.t === 'string' && msg.t[0] === 'd' && delve.onMessage(c, msg)) return;
+  if (journal.onMessage(c, msg)) return;
   if (fightRequests.has(msg.t) && blocked(c, 'fight')) return;
   switch (msg.t) {
     case 'hello': {
@@ -1022,7 +1107,10 @@ function onMessage(c, raw) {
         const found = msg.delve ? delve.resume(c, msg.activity) : resumeMatch(c, msg.activity);
         if (!found && msg.activity) send(c, { t: msg.delve ? 'dresumeMissing' : 'resumeMissing', activity: msg.activity });
       }
+      const first = !c.greeted;
       c.greeted = true;
+      // Delve and Fight each open a connection. Only the Fight one keeps the journal.
+      if (first && !msg.delve) journal.hello(c);
       broadcastOnline();
       break;
     }
@@ -1035,19 +1123,27 @@ function onMessage(c, raw) {
       break;
     case 'challenge': {
       if (!c.vessel || c.match || !c.profile) return;
-      // The hall picks a random bot you have not dueled yet; you cannot choose.
+      // The hall picks a random bot you have not dueled today; you cannot choose.
       const open = Object.entries(hall).filter(([k, e]) => e.pid !== c.profile.id && !dueled(c.profile, k) && hallEntryView(k, e, c.profile));
-      if (!open.length) { send(c, { t: 'error', text: 'You have dueled every bot in the hall. Wait for new ones to be saved.' }); return; }
-      const key = open[Math.floor(Math.random() * open.length)][0];
-      const ghost = ghostSeat(key);
+      if (!msg.revenge && !open.length) { send(c, { t: 'error', text: 'You have dueled every bot in the hall today. Come back tomorrow, or wait for new ones.' }); return; }
+      const key = msg.revenge ? journal.takeRevenge(c.profile, msg.revenge) : open[Math.floor(Math.random() * open.length)][0];
+      const ghost = key && ghostSeat(key);
       if (!ghost) { send(c, { t: 'error', text: 'That bot could not be fielded.' }); return; }
       leaveLastMatches(c);
       leaveQueue(c);
-      // Once per bot, ever. Older date-stamped entries still count as dueled.
-      c.profile.challenged = { ...(c.profile.challenged || {}), [key]: 1 };
+      if (!msg.revenge) c.profile.challenged = { ...(c.profile.challenged || {}), [key]: dayKey() };
       saveLadder(c.profile.id);
       startMatch([[c], [ghost]], 'challenge');
       send(c, hallList(c.profile));
+      break;
+    }
+    case 'daily': {
+      if (!c.vessel || c.match || !c.profile) return;
+      const daily = journal.startDaily(c.profile);
+      if (!daily) { send(c, { t: 'error', text: 'You have used all of today\'s tries. A new challenge starts at midnight UTC.' }); return; }
+      leaveLastMatches(c);
+      leaveQueue(c);
+      startMatch([[c], daily.foes.map((name) => ({ ...makeBot(), vessel: rivals.find((r) => r.name === name) }))], 'daily', [], daily);
       break;
     }
     case 'partyCreate': {
@@ -1141,7 +1237,7 @@ function onMessage(c, raw) {
       const m = c.lastMatch;
       if (!m) return;
       if (m.mode === 'ffa') { m.rematch[c.side] = true; ffaRematch(m, c); return; }
-      if (m.players.length !== 2 || m.mode === 'challenge') return;
+      if (m.players.length !== 2 || m.mode === 'challenge' || m.mode === 'daily' || m.players[1 - c.side].ghost) return;
       const other = m.players[1 - c.side];
       if (other.bot) { c.lastMatch = null; startMatch([[c], [makeBot([c.vessel.name])]], m.mode); return; }
       m.rematch[c.side] = true;
@@ -1171,6 +1267,7 @@ server.on('upgrade', (req, socket) => {
     ws.on('message', (raw) => onMessage(c, raw));
     ws.on('close', () => {
       clients.delete(c.id);
+      if (c.greeted) journal.left(c);
       leaveQueue(c);
       leaveParty(c);
       delve.onClose(c);
@@ -1197,6 +1294,12 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
     process.exit(0);
   });
 }
+
+// Seasons turn over at midnight UTC on the first, or when the server next wakes.
+await journal.rollSeasons();
+setInterval(() => { if (!shuttingDown) void journal.rollSeasons(); }, 60_000).unref();
+void replays.prune();
+setInterval(() => void replays.prune(), 6 * 3600_000).unref();
 
 server.listen(PORT, HOST, () => {
   console.log(`Skirry is running on port ${PORT} with ${database ? 'Supabase' : 'local'} data storage.`);

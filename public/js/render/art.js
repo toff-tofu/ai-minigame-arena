@@ -457,6 +457,22 @@ function drawMuzzle(ctx, animal, lx, pal, flash) {
   }
 }
 
+// Healed cuts across the face, one for each close call a bot has won.
+const SCARS = [[7.5, -44, 5.5, -36], [-9, -37.5, -4.5, -33.5], [-3, -46.5, 2.5, -43.5]];
+function drawScars(ctx, count, lx) {
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (const [x1, y1, x2, y2] of SCARS.slice(0, count)) {
+    const dx = x2 - x1, dy = y2 - y1, d = Math.hypot(dx, dy), nx = -dy / d * 1.6, ny = dx / d * 1.6;
+    ctx.beginPath();
+    ctx.moveTo(lx + x1, y1); ctx.lineTo(lx + x2, y2);
+    for (const k of [0.3, 0.7]) { ctx.moveTo(lx + x1 + dx * k - nx, y1 + dy * k - ny); ctx.lineTo(lx + x1 + dx * k + nx, y1 + dy * k + ny); }
+    ctx.strokeStyle = alpha(INK, 0.55); ctx.lineWidth = 2; ctx.stroke();
+    ctx.strokeStyle = '#e58a94'; ctx.lineWidth = 0.9; ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawMark(ctx, mark, lx, pal, t) {
   if (mark === 'moon') {
     ctx.fillStyle = CANDLE;
@@ -1061,6 +1077,7 @@ export function drawVessel(ctx, pose, ol = 1.6) {
         if (animal === 'lamb' || animal === 'owl') drawMark(ctx, look.mark, lx, animal === 'owl' ? { ...pal, face: mix(pal.wool, '#fff4e4', 0.72) } : pal, pose.t);
         else { ctx.save(); ctx.translate(0, -8); drawMark(ctx, look.mark, lx, { ...pal, face: pal.wool }, pose.t); ctx.restore(); }
         drawEyes(ctx, look.eyes, pose, pal, EYES[animal]);
+        if (look.scars) drawScars(ctx, look.scars, lx);
         ctx.strokeStyle = INK;
         ctx.fillStyle = INK;
         ctx.lineCap = 'round';

@@ -46,7 +46,7 @@ export class Match {
     const field = fieldFor(arena);
     if (field) for (const sp of spawn) Object.assign(sp, fieldSafeSpot({ shape: field.shape, pillars: field.pillars }, sp.x, sp.y, 60));
     this.world = createWorld({
-      fighters: vessels.map((v, i) => ({ name: v.name, look: v.look, loadout: v.loadout, ...spawn[i] })),
+      fighters: vessels.map((v, i) => ({ name: v.name, look: v.look, loadout: v.loadout, hp: v.hp, ...spawn[i] })),
       seed,
       ring: { from: ARENA_R, to: FIGHT.ringTo, start: FIGHT.intro + FIGHT.ringStart, end: FIGHT.intro + FIGHT.ringEnd },
       hitstop: true,

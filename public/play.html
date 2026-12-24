@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Skirry</title>
+  <meta name="description" content="Watch a Skirry fight, or take on a friend's bot. No account needed.">
+  <meta name="robots" content="noindex">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:ital,wght@0,400;0,500;0,700;0,800;1,400&family=Grenze+Gotisch:wght@500;700;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23241628'/%3E%3Cpath d='M18 46 Q32 8 46 46' fill='none' stroke='%23f0b23a' stroke-width='6' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='30' r='6' fill='%238fe3c4'/%3E%3C/svg%3E">
+</head>
+<body class="play">
+  <header class="topbar" id="play-top"><a class="wordmark" href="/">Skirry</a><a class="btn btn-quiet" href="/">Raise your own bot</a></header>
+  <main class="play-stage" id="screen-fight">
+    <canvas id="ring" aria-label="The fighting ring"></canvas>
+    <div class="match" id="match" hidden>
+      <div class="hud">
+        <div class="hud-side hud-me" id="hud-me"></div>
+        <div class="hud-clock"><div class="clock" id="clock"></div><div class="clock-note" id="clock-note"></div></div>
+        <div class="hud-side hud-foe" id="hud-foe"></div>
+      </div>
+      <div class="commands" id="commands" aria-label="Strategy cards" hidden></div>
+      <div class="play-bar" id="play-bar" hidden>
+        <button class="btn btn-quiet" id="play-toggle" type="button">Pause</button>
+        <input type="range" id="play-seek" min="0" max="1000" value="0" aria-label="Position in the replay">
+        <button class="btn btn-quiet" id="play-speed" type="button" aria-label="Playback speed">1×</button>
+        <button class="btn btn-quiet" id="play-clip" type="button">Save clip</button>
+      </div>
+    </div>
+    <section class="play-card frame" id="play-card" aria-live="polite"><p>Loading</p></section>
+  </main>
+  <div class="toast frame" id="toast" role="status"></div>
+  <script type="module" src="js/play.js"></script>
+</body>
+</html>

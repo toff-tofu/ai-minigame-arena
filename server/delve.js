@@ -9,7 +9,7 @@ export const MAX_DELVE_BOTS = 2;
 const SEARCH_MS = 60_000;
 const JOIN_MS = 10_000;
 
-export function createDelve({ send, makeCode, cleanVessel, blocked = () => false }) {
+export function createDelve({ send, makeCode, cleanVessel, blocked = () => false, onClear = () => {} }) {
   const parties = new Map(); // code -> party
   const searches = new Set();
   const runs = new Set();
@@ -203,7 +203,9 @@ export function createDelve({ send, makeCode, cleanVessel, blocked = () => false
           if (pick) d.setCommand(i, pick.card);
         });
       }
+      const seen = run.events.length;
       d.update(dt, run.events);
+      if (run.events.slice(seen).some((e) => e.type === 'clear')) for (const c of run.watchers) if (c.drun === run) onClear(c);
       run.sendAcc += dt;
       if (run.sendAcc >= 1 / 30 || run.events.length) {
         run.sendAcc = 0;

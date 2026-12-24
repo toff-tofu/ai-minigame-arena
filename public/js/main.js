@@ -9,6 +9,7 @@ import { portrait } from './render/art.js';
 import { Trainer } from './train/trainer.js';
 import { startScreenLoop } from './screen-loop.js';
 import { XP, XP_MULT, UNLOCKS, MAX_LEVEL, levelFor, levelXp, unlockLevel } from './sim/constants.js';
+import { SEASON_DYES } from './sim/today.js';
 import { unlockName } from './ui/names.js';
 
 import { DraftScreen } from './ui/draft.js';
@@ -45,6 +46,8 @@ const app = {
     if (text && announce) toast(text);
     return text;
   },
+  screenIdle(name) { return !screens[name]?.combatActive; },
+  rebuildDraft() { screens.draft.build(); },
   refreshCombat() {
     const active = combatModes.find((name) => screens[name]?.combatActive);
     const banner = $('#activity-banner');
@@ -101,7 +104,10 @@ const app = {
     app.selectSlot(Math.min(state.activeSlot, state.slots.length - 1));
   },
   get level() { return levelFor(state.progress.xp); },
-  unlocked(kind, id) { return unlockLevel(kind, id) <= levelFor(state.progress.xp); },
+  unlocked(kind, id) {
+    if (SEASON_DYES.includes(id)) return !!state.progress.dyes?.includes(id);
+    return unlockLevel(kind, id) <= levelFor(state.progress.xp);
+  },
   learnCombat(context, lessons) {
     if (!learnFromCombat(state, context, lessons)) return false;
     app.refreshChip();

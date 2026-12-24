@@ -1,6 +1,7 @@
 // Draft: choose weapon, spell and cloak as tarot cards, and dress the vessel.
 // The vessel stands on a candle-lit plinth and shows off each choice.
 
+import { dyeSeason } from '../sim/today.js';
 import { WEAPONS, SPELLS, CLOAKS, LOOK, MAX_HP, KIND_NAMES, UNLOCKS, MAX_LEVEL, levelXp, unlockLevel } from '../sim/constants.js';
 import { HORN_NAMES, unlockName } from './names.js';
 import { drawVessel, idlePose, drawWeaponIcon, drawSpellIcon, portrait, INK, BONE, CANDLE, WISP, BLOOD, TILT, alpha } from '../render/art.js';
@@ -199,7 +200,9 @@ export class DraftScreen {
       for (const c of LOOK[key]) {
         const lk = LOCK_KIND[key] || key;
         const open = this.app.unlocked(lk, c);
-        const b = el('button', { type: 'button', role: 'radio', class: open ? '' : 'locked', 'aria-checked': String(s.vessel.look[key] === c), style: `background:${c}`, 'aria-label': `${key === 'wool' ? 'Fur' : 'Cloak'} color ${c}${open ? '' : `, unlocks at level ${unlockLevel(lk, c)}`}`, title: open ? '' : `Unlocks at level ${unlockLevel(lk, c)}` });
+        const season = dyeSeason(c);
+        if (season && !open) continue; // season dyes appear once earned
+        const b = el('button', { type: 'button', role: 'radio', class: open ? '' : 'locked', 'aria-checked': String(s.vessel.look[key] === c), style: `background:${c}`, 'aria-label': `${key === 'wool' ? 'Fur' : 'Cloak'} color ${c}${open ? '' : `, unlocks at level ${unlockLevel(lk, c)}`}`, title: season ? `Earned in ${season}` : open ? '' : `Unlocks at level ${unlockLevel(lk, c)}` });
         b.addEventListener('click', () => {
           if (!open) { toast(`This color unlocks at level ${unlockLevel(lk, c)}.`); return; }
           s.vessel.look[key] = c;

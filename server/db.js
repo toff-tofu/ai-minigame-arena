@@ -22,6 +22,7 @@ export function openStore(dir) {
       CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS usernames (account TEXT PRIMARY KEY, username TEXT NOT NULL, updated INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS hall (key TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS extras (kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (kind, id));
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `);
   } catch (err) {
@@ -107,6 +108,17 @@ export function openStore(dir) {
         putUsername.run(profile.id, username, now);
         putProfile.run(profile.id, JSON.stringify({ ...profile, username }), now);
       });
+    },
+    // Replays and friend links: read one at a time, never loaded at startup.
+    saveExtra(kind, id, data) {
+      db.prepare('INSERT INTO extras (kind, id, data) VALUES (?, ?, ?) ON CONFLICT(kind, id) DO UPDATE SET data = excluded.data').run(kind, id, data);
+    },
+    readExtra(kind, id) {
+      return db.prepare('SELECT data FROM extras WHERE kind = ? AND id = ?').get(kind, id)?.data ?? null;
+    },
+    // Drops everything before the id `before`, then all but the newest `keep`.
+    pruneExtra(kind, before, keep) {
+      db.prepare('DELETE FROM extras WHERE kind = ? AND (id < ? OR id NOT IN (SELECT id FROM extras WHERE kind = ? ORDER BY id DESC LIMIT ?))').run(kind, before, kind, keep);
     },
     close() { db.close(); },
   };
