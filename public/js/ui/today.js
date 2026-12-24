@@ -45,6 +45,7 @@ export class Today {
     this.data = null;
     this.away = null;
     this.awards = [];
+    this.rooms = []; // solo delve rooms the server has not heard about yet
     const chip = $('#today-chip');
     chip.addEventListener('click', () => { location.hash = '#fight'; $('#lobby-tab-today').click(); });
     $('#replay-dialog').addEventListener('close', () => $('#replay-frame').replaceChildren());
@@ -68,6 +69,7 @@ export class Today {
     switch (m.t) {
       case 'today': {
         this.data = m;
+        this.sendRooms();
         const owned = this.app.state.progress.dyes || [];
         const dyes = [...new Set([...owned, ...m.dyes])];
         if (dyes.length !== owned.length) {
@@ -94,6 +96,17 @@ export class Today {
       }
     }
     return false;
+  }
+
+  // Solo delves run in this page, so the server only learns of their rooms from here.
+  soloRoom(id) {
+    this.rooms.push(id);
+    this.sendRooms();
+  }
+
+  sendRooms() {
+    if (!this.data || this.fight.ws?.readyState !== 1) return;
+    for (const room of this.rooms.splice(0)) this.fight.send({ t: 'soloRoom', room });
   }
 
   // The receipt keeps an award from counting twice if the page closes before the server hears back.

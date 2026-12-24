@@ -83,7 +83,19 @@ function spotsFor(w, me) {
  * (each with params, loadout, cards, rules); ring: the ring schedule, if any.
  * Returns { card, x, y, scores } where card -1 means Usual.
  */
-export function planCard({ src, vessels, side, ring = null, horizon = 2.4, seeds = 2, practicedOnly = false }) {
+export function planCard(options) {
+  const steps = planSteps(options);
+  for (;;) {
+    const { done, value } = steps.next();
+    if (done) return value;
+  }
+}
+
+// The same plan in short steps, so a server can pause between them.
+// `every`: ticks between an imagined mind's choices. More is cheaper and rougher.
+function* planSteps({ src: now, vessels, side, ring = null, horizon = 2.4, seeds = 2, practicedOnly = false, every = DECIDE_EVERY }) {
+  // The fight may move on between steps, so every card is judged from one moment.
+  const src = rebuild(now, vessels, ring, 1);
   const me = src.fighters[side];
   const cards = (vessels[side].cards || []).slice(0, MAX_CARDS);
   const candidates = [{ card: -1 }];
@@ -107,7 +119,8 @@ export function planCard({ src, vessels, side, ring = null, horizon = 2.4, seeds
       const minds = vessels.map((v) => controllerFor(v));
       const acts = vessels.map(() => ({}));
       for (let k = 0; k < ticks && !w.over; k++) {
-        if (w.tick % DECIDE_EVERY === 0) {
+        if (w.tick % every === 0) {
+          yield;
           f.mark = mark ? markPoint(w, side, mark.target, mark.spot, mark.anchor) : null;
           for (let i = 0; i < w.fighters.length; i++) acts[i] = w.fighters[i].st === 'dead' ? {} : minds[i].think(w, i);
         }
@@ -133,17 +146,63 @@ export class Autopilot {
     this.last = null;
   }
 
+  // True when it is time to think again.
+  due(dt) {
+    this.t -= dt;
+    if (this.t > 0) return false;
+    this.t = this.every;
+    return true;
+  }
+
   // Returns a decision when it is time to (maybe) change card, else null.
   tick(dt, args) {
-    this.t -= dt;
-    if (this.t > 0) return null;
-    this.t = this.every;
-    const plan = planCard(args);
+    return this.due(dt) ? this.choose(planCard(args), args) : null;
+  }
+
+  choose(plan, args) {
     const cur = args.src.fighters[args.side].cmd;
     const curScore = Math.max(...plan.scores.filter((s) => s.card === cur).map((s) => s.score), -Infinity);
     if (plan.card === cur) return null;
     if (plan.card !== cur && plan.score - curScore < this.margin) return null;
     this.last = plan;
     return plan;
+  }
+}
+
+// Lets many bots think on one thread without holding up live fights. They take
+// turns, and each run() spends only about `budget` milliseconds. Each bot's
+// imagined futures are also fewer and rougher than in the page.
+export class PlanQueue {
+  constructor({ budget = 1 } = {}) {
+    this.budget = budget;
+    this.jobs = [];
+    this.thinking = new Set();
+  }
+
+  // wanted(): whether the choice still matters. decide(d): called with a new card.
+  add(pilot, args, wanted, decide) {
+    if (this.thinking.has(pilot)) return;
+    this.thinking.add(pilot);
+    this.jobs.push({ pilot, args, wanted, decide, steps: null });
+  }
+
+  run() {
+    const until = performance.now() + this.budget;
+    while (this.jobs.length) {
+      const job = this.jobs[0];
+      let plan = null;
+      if (job.wanted()) {
+        job.steps ||= planSteps({ ...job.args, seeds: 1, every: DECIDE_EVERY * 2 });
+        const step = job.steps.next();
+        if (step.done) plan = step.value;
+      }
+      if (plan || !job.wanted()) {
+        this.jobs.shift();
+        this.thinking.delete(job.pilot);
+        const d = plan && job.pilot.choose(plan, job.args);
+        if (d) job.decide(d);
+      }
+      if (performance.now() >= until) return;
+    }
   }
 }

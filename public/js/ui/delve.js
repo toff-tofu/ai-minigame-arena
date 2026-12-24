@@ -615,7 +615,11 @@ export class DelveScreen {
         case 'bossIntro': this.bossIntro(e); break;
         case 'begin': if (!this.isBossRoom()) this.callout('Fight'); break;
         case 'wave': if (e.index > 0) this.callout('More are coming', true); break;
-        case 'clear': this.callout(e.boss ? 'The boss falls' : 'Cleared'); this.buildRosary(); break;
+        case 'clear':
+          this.callout(e.boss ? 'The boss falls' : 'Cleared');
+          this.buildRosary();
+          if (this.mode === 'local') this.app.soloRoom(`${this.battleId}:${e.index}`);
+          break;
         case 'dark': this.callout('The candles gutter', true); break;
         case 'bossPhase': this.flashBossBar(); break;
         case 'end':

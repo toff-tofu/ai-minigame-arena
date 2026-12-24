@@ -769,7 +769,7 @@ test('a party of two finds another pair online', async () => {
   }
 });
 
-import { planCard } from '../public/js/sim/planner.js';
+import { Autopilot, planCard, PlanQueue } from '../public/js/sim/planner.js';
 
 test('autoplay picks one of its own cards by imagining ahead', () => {
   const load = (id) => { const r = JSON.parse(readFileSync(new URL(`../public/rivals/${id}.json`, import.meta.url))); return { ...r, params: decodeParams(r.params) }; };
@@ -783,6 +783,30 @@ test('autoplay picks one of its own cards by imagining ahead', () => {
   m.vessels[0].cards[0].practice = false;
   const practice = planCard({ src: m.world, vessels: m.vessels, side: 0, ring: m.world.ring, practicedOnly: true });
   assert.deepEqual([...new Set(practice.scores.map(({ card }) => card))], [-1, ...m.vessels[0].cards.slice(1).map((_, i) => i + 1)]);
+});
+
+test('bots on the server take turns thinking and never hold up a tick', () => {
+  const load = (id) => { const r = JSON.parse(readFileSync(new URL(`../public/rivals/${id}.json`, import.meta.url))); return { ...r, params: decodeParams(r.params) }; };
+  const m = new Match({ vessels: [load('bramble'), load('gloam')], seed: 9 });
+  for (let i = 0; i < 360; i++) m.update(1 / 60);
+  const args = (side) => ({ src: m.world, vessels: m.vessels, side, ring: m.world.ring });
+  const queue = new PlanQueue({ budget: 0 }); // one step at a time
+  const chosen = [];
+  const pilots = [0, 1].map((side) => {
+    const pilot = new Autopilot();
+    const choose = pilot.choose.bind(pilot);
+    pilot.choose = (plan, a) => { chosen.push(side); assert.ok(plan.card >= -1 && plan.card < m.vessels[side].cards.length); return choose(plan, a); };
+    return pilot;
+  });
+  pilots.forEach((pilot, side) => { queue.add(pilot, args(side), () => true, () => {}); queue.add(pilot, args(side), () => true, () => {}); });
+  assert.equal(queue.jobs.length, 2, 'a bot that is still thinking is not queued twice');
+  let runs = 0;
+  while (queue.jobs.length && runs < 5000) { queue.run(); runs++; m.update(1 / 60); }
+  assert.deepEqual(chosen, [0, 1], 'both had a turn, in order');
+  assert.ok(runs > 50, `thinking was spread over ${runs} ticks`);
+  queue.add(pilots[0], args(0), () => false, () => assert.fail('a finished fight needs no card'));
+  queue.run();
+  assert.equal(queue.jobs.length, 0);
 });
 
 test('nobody fights themselves, and house rivals fill in unrated', async () => {

@@ -19,7 +19,7 @@ import { openSupabaseStore, supabasePool } from './postgres.js';
 import { Match } from '../public/js/sim/match.js';
 import { combatPraise } from '../public/js/sim/combat-experience.js';
 import { decodeParams, encodeParams } from '../public/js/sim/brain.js';
-import { Autopilot } from '../public/js/sim/planner.js';
+import { Autopilot, PlanQueue } from '../public/js/sim/planner.js';
 import { applyTwist, dayKey, noteFeats, seasonOf, titlesOf } from '../public/js/sim/today.js';
 import { WEAPONS, SPELLS, CLOAKS, LOOK, DEFAULT_LOOK, CARD_SIGILS, MAX_CARDS, FFA_MIN, FFA_MAX, ARENAS, cardTarget, cleanRules, cleanText } from '../public/js/sim/constants.js';
 
@@ -947,6 +947,12 @@ function endMatch(m) {
 }
 
 const STEP_MS = 1000 / 60;
+// Bots think a little on each tick. One whole plan can take 50 ms or more, and
+// on a small server that would freeze every fight and page load.
+const plans = new PlanQueue({ budget: 1 });
+const FINISH_MS = 2; // spent per tick on an abandoned fight while others are being watched
+const unwatched = (m) => m.players.every((c) => c.match !== m || (!c.ws.open && !c.account));
+
 setInterval(() => {
   const now = performance.now();
   for (const m of matches) {
@@ -954,11 +960,12 @@ setInterval(() => {
     m.last = now;
     // House rivals, saved bots and squad puppets call their cards the way autoplay does.
     // A puppet pauses while its owner is calling its cards by hand.
-    const live = m.match.phase === 'fight' || m.match.phase === 'sudden';
+    const wanted = (c) => (m.match.phase === 'fight' || m.match.phase === 'sudden') && matches.has(m)
+      && m.match.world.fighters[c.side].st !== 'dead' && !(c.puppet && performance.now() < c.manualUntil) && !unwatched(m);
     for (const c of m.players) {
-      if (!(c.bot || c.puppet) || !live || (c.puppet && now < c.manualUntil)) continue;
-      const d = c.autopilot.tick(dt, { src: m.match.world, vessels: m.match.vessels, side: c.side, ring: m.match.world.ring });
-      if (d) m.match.setCommand(c.side, d.card, d.x, d.y);
+      if (!(c.bot || c.puppet) || !wanted(c) || !c.autopilot.due(dt)) continue;
+      plans.add(c.autopilot, { src: m.match.world, vessels: m.match.vessels, side: c.side, ring: m.match.world.ring },
+        () => wanted(c), (d) => m.match.setCommand(c.side, d.card, d.x, d.y));
     }
     const fresh = m.events.length;
     m.match.update(dt, m.events);
@@ -984,17 +991,20 @@ setInterval(() => {
       c.leftNotified = true;
       for (const o of m.players) if (o !== c && o.match === m) send(o, { t: 'opponentLeft', name: c.vessel?.name, ally: o.team === c.team });
     }
-    // Nobody is watching any more: finish the fight instantly so it still counts.
-    if (m.players.every((c) => c.match !== m || (!c.ws.open && !c.account))) {
+    // Nobody is watching any more: finish the fight at once so it still counts.
+    // If other fights are being watched, take it in slices so they keep moving.
+    if (unwatched(m)) {
       m.match.experience = null;
+      const until = [...matches].some((o) => !unwatched(o)) ? performance.now() + FINISH_MS : Infinity;
       let guard = 0;
-      while (!m.match.result && guard++ < 60 * 200) {
+      while (!m.match.result && guard++ < 60 * 200 && performance.now() < until) {
         const events = m.match.update(1 / 60, []);
         m.tape?.add(1 / 60, events, () => m.match.snapshot());
       }
-      if (settle(m, now)) endMatch(m);
+      if ((m.match.result || guard > 60 * 200) && settle(m, now)) endMatch(m);
     }
   }
+  plans.run();
 }, STEP_MS);
 
 // ---------------------------------------------------------------- rematches

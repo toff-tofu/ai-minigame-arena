@@ -217,6 +217,24 @@ test('the daily challenge allows three tries, keeps the best and feeds the flame
   assert.deepEqual(back.seen.filter((m) => m.t === 'award').map((a) => a.id), [awards[1].id], 'an unconfirmed award is offered again');
 });
 
+test('quest progress reaches an open page, and solo Delve rooms count once each', async (t) => {
+  const day = dayKey();
+  const id = Array.from({ length: 200 }, (_, i) => hex(i + 1)).find((x) => questsFor(day, x).includes('rooms'));
+  const port = await startServer(t, seedData([profile(1, { id, key: 'k', season: seasonOf().id })]));
+  const c = await connect(t, port, 'Ash', 1, { id, key: 'k' });
+  await c.wait('today');
+  const rooms = (m) => m.quests.find((q) => /Delve/.test(q.text));
+  const at = c.seen.length;
+  for (const room of ['run-a:0', 'run-a:0', 'run-a:1', 'run-b:0', '<bad>', 7]) c.send({ t: 'soloRoom', room });
+  const three = await c.wait('today', (m) => rooms(m).n === 3, at);
+  assert.equal(three.flame.n, 1);
+  c.send({ t: 'soloRoom', room: 'run-b:1' });
+  c.send({ t: 'soloRoom', room: 'run-b:2' });
+  const done = await c.wait('today', (m) => rooms(m).done, at);
+  assert.equal(rooms(done).n, 5);
+  await c.wait('award', (m) => /Clear 5 rooms/.test(m.text), at);
+});
+
 test('a friend link serves the bot without an account and tells its owner', async (t) => {
   const port = await startServer(t, seedData([]));
   const c = await connect(t, port, 'Ash', 1);

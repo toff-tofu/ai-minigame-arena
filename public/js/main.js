@@ -48,6 +48,7 @@ const app = {
   },
   screenIdle(name) { return !screens[name]?.combatActive; },
   rebuildDraft() { screens.draft.build(); },
+  soloRoom(id) { screens.fight?.today.soloRoom(id); },
   refreshCombat() {
     const active = combatModes.find((name) => screens[name]?.combatActive);
     const banner = $('#activity-banner');

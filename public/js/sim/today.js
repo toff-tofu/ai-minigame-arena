@@ -59,17 +59,17 @@ export function dailyScore({ won, hp, time, dealt, foeHp }) {
 
 // `event` names what the server counts, and `per` how much one event adds (1 when absent).
 export const QUESTS = {
-  daily: { text: 'Try today\'s challenge', goal: 1, xp: 100 },
-  fights: { text: 'Finish 2 online fights', goal: 2, xp: 140 },
-  win: { text: 'Win an online fight', goal: 1, xp: 140 },
-  squad: { text: 'Finish a squad fight', goal: 1, xp: 140 },
-  ko: { text: 'Score 2 knockouts in online fights', goal: 2, xp: 150 },
-  damage: { text: 'Deal 500 damage in online fights', goal: 500, xp: 140 },
-  hits: { text: 'Land 20 weapon hits in online fights', goal: 20, xp: 130 },
-  spells: { text: 'Land 8 spells in online fights', goal: 8, xp: 130 },
-  rooms: { text: 'Clear 5 rooms in Delve', goal: 5, xp: 150 },
+  daily: { text: 'Try today\'s challenge', goal: 1, xp: 300 },
+  fights: { text: 'Finish 2 online fights', goal: 2, xp: 420 },
+  win: { text: 'Win an online fight', goal: 1, xp: 420 },
+  squad: { text: 'Finish a squad fight', goal: 1, xp: 420 },
+  ko: { text: 'Score 2 knockouts in online fights', goal: 2, xp: 450 },
+  damage: { text: 'Deal 500 damage in online fights', goal: 500, xp: 420 },
+  hits: { text: 'Land 20 weapon hits in online fights', goal: 20, xp: 400 },
+  spells: { text: 'Land 8 spells in online fights', goal: 8, xp: 400 },
+  rooms: { text: 'Clear 5 rooms in Delve', goal: 5, xp: 450 },
 };
-export const ALL_QUESTS_XP = 200;
+export const ALL_QUESTS_XP = 800;
 
 // Three a day: the daily challenge, plus two drawn for this player.
 export function questsFor(day, player) {

@@ -19,6 +19,8 @@ const AWAY_HOURS = Number(process.env.SKIRRY_AWAY_HOURS ?? 3); // away this long
 const AWAY_BOUTS = 3;
 const AWAY_WIN_XP = 40;
 const RIVALS = 40;
+const SOLO_ROOMS = 20;
+const SOLO_ROOM = /^[\w-]{1,64}:\d{1,2}$/;
 const LINK = /^[a-f0-9]{16}$/;
 
 export function createJournal({ ladder, hall, store, replays, send, saveLadder, writeLadder, clients, rivals, cleanVessel, profileName, hallKey, hallVessel }) {
@@ -36,6 +38,17 @@ export function createJournal({ ladder, hall, store, replays, send, saveLadder, 
     if (j.quests?.day !== day) j.quests = { day, counts: {}, done: [] };
     if (j.daily?.day !== day) j.daily = { day, tries: 0, best: null };
     return j;
+  }
+
+  // Sends a player's Today page again after progress, once for each batch of changes.
+  const stale = new Set();
+  function refresh(p) {
+    if (!stale.size) setImmediate(() => {
+      const due = [...stale];
+      stale.clear();
+      for (const c of clients.values()) if (c.keeper && due.includes(c.profile)) sendToday(c);
+    });
+    stale.add(p);
   }
 
   const clientOf = (p) => [...clients.values()].find((c) => c.profile === p && c.ws.open && c.keeper);
@@ -59,6 +72,7 @@ export function createJournal({ ladder, hall, store, replays, send, saveLadder, 
     if (!mine.includes(event)) return;
     const quest = QUESTS[event];
     quests.counts[event] = Math.min(quest.goal, (quests.counts[event] || 0) + n);
+    refresh(p);
     if (quests.counts[event] < quest.goal) return;
     quests.done.push(event);
     award(p, quest.xp, `Quest done: ${quest.text}.`);
@@ -69,7 +83,21 @@ export function createJournal({ ladder, hall, store, replays, send, saveLadder, 
     const j = of(p), day = dayKey();
     if (j.flame?.last === day) return;
     j.flame = feedFlame(j.flame, day);
+    refresh(p);
     award(p, flameXp(j.flame.n), `Your flame burns for ${j.flame.n} ${j.flame.n === 1 ? 'day' : 'days'}.`);
+  }
+
+  // Solo delves run in the player's browser, which reports each cleared room.
+  // Rooms are remembered by id, because a restored run can clear one again.
+  function soloRoom(p, room) {
+    if (typeof room !== 'string' || !SOLO_ROOM.test(room)) return;
+    const { quests } = of(p);
+    const seen = quests.solo ||= [];
+    if (seen.includes(room)) return;
+    quests.solo = [...seen, room].slice(-SOLO_ROOMS);
+    played(p);
+    count(p, 'rooms');
+    saveLadder(p.id);
   }
 
   function put(p, item) {
@@ -381,6 +409,7 @@ export function createJournal({ ladder, hall, store, replays, send, saveLadder, 
     if (!p) return false;
     switch (msg.t) {
       case 'today': sendToday(c); return true;
+      case 'soloRoom': soloRoom(p, msg.room); return true;
       case 'awaySeen': of(p).seen = Date.now(); saveLadder(p.id); return true;
       case 'awardGot': {
         const j = of(p);
