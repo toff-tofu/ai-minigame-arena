@@ -37,7 +37,7 @@ test('signed-in players regain their seats and get results that finished while d
     env: {
       ...process.env, HOST: '127.0.0.1', PORT: String(port), SKIRRY_DATA: data,
       APP_ORIGIN: origin, GOOGLE_CLIENT_ID: 'skirry-test', GOOGLE_CLIENT_SECRET: secret,
-      RAILWAY_ENVIRONMENT_NAME: '', SKIRRY_REJOIN_GRACE: '0',
+      SKIRRY_REJOIN_GRACE: '0',
     },
     stdio: ['ignore', 'pipe', 'inherit'],
   });

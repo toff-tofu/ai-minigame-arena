@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { IMPORTED, supabasePool, transaction } from '../server/postgres.js';
-import { copyToRailway, prepareRailwayBackup, railwayBackupPool } from '../server/railway-backup.js';
 
 const [mode, file] = process.argv.slice(2);
 if (!['stage', 'final', 'verify'].includes(mode) || !file) {
@@ -29,7 +28,6 @@ if (manifest.sha256 !== hash(lines.join('\n') + '\n') || JSON.stringify(manifest
 }
 
 const primary = supabasePool();
-const backup = process.env.SKIRRY_RAILWAY_BACKUP_URL ? railwayBackupPool(process.env.SKIRRY_RAILWAY_BACKUP_URL) : null;
 const lockImport = (db) => db.query("select pg_advisory_xact_lock(hashtext('skirry.railway-import'))");
 const readDigests = (db) => db.query("select kind,id,encode(sha256(convert_to(body,'UTF8')),'hex') as digest from skirry.records");
 
@@ -48,7 +46,7 @@ try {
       if (imported) throw new Error('Supabase is already active. Refusing to overwrite player data.');
       const { rows: existing } = await db.query('select kind,id from skirry.records');
       if (existing.some((row) => !source.has(key(row)))) {
-        throw new Error('The new snapshot omits records from the staged copy. Check the active Railway deployment.');
+        throw new Error('The new snapshot omits records from the staged copy. Check that the export is the latest one.');
       }
       for (const { kind, id, body } of records) {
         await db.query(`
@@ -61,12 +59,6 @@ try {
     const { rows } = await readDigests(db);
     verify(rows);
   });
-  if (backup) {
-    await prepareRailwayBackup(backup);
-    await copyToRailway(primary, backup);
-    const { rows } = await backup.query("select kind,id,encode(sha256(convert_to(body,'UTF8')),'hex') as digest from skirry_backup.records");
-    verify(rows);
-  }
   if (mode === 'final') {
     await transaction(primary, async (db) => {
       await lockImport(db);
@@ -75,7 +67,7 @@ try {
       await db.query("insert into skirry.records(kind,id,body) values ('meta',$1,$2)", [IMPORTED, JSON.stringify(manifest)]);
     });
   }
-  console.log(JSON.stringify({ mode, counts, sha256: manifest.sha256, railwayBackupVerified: Boolean(backup) }));
+  console.log(JSON.stringify({ mode, counts, sha256: manifest.sha256 }));
 } finally {
-  await Promise.all([primary.end(), backup?.end()]);
+  await primary.end();
 }

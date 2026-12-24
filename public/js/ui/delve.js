@@ -291,7 +291,11 @@ export class DelveScreen {
     try { this.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`); } catch { return; }
     this.ws.onopen = () => this.hello();
     this.ws.onmessage = (e) => this.onNet(JSON.parse(e.data));
+    // Render's free tier sleeps after 15 minutes without a message from a player, and a delve can play itself for longer.
+    clearInterval(this.keepAwake);
+    this.keepAwake = setInterval(() => { if (this.mode === 'online' && this.run && !this.result) this.send({ t: 'ping' }); }, 5 * 60_000);
     this.ws.onclose = () => {
+      clearInterval(this.keepAwake);
       if (this.mode === 'online' && this.run && !this.result && this.app.active === 'delve') toast('Connection lost. Rejoining the delve…');
       if (this.search && this.app.active === 'delve') toast('Connection lost. Start another search to find a party.');
       this.party = null;

@@ -108,15 +108,15 @@ Saves live in your browser's local storage and sync across devices when you sign
 
 ## Enable Google sign-in
 
-Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` on the game service. In Railway's
-`production` environment, use `skirry.up.railway.app` as the public hostname and add
-`https://skirry.up.railway.app/auth/google/callback` to the Google web application's
-authorized redirect URIs. Visits to `ai-minigame-arena-production.up.railway.app`
-redirect to the short hostname while the old hostname is attached to the service.
+Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` on the game service. On Render,
+the server uses the service's `onrender.com` address automatically. Add that
+address followed by `/auth/google/callback`, such as
+`https://skirry.onrender.com/auth/google/callback`, to the Google web
+application's authorized redirect URIs.
 
-For other deployments, set `APP_ORIGIN` to the game's public HTTPS origin and
-register that origin followed by `/auth/google/callback`. For local testing, use
-the exact loopback URL you open as `APP_ORIGIN` and register its callback separately.
+For a custom domain or another host, set `APP_ORIGIN` to the game's public HTTPS
+origin and register that origin's callback. For local testing, use the exact
+loopback URL you open as `APP_ORIGIN` and register its callback separately.
 
 Google sign-in gives each account its own ladder profile. Vessel and training
 progress is saved locally and synced to the server while signed in. Open
@@ -130,29 +130,42 @@ The level 40 grant applies once to accounts with an existing save, ladder
 profile, or Google session at rollout. It preserves any XP beyond the start of
 level 40.
 
+## Deploy to Render
+
+`render.yaml` describes one free web service. In the Render Dashboard, choose
+**New > Blueprint**, connect this repository and fill in the values it asks for:
+
+- `SKIRRY_DATABASE_URL`: the Supabase **Session pooler** connection string (port
+  5432). Render has no outbound IPv6, so Supabase's direct
+  `db.<project>.supabase.co` address does not work there.
+- `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: keep the existing secret. It also
+  signs the players' sessions.
+
+Set `region` in `render.yaml` to the one closest to the Supabase project before
+the first deploy, because Render cannot change it afterwards.
+
+The free service sleeps after 15 minutes without a request or a message from a
+player and takes about a minute to wake. Fights, Delve runs and matchmaking live
+in memory, so they end if it restarts. Its disk is temporary, so the server
+refuses to start on Render without `SKIRRY_DATABASE_URL`. Run a single instance.
+
 ## Persistent data
 
 Production uses the `SKIRRY_DATABASE_URL` Supabase Postgres connection for
 account saves, usernames, profiles, Elo, match history, the Hall of Bots, and
-rollout metadata. The Railway service handles Google sign-in, WebSockets,
-matchmaking, active fights and Delve. Keep the Google callback and credentials
-on the Railway service.
+rollout metadata. The Render service handles Google sign-in, WebSockets,
+matchmaking, active fights and Delve.
 
 Signed-in players' browsers also keep a copy of their username. If the server
 ever has no username for that account, the page restores it automatically.
 
-Railway's private `DATABASE_URL` keeps a copy in `skirry_backup.records`. The
-server refreshes that copy at startup and every five minutes. Check Railway's
-application logs for backup errors. Supabase is the source of truth, so the copy
-can catch up after a failed refresh.
+Supabase holds the only server copy of this data. Free Supabase projects have no
+automatic backups and pause after about a week without activity, so export
+`skirry.records` from time to time.
 
 Local development without `SKIRRY_DATABASE_URL` uses SQLite and files in
 `server/data`. Override the directory with `SKIRRY_DATA` or `RELAY_DATA`.
 
-For a production migration, save a private snapshot from the running legacy
-deployment with `tools/export-railway-data.js` and stage it using
-`tools/import-railway-data.js stage`. Stop writes to the legacy storage for the
-final export. Run the importer in `final` mode with the fresh snapshot and
-`SKIRRY_RAILWAY_BACKUP_URL` set to the private Railway Postgres connection
-or an SSH tunnel. The importer verifies every row in both databases before
-releasing the new deployment's health check. Keep export files out of Git.
+`tools/export-railway-data.js` and `tools/import-railway-data.js` moved the
+original SQLite data into Supabase. The importer refuses to overwrite a database
+that is already active. Keep export files out of Git.

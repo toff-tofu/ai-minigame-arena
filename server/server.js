@@ -7,14 +7,13 @@ import { readFileSync } from 'node:fs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { accountId, handleAccount, onlineAccount, railwayOrigin } from './accounts.js';
+import { accountId, handleAccount, onlineAccount } from './accounts.js';
 import { fileProgressStore, handleProgress, openLevel40Grant, resetFileProgress } from './progress.js';
 import { handleUpgrade } from './ws.js';
 import { createDelve } from './delve.js';
 import { createQuest } from './quest.js';
 import { openStore } from './db.js';
 import { openSupabaseStore, supabasePool } from './postgres.js';
-import { startRailwayBackup } from './railway-backup.js';
 import { Match } from '../public/js/sim/match.js';
 import { combatPraise } from '../public/js/sim/combat-experience.js';
 import { decodeParams, encodeParams } from '../public/js/sim/brain.js';
@@ -24,7 +23,6 @@ import { WEAPONS, SPELLS, CLOAKS, LOOK, DEFAULT_LOOK, CARD_SIGILS, MAX_CARDS, FF
 const ROOT = resolve(fileURLToPath(new URL('../public', import.meta.url)));
 const PORT = Number(process.env.PORT) || 4173;
 const HOST = process.env.HOST || '0.0.0.0';
-const LEGACY_RAILWAY_HOST = 'ai-minigame-arena-production.up.railway.app';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -41,14 +39,6 @@ const MIME = {
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://local');
-    const hostname = req.headers.host?.toLowerCase().replace(/:\d+$/, '');
-    if (railwayOrigin && hostname === LEGACY_RAILWAY_HOST &&
-        (req.method === 'GET' || req.method === 'HEAD') && url.pathname !== '/health') {
-      const destination = new URL(railwayOrigin);
-      destination.pathname = url.pathname;
-      destination.search = url.search;
-      return res.writeHead(308, { Location: destination.href }).end();
-    }
     if (await handleAccount(req, res, url, accountUsername, (id) => typeof ladder[id]?.username === 'string')) return;
     if (url.pathname === '/api/account/username') return await updateUsername(req, res);
     if (url.pathname === '/api/account/progress') return await handleProgress(req, res, progressStore, level40Grant);
@@ -85,24 +75,13 @@ const server = createServer(async (req, res) => {
 
 function dataDirectory() {
   const configured = process.env.SKIRRY_DATA || process.env.RELAY_DATA;
-  const mount = process.env.RAILWAY_VOLUME_MOUNT_PATH;
-  if (!mount) {
-    if (process.env.RAILWAY_ENVIRONMENT_ID) {
-      console.warn('No Railway volume attached. Leaderboard and account saves may be lost on redeploy.');
-    }
-    return configured ? resolve(configured) : fileURLToPath(new URL('./data', import.meta.url));
-  }
-  const volume = resolve(mount);
-  const directory = configured ? resolve(configured) : volume;
-  if (directory !== volume && !directory.startsWith(join(volume, sep))) {
-    console.warn('Using the configured data directory outside the Railway volume. Move existing saves to the volume before changing SKIRRY_DATA or RELAY_DATA.');
-  }
-  return directory;
+  return configured ? resolve(configured) : fileURLToPath(new URL('./data', import.meta.url));
 }
 
 const START_RATING = 1000;
-if (railwayOrigin && process.env.RAILWAY_PROJECT_ID && !process.env.SKIRRY_DATABASE_URL) {
-  throw new Error('Production requires SKIRRY_DATABASE_URL.');
+// Render's free disk is wiped whenever the service sleeps, restarts or redeploys.
+if (process.env.RENDER && !process.env.SKIRRY_DATABASE_URL) {
+  throw new Error('Set SKIRRY_DATABASE_URL on Render. Saves on its local disk would be lost.');
 }
 const database = process.env.SKIRRY_DATABASE_URL ? supabasePool() : null;
 const dataDir = database ? null : dataDirectory();
@@ -122,7 +101,6 @@ if (!database) resetFileProgress(dataDir, (account) => {
 });
 const level40Grant = database ? store.level40Grant : openLevel40Grant(dataDir, Object.keys(ladder));
 const progressStore = database ? store : fileProgressStore(dataDir);
-const stopBackup = database && process.env.DATABASE_URL ? startRailwayBackup(database, process.env.DATABASE_URL) : null;
 const dirtyProfiles = new Set();
 let pendingWrites = Promise.resolve();
 let ladderTimer = 0;
@@ -1215,7 +1193,6 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
     server.close();
     quest.saveRuns();
     await flushLadder();
-    await stopBackup?.();
     await store.close();
     process.exit(0);
   });

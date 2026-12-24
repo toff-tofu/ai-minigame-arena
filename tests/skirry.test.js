@@ -338,18 +338,18 @@ test('two drafted squads fight three against three and each player is rated once
   }
 });
 
-test('a Railway redeploy keeps the latest Elo and match history on its volume', { timeout: 10_000 }, async (t) => {
+test('a restart keeps the latest Elo and match history in the data directory', { timeout: 10_000 }, async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'skirry-redeploy-'));
   const volume = join(root, 'volume');
   const releases = ['old', 'new'].map((name) => join(root, name));
   for (const path of [volume, ...releases]) mkdirSync(path);
   const port = 7400 + Math.floor(Math.random() * 300);
   const entry = fileURLToPath(new URL('../server/server.js', import.meta.url));
-  const startServer = (cwd, storage = {}) => spawn(process.execPath, [entry], {
+  const startServer = (cwd) => spawn(process.execPath, [entry], {
     cwd,
     env: {
       ...process.env, PORT: String(port), HOST: '127.0.0.1', SKIRRY_BOT_AFTER: '600',
-      SKIRRY_DATA: '', RELAY_DATA: '', RAILWAY_ENVIRONMENT_ID: 'test', RAILWAY_VOLUME_MOUNT_PATH: volume, ...storage,
+      SKIRRY_DATA: volume,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -412,17 +412,6 @@ test('a Railway redeploy keeps the latest Elo and match history on its volume', 
   assert.deepEqual(me.history, stored[a.id].history);
   assert.deepEqual(new Set(top.map((p) => p.id)), new Set([a.id, b.id]));
 
-  const unusedMount = join(root, 'unused-mount');
-  mkdirSync(unusedMount);
-  for (const mount of ['', unusedMount]) {
-    await stopServer();
-    server = startServer(releases[1], { RELAY_DATA: volume, RAILWAY_VOLUME_MOUNT_PATH: mount });
-    await once(server.stdout, 'data', { signal: AbortSignal.timeout(3000) });
-    assert.equal((await fetch(`http://127.0.0.1:${port}/health`)).status, 200);
-    const player = await connect('Ash', 1, { id: a.id, key: a.key });
-    assert.equal(player.id, a.id);
-  }
-
   await stopServer();
   for (const suffix of ['-wal', '-shm']) rmSync(file + suffix, { force: true });
   writeFileSync(file, 'corrupt data');
@@ -435,19 +424,20 @@ test('a Railway redeploy keeps the latest Elo and match history on its volume', 
   assert.equal(readFileSync(file, 'utf8'), 'corrupt data');
 });
 
-test('Railway production redirects old site links and Google sign-in to the short hostname', { timeout: 10_000 }, async (t) => {
+test('Render uses its public address for Google sign-in and refuses to start without the database', { timeout: 10_000 }, async (t) => {
   const port = 6700 + Math.floor(Math.random() * 400);
-  const data = mkdtempSync(join(tmpdir(), 'skirry-redirects-'));
-  const canonical = 'https://skirry.up.railway.app';
-  const oldHost = 'ai-minigame-arena-production.up.railway.app';
-  const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], {
+  const data = mkdtempSync(join(tmpdir(), 'skirry-render-'));
+  const publicUrl = 'https://skirry.onrender.com';
+  const entry = fileURLToPath(new URL('../server/server.js', import.meta.url));
+  const startServer = (extra) => spawn(process.execPath, [entry], {
     env: {
-      ...process.env, PORT: String(port), HOST: '127.0.0.1', SKIRRY_DATA: data,
-      RAILWAY_ENVIRONMENT_NAME: 'production', APP_ORIGIN: `https://${oldHost}`,
-      GOOGLE_CLIENT_ID: 'skirry-test', GOOGLE_CLIENT_SECRET: 'skirry-test-secret',
+      ...process.env, PORT: String(port), HOST: '127.0.0.1', SKIRRY_DATA: data, SKIRRY_DATABASE_URL: '',
+      APP_ORIGIN: '', RENDER_EXTERNAL_URL: publicUrl,
+      GOOGLE_CLIENT_ID: 'skirry-test', GOOGLE_CLIENT_SECRET: 'skirry-test-secret', ...extra,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  const server = startServer({});
   t.after(async () => {
     if (server.exitCode === null && server.signalCode === null) {
       const exit = once(server, 'exit');
@@ -457,33 +447,23 @@ test('Railway production redirects old site links and Google sign-in to the shor
     rmSync(data, { recursive: true, force: true });
   });
   await once(server.stdout, 'data', { signal: AbortSignal.timeout(3000) });
+  const request = (path) => fetch(`http://127.0.0.1:${port}${path}`, { redirect: 'manual' });
 
-  function request(host, path) {
-    return new Promise((resolve, reject) => {
-      get(`http://127.0.0.1:${port}${path}`, { headers: { Host: host } }, (response) => {
-        response.resume();
-        resolve(response);
-      }).on('error', reject);
-    });
-  }
-  const oldLink = await request(oldHost, '/index.html?room=123');
-  assert.equal(oldLink.statusCode, 308);
-  assert.equal(oldLink.headers.location, `${canonical}/index.html?room=123`);
-  assert.equal((await request(oldHost, '/health')).statusCode, 200);
-  assert.equal((await request('skirry.up.railway.app', '/')).statusCode, 200);
-
-  const oldSignIn = await request(oldHost, '/auth/google');
-  assert.equal(oldSignIn.statusCode, 308);
-  assert.equal(oldSignIn.headers.location, `${canonical}/auth/google`);
-  const signIn = await request('skirry.up.railway.app', '/auth/google');
-  assert.equal(signIn.statusCode, 303);
-  const google = new URL(signIn.headers.location);
+  const signIn = await request('/auth/google');
+  assert.equal(signIn.status, 303);
+  const google = new URL(signIn.headers.get('location'));
   assert.equal(google.hostname, 'accounts.google.com');
-  assert.equal(google.searchParams.get('redirect_uri'), `${canonical}/auth/google/callback`);
+  assert.equal(google.searchParams.get('redirect_uri'), `${publicUrl}/auth/google/callback`);
+  const failed = await request('/auth/google/callback?error=access_denied');
+  assert.equal(failed.status, 303);
+  assert.equal(failed.headers.get('location'), `${publicUrl}/?signin=failed`);
 
-  const failed = await request('skirry.up.railway.app', '/auth/google/callback?error=access_denied');
-  assert.equal(failed.statusCode, 303);
-  assert.equal(failed.headers.location, `${canonical}/?signin=failed`);
+  const unsaved = startServer({ RENDER: 'true' });
+  const stderr = [];
+  unsaved.stderr.on('data', (chunk) => stderr.push(chunk));
+  const [code] = await once(unsaved, 'close', { signal: AbortSignal.timeout(3000) });
+  assert.notEqual(code, 0);
+  assert.match(Buffer.concat(stderr).toString(), /Set SKIRRY_DATABASE_URL on Render/);
 });
 
 test('the one-time level 40 grant preserves higher XP and excludes new accounts across restarts', { timeout: 10_000 }, async (t) => {
@@ -522,7 +502,7 @@ test('the one-time level 40 grant preserves higher XP and excludes new accounts 
     server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], {
       env: {
         ...process.env, PORT: String(port), HOST: '127.0.0.1', SKIRRY_DATA: data,
-        RAILWAY_ENVIRONMENT_NAME: 'test', APP_ORIGIN: origin,
+        APP_ORIGIN: origin,
         GOOGLE_CLIENT_ID: 'skirry-test', GOOGLE_CLIENT_SECRET: secret,
       },
       stdio: ['ignore', 'pipe', 'inherit'],
@@ -623,7 +603,7 @@ test('a bot keeps its own name, shown under its owner\'s public username', { tim
   const server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], {
     env: {
       ...process.env, PORT: String(port), HOST: '127.0.0.1', SKIRRY_DATA: data, SKIRRY_BOT_AFTER: '600',
-      RAILWAY_ENVIRONMENT_NAME: '', APP_ORIGIN: origin, GOOGLE_CLIENT_ID: 'skirry-test', GOOGLE_CLIENT_SECRET: secret,
+      APP_ORIGIN: origin, GOOGLE_CLIENT_ID: 'skirry-test', GOOGLE_CLIENT_SECRET: secret,
     },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
@@ -1024,7 +1004,7 @@ test('usernames and the ladder survive a restart, and an old ladder.json is impo
     server = spawn(process.execPath, [fileURLToPath(new URL('../server/server.js', import.meta.url))], {
       env: {
         ...process.env, PORT: String(port), HOST: '127.0.0.1', SKIRRY_DATA: data,
-        RAILWAY_ENVIRONMENT_NAME: '', APP_ORIGIN: origin, GOOGLE_CLIENT_ID: 'skirry-test', GOOGLE_CLIENT_SECRET: secret,
+        APP_ORIGIN: origin, GOOGLE_CLIENT_ID: 'skirry-test', GOOGLE_CLIENT_SECRET: secret,
       },
       stdio: ['ignore', 'pipe', 'ignore'],
     });

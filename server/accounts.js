@@ -1,10 +1,9 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
-const { GOOGLE_CLIENT_ID: clientId, GOOGLE_CLIENT_SECRET: clientSecret, APP_ORIGIN } = process.env;
-export const railwayOrigin = process.env.RAILWAY_ENVIRONMENT_NAME === 'production'
-  ? new URL('https://skirry.up.railway.app')
-  : null;
-const origin = clientId && clientSecret ? railwayOrigin ?? (APP_ORIGIN ? new URL(APP_ORIGIN) : null) : null;
+const { GOOGLE_CLIENT_ID: clientId, GOOGLE_CLIENT_SECRET: clientSecret, APP_ORIGIN, RENDER_EXTERNAL_URL } = process.env;
+// Render provides the service's public onrender.com URL. APP_ORIGIN overrides it for a custom domain.
+const publicOrigin = APP_ORIGIN || RENDER_EXTERNAL_URL;
+const origin = clientId && clientSecret && publicOrigin ? new URL(publicOrigin) : null;
 const secure = origin?.protocol === 'https:';
 if (origin && !secure && !(origin.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(origin.hostname))) {
   throw new Error('Google sign-in requires HTTPS outside localhost.');

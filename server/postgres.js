@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
-import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
 
 const GRANT = 'level-40-accounts.json';
 const RESET_LEVEL_200 = new URL('../supabase/migrations/20261211021515_cap_account_level_and_reset_quest.sql', import.meta.url);
+// The production database already holds this marker, so keep its original name.
 export const IMPORTED = 'railway-import';
 
 export function supabasePool(value = process.env.SKIRRY_DATABASE_URL) {
@@ -50,16 +50,8 @@ async function writeRecords(db, kind, records) {
 }
 
 export async function openSupabaseStore(pool) {
-  const deadline = Date.now() + 25 * 60_000;
-  let waiting = false;
-  while (true) {
-    const { rowCount } = await pool.query("select 1 from skirry.records where kind='meta' and id=$1", [IMPORTED]);
-    if (rowCount) break;
-    if (Date.now() >= deadline) throw new Error('Timed out waiting for the verified Railway import.');
-    if (!waiting) console.log('Waiting for the verified Railway import before accepting traffic.');
-    waiting = true;
-    await delay(1000);
-  }
+  const { rowCount } = await pool.query("select 1 from skirry.records where kind='meta' and id=$1", [IMPORTED]);
+  if (!rowCount) throw new Error('This Supabase database has no completed Skirry import. Check that SKIRRY_DATABASE_URL points to the production project.');
   // The journal reset must complete before the server loads Quest progress.
   await transaction(pool, async (db) => {
     await db.query("set local statement_timeout = '90s'");
