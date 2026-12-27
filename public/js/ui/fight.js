@@ -33,6 +33,10 @@ export const tierOf = (r) => [...TIERS].reverse().find((t) => r >= t.min);
 const ID_KEY = 'skirry.id.v1';
 const OLD_ID_KEY = 'relay.id.v1'; // identity from before the game was renamed
 const loadId = () => { try { return JSON.parse(localStorage.getItem(ID_KEY) || localStorage.getItem(OLD_ID_KEY) || 'null') || {}; } catch { return {}; } };
+function outcomeText({ result, team, delta }, where = '') {
+  const outcome = result.winner < 0 ? 'A draw' : result.winner === team ? 'Victory' : 'Defeat';
+  return `${outcome}${where}${delta ? ` (${delta > 0 ? '+' : '−'}${Math.abs(delta)} rating)` : ''}`;
+}
 const saveId = (v) => { try { localStorage.setItem(ID_KEY, JSON.stringify(v)); } catch { /* private mode */ } };
 const clock = (ms) => { const t = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 const MODE_NAME = { duel: 'duel', team: 'pair fight', ffa: 'free-for-all', squad: 'squad fight', squad4: '4v4 squad fight', squad5: '5v5 squad fight' };
@@ -72,7 +76,16 @@ export class FightScreen {
     });
     $('#host-room').addEventListener('click', () => this.host());
     $('#join-form').addEventListener('submit', (e) => { e.preventDefault(); this.join($('#join-code').value); });
-    $('#leave-match').addEventListener('click', () => { this.endMatchView(); });
+    this.leaveDialog = $('#leave-rated');
+    $('#leave-match').addEventListener('click', () => {
+      if (this.mode === 'online' && this.rated && !this.match.result) this.leaveDialog.showModal();
+      else this.endMatchView();
+    });
+    this.leaveDialog.addEventListener('close', () => {
+      const leaving = this.leaveDialog.returnValue === 'leave';
+      this.leaveDialog.returnValue = '';
+      if (leaving && this.mode === 'online' && this.match && !this.match.result) this.endMatchView();
+    });
     for (const b of document.querySelectorAll('#mode-seg [data-mode]')) {
       b.addEventListener('click', () => {
         const mode = b.dataset.mode;
@@ -871,6 +884,13 @@ export class FightScreen {
         break;
       case 'snap': this.onSnap(m); break;
       case 'over': this.onOver(m); break;
+      case 'leftOver':
+        n.profile = m.profile;
+        this.showScars();
+        toast(`The fight you left is over. ${outcomeText(m)}.`, 7000);
+        this.send({ t: 'ladder' });
+        lobby();
+        break;
       case 'opponentLeft': toast(m.ally ? `${m.name || 'Your partner'} left. Their vessel keeps fighting on its usual habits.` : `${m.name || 'Your opponent'} left. Their vessel keeps fighting on its usual habits.`); break;
       case 'rematchAsked': toast(m.ffa ? `${m.name} wants to fight again.` : 'Your opponent wants a rematch.'); break;
       case 'rematchWaiting': toast(m.ffa ? `Waiting for ${m.waiting} more to accept.` : 'Waiting for your opponent to accept.'); break;
@@ -1146,13 +1166,13 @@ export class FightScreen {
   onOver(m) {
     if (this.mode !== 'online' || !this.match || this.match.result || m.activity !== this.onlineActivity?.id) return;
     this.net.state = 'idle';
+    if (this.leaveDialog.open) this.leaveDialog.close('');
     if (m.profile) { this.net.profile = m.profile; this.showScars(); }
     this.showResult(m.result, m);
     if (this.sentCharacter !== this.app.character) this.hello();
     if (this.app.active !== 'fight') {
       // It fought while you were elsewhere: tell you, and keep the result for later.
-      const won = m.result.winner === m.team, draw = m.result.winner < 0;
-      toast(`${draw ? 'A draw' : won ? 'Victory' : 'Defeat'} in the ring${m.delta ? ` (${m.delta > 0 ? '+' : '−'}${Math.abs(m.delta)} rating)` : ''}.`, 5000);
+      toast(`${outcomeText(m, ' in the ring')}.`, 5000);
     }
   }
 

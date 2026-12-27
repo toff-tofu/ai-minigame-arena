@@ -672,6 +672,7 @@ function leaveFight(c) {
   if (!m) { leaveLastMatches(c); return; }
   c.match = null;
   c.lastMatch = null;
+  if (m.rated) (m.leavers ||= []).push({ c, side: c.side, team: c.team });
   for (const o of m.players) if (o !== c && o.match === m) send(o, { t: 'opponentLeft', name: c.vessel.name, ally: o.team === c.team });
 }
 
@@ -937,6 +938,13 @@ function endMatch(m) {
     }
   }
   for (const c of watched) journal.sendToday(c);
+  // Whoever left still gets the rating change, so tell them how it ended.
+  for (const { c, side, team } of m.match.result ? m.leavers ?? [] : []) {
+    const seat = c.ws.open ? c : [...clients.values()].find((o) => c.account && o.account === c.account && o.keeper && o.ws.open);
+    if (!seat) continue;
+    send(seat, { t: 'leftOver', activity: m.activity, result: m.match.result, team, delta: m.ratingChanges?.[side]?.delta ?? 0, profile: publicProfile(m.profiles[side]) });
+    journal.sendToday(seat);
+  }
   if (m.mode === 'ffa') {
     const here = stillHere(m);
     if (here.length < FFA_MIN) for (const c of here) send(c, { t: 'opponentGone' });

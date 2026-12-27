@@ -21,7 +21,8 @@ import { bindAutoCards } from './ui/auto-cards.js';
 import { $, $$, toast, fmt, initFolios } from './ui/widgets.js';
 
 const { session: account, progress } = await initAccount();
-const state = loadState(progress?.save);
+const state = loadState(progress.save);
+document.body.classList.remove('booting');
 function applyLevel40() {
   const minimum = levelXp(40);
   if (state.progress.xp >= minimum) return false;
@@ -29,7 +30,7 @@ function applyLevel40() {
   saveState(state);
   return true;
 }
-if (progress?.level40GrantAvailable) applyLevel40();
+if (progress.level40GrantAvailable) applyLevel40();
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const combatModes = ['quest', 'fight', 'delve'];
 const activities = await openActivityStore(account?.account ?? null, account ? combatModes : ['quest']);
@@ -229,7 +230,7 @@ function route() {
     }
   }
   window.scrollTo(0, 0);
-  void progress?.refresh();
+  void progress.refresh();
 }
 window.addEventListener('hashchange', route);
 window.addEventListener('resize', () => screens[app.active]?.resize?.());
@@ -243,6 +244,7 @@ const soundBtn = $('#sound-toggle');
 const paintSound = () => {
   soundBtn.setAttribute('aria-pressed', String(state.settings.sound));
   soundBtn.title = state.settings.sound ? 'Sound on' : 'Sound off';
+  soundBtn.setAttribute('aria-label', 'Sound');
 };
 paintSound();
 soundBtn.addEventListener('click', () => {

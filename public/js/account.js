@@ -1,5 +1,6 @@
-import { readSave, SAVE_KEY, setAccountSave, suspendSaves } from './store.js';
+import { SAVE_KEY, setAccountSave, setGuestSave, suspendSaves } from './store.js';
 import { openAccountCache } from './account-cache.js';
+import { openGuestSave, readGuestSave } from './guest-save.js';
 import { normalizeSaveXp, saveSlots, wouldLoseProgress } from './save-progress.js';
 
 const signIn = document.getElementById('google-signin');
@@ -11,6 +12,8 @@ const syncStatus = document.getElementById('progress-sync-status');
 const syncButton = document.getElementById('progress-sync');
 const PROGRESS_URL = '/api/account/progress';
 const CHECK_INTERVAL = 30_000;
+const SESSION_TIMEOUT = 10_000;
+const SESSION_RETRIES = [1000, 3000];
 
 function showStatus(message) {
   status.textContent = message;
@@ -74,7 +77,7 @@ async function restoreProgress(account) {
   let device;
   try { device = JSON.parse(await cache.read(key)); } catch { /* unreadable copy */ }
   let hasAccountCopy = Boolean(device);
-  device ??= readSave();
+  device ??= await readGuestSave(cache);
   let startingSave = normalizeSaveXp(device);
   const normalizedDevice = device && startingSave !== device ? JSON.stringify(startingSave) : null;
   if (startingSave && !startingSave.pristine) {
@@ -308,7 +311,74 @@ async function restoreProgress(account) {
   };
 }
 
+// Shown while sign-in or the account save is slow to load, so a signed-in
+// player never lands in an empty guest game by accident.
+const waiting = {
+  panel: document.getElementById('account-check'),
+  text: document.getElementById('account-check-text'),
+  choices: document.getElementById('account-check-choices'),
+  start(message, delay = 500) {
+    clearTimeout(this.timer);
+    this.text.textContent = message;
+    this.choices.hidden = true;
+    this.timer = setTimeout(() => { this.panel.hidden = false; }, delay);
+  },
+  stop() {
+    clearTimeout(this.timer);
+    this.panel.hidden = true;
+  },
+  ask(message) {
+    clearTimeout(this.timer);
+    this.text.textContent = message;
+    this.panel.hidden = false;
+    this.choices.hidden = false;
+    return new Promise((resolve) => {
+      document.getElementById('account-check-retry').onclick = () => resolve('retry');
+      document.getElementById('account-check-guest').onclick = () => resolve('guest');
+    });
+  },
+};
+
+async function readSession() {
+  const response = await fetch('/api/account', { signal: AbortSignal.timeout(SESSION_TIMEOUT) });
+  if (!response.ok) throw new Error('Could not check account status');
+  return response.json();
+}
+
+// Null means the player chose to carry on as a guest.
+async function checkSession() {
+  for (;;) {
+    waiting.start('Checking your account…');
+    for (let attempt = 0; ; attempt++) {
+      try { return await readSession(); }
+      catch {
+        if (attempt >= SESSION_RETRIES.length) break;
+        await new Promise((resolve) => { setTimeout(resolve, SESSION_RETRIES[attempt]); });
+      }
+    }
+    const choice = await waiting.ask('Skirry could not check your sign-in. Your account progress is safe.');
+    if (choice === 'guest') return null;
+  }
+}
+
+let guestKept = true;
+
+async function guestSession() {
+  const guest = await openGuestSave((kept) => {
+    if (kept === guestKept) return;
+    guestKept = kept;
+    showStatus(kept ? '' : 'Your progress is not being saved. This browser is out of storage space or blocks it. Free some space, or sign in with Google to keep your progress.');
+  });
+  setGuestSave(guest.write);
+  return { session: null, progress: { save: guest.save, refresh() {} } };
+}
+
 export async function initAccount() {
+  try { return await openSession(); }
+  finally { waiting.stop(); }
+}
+
+async function openSession() {
   const page = new URL(location.href);
   if (page.searchParams.get('signin') === 'failed') {
     showStatus('Google sign-in failed. Please try again.');
@@ -316,14 +386,10 @@ export async function initAccount() {
     history.replaceState(history.state, '', page);
   }
 
-  let session;
-  try {
-    const response = await fetch('/api/account', { signal: AbortSignal.timeout(2000) });
-    if (!response.ok) throw new Error('Could not check account status');
-    session = await response.json();
-  } catch {
+  const session = await checkSession();
+  if (!session) {
     summary.textContent = 'Could not check sign-in. Reload to try again.';
-    return { session: null };
+    return guestSession();
   }
 
   const { enabled, signedIn, account } = session;
@@ -331,6 +397,7 @@ export async function initAccount() {
   signOut.hidden = !signedIn;
   if (signedIn) {
     summary.textContent = 'You’re signed in with Google.';
+    waiting.start('Loading your progress…');
     return { session, progress: await restoreProgress(account) };
   } else if (enabled) {
     signIn.href = '/auth/google';
@@ -338,7 +405,7 @@ export async function initAccount() {
   } else {
     summary.textContent = 'Google sign-in is unavailable.';
   }
-  return { session: null };
+  return guestSession();
 }
 
 export function initUsernameForm(account, onSaved) {

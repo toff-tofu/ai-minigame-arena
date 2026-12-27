@@ -11,7 +11,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:ital,wght@0,400;0,500;0,700;0,800;1,400&family=Grenze+Gotisch:wght@500;700;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="booting">
   <header class="topbar">
     <a class="wordmark" href="#draft" aria-label="Skirry, back to Draft">Skirry</a>
     <nav class="path" aria-label="Phases">
@@ -81,6 +81,13 @@
   </dialog>
   <main>
     <p class="account-status" id="account-status" role="status" hidden></p>
+    <section class="account-check frame" id="account-check" aria-live="polite" hidden>
+      <p id="account-check-text"></p>
+      <div class="row" id="account-check-choices" hidden>
+        <button class="btn btn-primary" id="account-check-retry" type="button">Try again</button>
+        <button class="btn btn-quiet" id="account-check-guest" type="button">Play as a guest</button>
+      </div>
+    </section>
     <!-- DRAFT -->
     <section class="screen" id="screen-draft" data-screen="draft" hidden>
       <div class="draft">
@@ -456,12 +463,25 @@
           <button class="btn btn-quiet" id="self-controls-open" type="button" aria-haspopup="dialog" hidden>Controls</button>
           <button class="btn btn-quiet leave" id="leave-match" type="button">Leave fight</button>
         </div>
+        <div class="self-touch" id="self-touch" hidden>
+          <button type="button" data-touch="cast">Cast</button>
+          <button type="button" data-touch="attack">Attack</button>
+        </div>
         <div class="result" id="result" hidden></div>
       </div>
+      <dialog class="card-delete frame" id="leave-rated" aria-labelledby="leave-rated-title" aria-describedby="leave-rated-help">
+        <h2 class="ornate" id="leave-rated-title">Leave this rated fight?</h2>
+        <p id="leave-rated-help">Your vessel keeps fighting without you, and the result still changes your rating. You will not get the XP. Skirry will tell you how it ends.</p>
+        <form class="row card-delete-actions" method="dialog">
+          <button class="btn btn-quiet" value="stay" autofocus>Stay</button>
+          <button class="btn btn-danger" value="leave">Leave fight</button>
+        </form>
+      </dialog>
       <dialog class="self-controls frame" id="self-controls" aria-labelledby="self-controls-title" aria-describedby="self-controls-help">
         <h2 id="self-controls-title">Fight your bot</h2>
         <p id="self-loadout" class="self-loadout"></p>
         <p id="self-controls-help">Move the pointer to aim. Hold the spell modifier while attacking to cast. Select a binding to change it.</p>
+        <p id="self-touch-help">Drag anywhere in the ring to move. Hold Attack or Cast to use them. Your vessel faces the bot by itself.</p>
         <div id="self-bindings" class="self-bindings"></div>
         <p class="fine self-bind-message" id="self-bind-message" role="status"></p>
         <div class="row self-controls-actions">
@@ -564,7 +584,7 @@
           </section>
           <section class="lobby-panel frame quest-controls" aria-labelledby="qt-guide-title">
             <div class="panel-head"><h3 id="qt-guide-title">Guide your squad</h3></div>
-            <p><kbd>W A S D</kbd> or arrow keys</p>
+            <p><kbd>W A S D</kbd> or arrow keys. On a touch screen, drag anywhere on the world.</p>
             <p class="fine">Your vessels fight on their own and return to the circle as you travel. The circle crosses rough terrain and pools. Use gates and openings to get past walls.</p>
             <p class="fine">Enter a camp on foot to discover it. Camps are safe ground where you can change loadouts with <kbd>L</kbd>. If your squad falls, you wake at your nearest discovered camp and keep your earned XP.</p>
             <p class="fine"><kbd>F</kbd> raises blades against other squads. <kbd>Enter</kbd> opens chat. <kbd>M</kbd> opens the map.</p>
@@ -634,6 +654,7 @@
             <ul id="qt-goals"></ul>
           </section>
         </div>
+        <button class="btn btn-quiet quest-goals-toggle" id="qt-goals-toggle" type="button" aria-expanded="false" aria-controls="qt-goals">Goals</button>
         <section class="quest-chat" id="qt-chat" aria-label="World chat">
           <ol id="qt-chat-log" aria-live="polite"></ol>
           <form id="qt-chat-form" autocomplete="off">

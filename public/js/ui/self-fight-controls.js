@@ -1,5 +1,6 @@
 import { SPELLS, WEAPONS, CLOAKS } from '../sim/constants.js';
-import { $, el } from './widgets.js';
+import { $, $$, el } from './widgets.js';
+import { TouchStick, usesTouch } from './touch-stick.js';
 
 const ACTIONS = [
   ['Move up', ['KeyW', 'ArrowUp']],
@@ -68,13 +69,35 @@ export class SelfFightControls {
     window.addEventListener('blur', () => this.clearInput());
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.clearInput(); });
     const canvas = arena.canvas;
-    canvas.addEventListener('pointermove', (e) => { if (this.active && !this.dialog.open) this.pointer = { x: e.clientX, y: e.clientY }; });
+    canvas.addEventListener('pointermove', (e) => { if (e.pointerType !== 'touch' && this.active && !this.dialog.open) this.pointer = { x: e.clientX, y: e.clientY }; });
     canvas.addEventListener('pointerleave', () => { this.pointer = null; });
     canvas.addEventListener('pointerdown', (e) => {
       if (!this.active || this.dialog.open || e.button !== 0) return;
+      this.setTouch(e.pointerType === 'touch');
+      if (this.touch) return;
       this.pointer = { x: e.clientX, y: e.clientY };
       if (this.isLive() && this.bindings[ATTACK] === 'Mouse0') this.queueAttack(e);
     });
+    this.steer = { x: 0, y: 0 };
+    this.stick = new TouchStick(canvas, () => this.active && !this.dialog.open, (x, y) => { this.steer = { x, y }; });
+    for (const button of $$('#self-touch [data-touch]')) {
+      button.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        button.setPointerCapture(e.pointerId);
+        this.held = button.dataset.touch;
+      });
+      for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+        button.addEventListener(type, () => { if (this.held === button.dataset.touch) this.held = null; });
+      }
+      button.addEventListener('contextmenu', (e) => e.preventDefault());
+    }
+    this.setTouch(usesTouch());
+  }
+
+  setTouch(on) {
+    this.touch = on;
+    this.dialog.classList.toggle('touch', on);
+    $('#self-touch').hidden = !on;
   }
 
   start(loadout, dialog = true) {
@@ -110,6 +133,8 @@ export class SelfFightControls {
     this.keys.clear();
     this.pointer = null;
     this.pending = null;
+    this.held = null;
+    this.stick?.release();
   }
 
   edit(index, message) {
@@ -168,8 +193,13 @@ export class SelfFightControls {
 
   action(fighter, time) {
     const held = (i) => Number(this.keys.has(this.bindings[i]) || this.keys.has(this.bindings[i + 1]));
-    const act = { mx: held(RIGHT) - held(LEFT), my: held(DOWN) - held(UP) };
-    if (this.pointer) {
+    const act = { mx: held(RIGHT) - held(LEFT) || this.steer.x, my: held(DOWN) - held(UP) || this.steer.y };
+    if (this.touch) {
+      const foe = this.arena.world.fighters.find((other) => other !== fighter);
+      act.aimAt = Math.atan2(foe.y - fighter.y, foe.x - fighter.x);
+      // Holding a button keeps repeating it. A quick tap still counts once.
+      if (this.held) this.pending = { cast: this.held === 'cast', expires: time + 0.2 };
+    } else if (this.pointer) {
       const rect = this.arena.canvas.getBoundingClientRect();
       const at = this.arena.unproject(this.pointer.x - rect.left, this.pointer.y - rect.top, AIM_HEIGHT);
       act.aimAt = Math.atan2(at.y - fighter.y, at.x - fighter.x);

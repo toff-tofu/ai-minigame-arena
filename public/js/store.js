@@ -245,10 +245,16 @@ export function suspendSaves() {
 }
 
 let accountSave;
+let guestSave;
 
 export function setAccountSave(save) {
   accountSave = save;
 }
+
+export function setGuestSave(save) {
+  guestSave = save;
+}
+
 export function saveState(s, soon = false) {
   if (savesSuspended) return;
   const write = () => {
@@ -262,8 +268,9 @@ export function saveState(s, soon = false) {
     const loaded = loadedAccountSaves.get(s);
     if (loaded !== undefined && loaded === JSON.stringify(out)) return;
     loadedAccountSaves.delete(s);
-    const serialized = JSON.stringify({ ...out, seenIntro: s.seenIntro, ...(pristine && { pristine }) });
+    const serialized = JSON.stringify({ ...out, seenIntro: s.seenIntro, ...(pristine && { pristine }), ...(!accountSave && { savedAt: Date.now() }) });
     if (accountSave) accountSave(serialized, pristine);
+    else if (guestSave) void guestSave(serialized, pristine);
     else {
       try { localStorage.setItem(SAVE_KEY, serialized); } catch (err) { console.warn('Saving failed', err); }
     }

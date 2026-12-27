@@ -14,6 +14,7 @@ import { portrait } from '../render/art.js';
 import { QuestArena } from '../render/quest.js';
 import { $, drawSealTicks, el, renderCommandCards, toast } from './widgets.js';
 import { positionMarker, questAtlas } from './quest-atlas.js';
+import { TouchStick, usesTouch } from './touch-stick.js';
 
 const MOVE_KEYS = {
   KeyW: [0, -1], ArrowUp: [0, -1], KeyS: [0, 1], ArrowDown: [0, 1],
@@ -106,6 +107,14 @@ export class QuestScreen {
     $('#qt-squad-apply').addEventListener('click', () => this.applySquad());
     this.squadDialog.addEventListener('close', () => { if (this.active) this.arena.canvas.focus({ preventScroll: true }); });
     this.arena.canvas.addEventListener('click', (event) => this.placeCard(event));
+    this.stick = new TouchStick(this.arena.canvas,
+      () => this.alive && this.active && !this.cardTarget && !this.mapDialog.open && !this.squadDialog.open,
+      (x, y) => this.steer(questMoveInput(x, y)));
+    $('#qt-goals-toggle').addEventListener('click', (event) => {
+      const open = this.hud.classList.toggle('show-goals');
+      event.currentTarget.setAttribute('aria-expanded', String(open));
+    });
+    if (usesTouch()) this.chatInput.placeholder = 'Chat with the world';
     $('#qt-chat-form').addEventListener('submit', (event) => {
       event.preventDefault();
       const text = this.chatInput.value.trim();
@@ -494,7 +503,7 @@ export class QuestScreen {
       this.cardTarget = { botId, card };
       this.squadDialog.close();
       const prompt = $('#qt-card-target');
-      prompt.textContent = `Choose ground near your squad for ${definition.name}. Esc cancels.`;
+      prompt.textContent = `Choose ground near your squad for ${definition.name}.${usesTouch() ? '' : ' Esc cancels.'}`;
       prompt.hidden = false;
       this.arena.canvas.classList.add('quest-picking');
     } else this.send({ t: 'qCard', botId, card });
@@ -558,7 +567,10 @@ export class QuestScreen {
     else this.pressed.delete(event.code);
     let x = 0, y = 0;
     for (const code of this.pressed) { x += MOVE_KEYS[code][0]; y += MOVE_KEYS[code][1]; }
-    const next = questMoveInput(x, y);
+    this.steer(questMoveInput(x, y));
+  }
+
+  steer(next) {
     if (next.x === this.input.x && next.y === this.input.y) return;
     this.input = next;
     this.sendInput();
@@ -572,6 +584,7 @@ export class QuestScreen {
 
   stop() {
     this.pressed.clear();
+    this.stick.release();
     if (this.input.x === 0 && this.input.y === 0) return;
     this.input = EMPTY_INPUT;
     this.sendInput();
@@ -632,7 +645,10 @@ export class QuestScreen {
         this.paintStones(msg.goals.stones);
         this.paintLobby();
         if (this.leaving) this.send({ t: 'qLeave' });
-        else if (this.active) this.arena.canvas.focus({ preventScroll: true });
+        else if (this.active) {
+          this.arena.canvas.focus({ preventScroll: true });
+          if (usesTouch()) toast('Drag anywhere on the world to lead your squad.', 5000);
+        }
         this.checkpoint();
         this.app.refreshCombat();
         break;

@@ -131,6 +131,11 @@ test('each bot keeps its own rating, is saved after two rated fights, and can be
     await Promise.all([waitFor(a, 'start', () => true, ma), waitFor(b, 'start', () => true, mb)]);
     a.send({ t: 'leave' }); b.send({ t: 'leave' });
     await waitFor(a, 'online', (m) => m.fights === 0, ma);
+    // Both left early, so both hear how it ended and what it cost or earned.
+    const [endA, endB] = await Promise.all([waitFor(a, 'leftOver', () => true, ma), waitFor(b, 'leftOver', () => true, mb)]);
+    assert.equal(endA.profile.fights, i + 1);
+    assert.equal(endA.profile.history[0].delta, endA.delta);
+    assert.equal(endA.result.winner < 0 ? 0 : Math.sign(endA.delta * endB.delta), endA.result.winner < 0 ? 0 : -1);
   }
   const ml = a.seen.length;
   a.send({ t: 'hall' });
