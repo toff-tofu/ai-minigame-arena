@@ -6,8 +6,9 @@ import { initAudio } from './audio.js';
 import { Match, viewFromSnapshot } from './sim/match.js';
 import { decodeParams } from './sim/brain.js';
 import { Autopilot } from './sim/planner.js';
-import { ARENAS, FIGHT, MAX_HP, USUAL_CARD, cardTarget } from './sim/constants.js';
-import { $, el, heartsHTML, lobbyCard, renderCommandCards, toast } from './ui/widgets.js';
+import { ARENAS, FIGHT, cardTarget } from './sim/constants.js';
+import { buildHud } from './ui/duel-hud.js';
+import { $, el, lobbyCard, renderCommandCards, toast } from './ui/widgets.js';
 
 const query = new URLSearchParams(location.search);
 const embedded = query.has('embed');
@@ -19,40 +20,16 @@ window.addEventListener('resize', () => arena.resize());
 for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, () => initAudio(), { once: true });
 
 let vessels = [], view = null, tick = null;
-const teamOf = (i) => vessels[i].team ?? i;
 
 function show(...nodes) {
   card.replaceChildren(...nodes.filter(Boolean));
   card.hidden = !nodes.length;
 }
 
-function buildHud() {
-  const hosts = [$('#hud-me'), $('#hud-foe')];
-  for (const h of hosts) h.replaceChildren();
-  const units = vessels.map((v, i) => {
-    const unit = el('div', { class: 'hud-unit' },
-      el('div', { class: 'hud-portrait' }, portrait(v.look, v.loadout, 64, 64, { scale: 0.95, feet: -8, weapon: false })),
-      el('div', { class: 'hud-name', text: v.name }, v.owner ? el('span', { class: 'owner hud-owner', text: v.owner }) : null, v.title ? el('span', { class: 'owner hud-owner title', text: v.title }) : null),
-      el('div', { class: 'hearts' }), el('div', { class: 'spirit' }, el('i')), el('div', { class: 'hud-card' }));
-    hosts[teamOf(i) === teamOf(0) ? 0 : 1].append(unit);
-    return unit;
-  });
-  hosts.forEach((h) => { h.classList.toggle('pair', h.children.length === 2); h.classList.toggle('crowd', h.children.length > 2); });
-  const last = [];
+function openHud() {
   $('#match').hidden = false;
-  return (timeLeft) => {
-    view.fighters.forEach((f, i) => {
-      const hp = Math.max(0, Math.round(f.hp)), max = vessels[i].maxHp || MAX_HP;
-      if (hp !== last[i]) {
-        last[i] = hp;
-        $('.hearts', units[i]).innerHTML = heartsHTML(hp, max, teamOf(i) === teamOf(0) ? '#e0a22e' : '#c4263d');
-        units[i].classList.toggle('down', hp <= 0);
-      }
-      $('.spirit i', units[i]).style.width = `${Math.max(0, Math.min(100, f.spirit))}%`;
-      $('.hud-card', units[i]).textContent = vessels[i].cards?.[f.cmd]?.name ?? USUAL_CARD.name;
-    });
-    $('#clock').textContent = Math.ceil(timeLeft);
-  };
+  const paint = buildHud($('#match'), vessels);
+  return (timeLeft) => paint(view.fighters, timeLeft);
 }
 
 function stage(world, arenaId) {
@@ -88,7 +65,7 @@ function watch(tape) {
   document.title = `${outcome(tape)} · Skirry`;
   const fresh = () => viewFromSnapshot(frames[0][1], vessels, null, tape.arena);
   stage(fresh(), tape.arena);
-  const paintHud = buildHud();
+  const paintHud = openHud();
   const length = frames.at(-1)[0] / 1000;
   const seek = $('#play-seek'), toggle = $('#play-toggle'), speed = $('#play-speed'), clip = $('#play-clip');
   let t = 0, at = 0, paused = false, rate = 1, recording = null;
@@ -208,7 +185,7 @@ function duel({ vessel, owner, title, wins, losses }, house) {
     vessels = [me, foe];
     const match = new Match({ vessels, seed: (Math.random() * 1e9) | 0, arena: ARENAS[Math.floor(Math.random() * ARENAS.length)].id });
     stage(match.world, match.arena);
-    const paintHud = buildHud();
+    const paintHud = openHud();
     const pilots = [new Autopilot(), new Autopilot()];
     let manual = 0, after = 2.4;
     show();

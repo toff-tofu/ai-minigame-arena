@@ -1659,3 +1659,31 @@ body.play .topbar[hidden] { display: none; }
 @media (max-width: 520px) { :is(.hud-me, .hud-foe) .hud-unit { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 720px) { .award-feed { top: calc(var(--top) + 10px); bottom: auto; align-content: start; } }
 @media (max-width: 720px) { .topbar:not(#play-top) > .wordmark { display: none; } .topbar:has(.path) { grid-template-columns: auto 1fr; } }
+
+/* ------------------------------------------------------------ the opening */
+
+body.in-opening { overflow: hidden; }
+body.in-opening > :is(.topbar, main:not(.opening)) { display: none; }
+.opening { --top: 0px; position: fixed; inset: 0; z-index: 20; background: var(--night); }
+.opening > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.opening .play-card p { max-width: 42ch; }
+.opening .play-card .field { width: min(280px, 100%); text-align: left; }
+.opening-corner { position: absolute; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 8px; z-index: 4; }
+.opening-note { position: absolute; left: 50%; bottom: 84px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 28px); padding: 10px 18px; text-align: center; font-size: 20px; line-height: 1.25; background: rgba(20, 12, 26, 0.85); box-shadow: inset 0 0 0 1px var(--line); z-index: 2; }
+.opening-lesson { position: absolute; left: 50%; bottom: 74px; transform: translateX(-50%); width: min(460px, calc(100% - 24px)); padding: 18px 22px; display: grid; gap: 8px; text-align: center; background: radial-gradient(ellipse at top, var(--panel-2), var(--night)); z-index: 2; }
+.opening-lesson h2 { font: 900 26px/1 var(--display); color: var(--candle); }
+.opening-bars { display: flex; justify-content: center; align-items: flex-end; gap: 6px; height: 72px; }
+.opening-bars span { display: grid; grid-template-rows: minmax(0, 1fr) auto; align-items: end; justify-items: center; width: 30px; height: 100%; }
+.opening-bars i { width: 100%; background: var(--bone-dim); }
+.opening-bars .won i { background: var(--wisp); }
+.opening-bars b { font-size: 13px; line-height: 1.3; }
+@media (max-height: 480px) {
+  .opening .play-card { padding: 18px 24px; gap: 8px; }
+  .opening .play-card > canvas { display: none; }
+  .opening .play-card h1 { font-size: 28px; }
+  .opening .play-card p { max-width: 60ch; }
+  .opening-corner { gap: 4px; }
+  .opening-corner .btn { padding: 0 10px; font-size: 13px; }
+  .opening-note { bottom: 14px; font-size: 16px; }
+  .opening-lesson { bottom: 10px; left: 12px; transform: none; width: min(300px, calc(100% - 24px)); padding: 14px 18px; gap: 4px; }
+}

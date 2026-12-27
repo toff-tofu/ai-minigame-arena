@@ -14,6 +14,8 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 
 ## How it plays
 
+**The opening.** Someone who has never played on this device, and is not signed in, starts with a fight. Wick, a half-trained fox, loses to Bramble because it never uses its dagger. The player praises dagger hits, Wick practices for a few seconds, and it wins the rematch. The player names it and keeps it, and only then is asked to sign in. **Skip intro** goes straight to Draft. Players with a save on the device or a signed-in account never see it.
+
 **Draft.** Pick a weapon, a spell and a cloak, all shown as tarot cards, then dress the vessel: animal (lamb, fox, cat, hare, owl, frog, bat), horns, ears, eyes, mark, fur and cloak dye. Every vessel has eight hearts. Locked cards show the level that unlocks them.
 
 - **Vessel slots.** Create and switch vessels above the pedestal. Each slot automatically saves its look, equipment, mind, playbook and training progress. XP, unlocks and ladder standing are shared.
@@ -96,6 +98,7 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 
 - `public/js/sim/` is the game itself, plain JavaScript with no DOM. It covers the fixed 60 Hz fight simulation, the mind (a neural network of a chosen shape with per-card output heads and a reflex grid), scripted partners, the reward shaping and the deathmatch rules. The same files run in the page, in Web Workers and on the server.
 - Training uses evolution strategies. Experiments come in mirrored pairs and share bouts, so each comparison is fair. They are ranked per bout, and the mind is updated with Adam. The work is split across a pool of Web Workers, so it runs many times faster than real time.
+- `public/js/start.js` runs first and picks between the opening and the game. `public/js/ui/opening.js` plays the opening, and `public/js/sim/first-lesson.js` is its lesson: real training that may only change the reflexes for swinging. `node tools/pretrain-newcomer.js` raises the half-trained vessel again. Run it if senses, actions or fight rules change, then run the tests, which check that it loses, learns and wins.
 - `public/js/sim/bestiary.js` lists every dungeon, monster and boss as data built from shared attack primitives. `monsters.js` runs them (movement, attacks, projectiles, marked strikes, shockwaves, beams, pools, traps) through a hook in the fight simulation. `dungeon.js` plans and runs a whole descent. `server/delve.js` hosts parties of up to six.
 - `public/js/sim/quest-encounters.js` defines the frontier creatures, attack kits and site locations. `public/js/sim/quest-sites.js` places strongholds, tidestones and raid grounds. `public/js/sim/quest.js` runs raids, hunts and squad-against-squad fights on the same fight engine.
 - `server/quest.js` hosts one shared Tidelands world per running server. Nearby enemies wake as players approach, and players receive updates about the part of the world around them. Run a single Quest server instance for everyone to share a world.
