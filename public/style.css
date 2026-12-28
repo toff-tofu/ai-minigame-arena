@@ -150,7 +150,9 @@ canvas { display: block; }
 .path small { font-size: 11.5px; color: var(--muted); opacity: 0.85; line-height: 1.1; }
 .path a[href]:hover { color: var(--bone); }
 .path a[href]:hover .medal { border-color: var(--bone-dim); }
-.path a[aria-disabled='true'] { filter: grayscale(1); opacity: 0.6; cursor: not-allowed; }
+.path a:is([aria-disabled='true'], .needs-account) { filter: grayscale(1); opacity: 0.6; }
+.path a[aria-disabled='true'] { cursor: not-allowed; }
+.path a.needs-account:is(:hover, :focus-visible) { opacity: 1; }
 .path a[data-screen='delve'] { --path-accent: var(--delve-accent); }
 .path a[aria-current='page'] { color: var(--path-accent, var(--candle)); }
 .path a[aria-current='page'] .medal {
@@ -817,6 +819,8 @@ details > * + * { margin-top: 10px; }
 }
 .clock { font: 900 42px/0.9 var(--display); color: var(--bone); text-shadow: 0 3px 0 var(--ink); font-variant-numeric: tabular-nums; }
 .clock.hurry { color: #ef8a99; }
+/* Between Delve rooms there is no time to show. The space stays, so nothing under it jumps. */
+.hud-clock.stopped { visibility: hidden; }
 .clock-note { font-size: 11px; color: var(--bone-dim); max-width: 84px; line-height: 1.1; margin-top: 3px; }
 .callout {
   position: absolute; left: 0; right: 0; top: 32%; text-align: center; pointer-events: none;
@@ -920,6 +924,21 @@ details > * + * { margin-top: 10px; }
   .mind-wrap { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* The top bar gives things up one at a time, so the player's name keeps its room. */
+@media (max-width: 1440px) { .path small { display: none; } }
+@media (min-width: 571px) and (max-width: 1440px) { .path a .path-step { grid-row: 1 / 3; align-self: center; } }
+@media (max-width: 1320px) { .topbar { grid-template-columns: auto auto minmax(0, 1fr); column-gap: 18px; } }
+@media (max-width: 1100px) {
+  .path { gap: 2px; }
+  .path a { padding: 4px 8px 4px 4px; }
+}
+@media (max-width: 1000px) { .chip-text { display: none; } }
+@media (max-width: 880px) { .chip-portrait { display: none; } }
+@media (max-width: 820px) {
+  .topbar:has(.path) { grid-template-columns: auto minmax(0, 1fr); }
+  .topbar:has(.path) > .wordmark { display: none; }
+}
+
 @media (max-width: 1100px) {
   .draft { grid-template-columns: 1fr; }
   .draft-stage { position: relative; top: 0; height: auto; min-height: 0; order: -1; }
@@ -928,7 +947,6 @@ details > * + * { margin-top: 10px; }
   .lobby { grid-template-columns: repeat(2, minmax(0, 1fr)); background: rgba(25, 18, 31, 0.88); }
   .lobby-left { grid-column: 1; }
   .lobby-right { grid-column: 2; }
-  .path small { display: none; }
 }
 @media (max-width: 1000px) {
   .train {

@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { freshVessel, loadState, removeCard, resetMind, saveState, SAVE_KEY, setAccountSave, vesselForFight } from '../public/js/store.js';
 import { encodeParams } from '../public/js/sim/brain.js';
-import { levelFor } from '../public/js/sim/constants.js';
+import { LOOK, STARTER, levelFor } from '../public/js/sim/constants.js';
 
 function browserSave(t, initial = null) {
   const items = new Map(initial ? [[SAVE_KEY, JSON.stringify(initial)]] : []);
@@ -57,12 +58,28 @@ test('each vessel slot round-trips its own build, mind and training', (t) => {
   assert.match(vesselForFight(restored.slots[0]).id, /^[a-f0-9]{16}$/);
   assert.notEqual(restored.slots[0].vessel.id, restored.slots[1].vessel.id);
   assert.equal(vesselForFight(restored.slots[0]).cards[0].practice, false);
-  assert.equal(restored.slots[1].vessel.look.kind, 'lamb');
   assert.equal(restored.slots[1].cards[0].name, 'Press');
   assert.deepEqual(restored.slots[1].training.partners, ['straw']);
   resetMind(restored.slots[1]);
   assert.equal(restored.slots[0].mind.rounds, 2);
   assert.equal(restored.slots[1].mind.rounds, 0);
+});
+
+test('new vessels roll a look they have unlocked and never take a house rival\'s name', (t) => {
+  const slots = [];
+  while (slots.length < 12) slots.push(freshVessel(slots));
+  const rivals = JSON.parse(readFileSync(new URL('../public/rivals/index.json', import.meta.url)))
+    .map(({ file }) => JSON.parse(readFileSync(new URL('../public/rivals/' + file, import.meta.url))).name);
+  const names = slots.map((slot) => slot.vessel.name);
+  assert.equal(new Set(names).size, 12);
+  assert.deepEqual(names.filter((name) => rivals.includes(name)), []);
+  assert.ok(new Set(slots.map((slot) => JSON.stringify(slot.vessel.look))).size > 1);
+  for (const { vessel: { look } } of slots) {
+    for (const part of Object.keys(LOOK)) assert.ok(STARTER[part === 'cloak' ? 'cloakDye' : part].includes(look[part]), part);
+  }
+  // A save from before a part existed keeps the look it always had.
+  browserSave(t, { vessel: { name: 'Old', look: { kind: 'fox' } } });
+  assert.equal(loadState().slots[0].vessel.look.horns, 'curl');
 });
 
 test('removing a card preserves the other training picks', () => {

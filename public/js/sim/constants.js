@@ -864,6 +864,16 @@ export function unlockLevel(kind, id) {
   for (const u of UNLOCKS) if (u.items.some(([k, v]) => k === kind && v === id)) return u.level;
   return 1;
 }
+// A look rolled from what `open(kind, id)` allows.
+export function randomLook(open) {
+  const look = {};
+  for (const [part, options] of Object.entries(LOOK)) {
+    const kind = part === 'cloak' ? 'cloakDye' : part;
+    const choices = options.filter((id) => open(kind, id));
+    look[part] = choices[Math.floor(Math.random() * choices.length)];
+  }
+  return look;
+}
 export const DEFAULT_LOADOUT = { weapon: 'sword', spell: 'blast', cloak: 'moth' };
 
 // What the player can praise or scold during training. The episode runner

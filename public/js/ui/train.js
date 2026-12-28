@@ -162,7 +162,7 @@ export class TrainScreen {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         if (this.trainer.running) { this.resumeOnShow = true; this.trainer.stop({ test: false }); }
-      } else if (this.resumeOnShow && this.active) {
+      } else if (this.resumeOnShow) {
         this.resumeOnShow = false;
         this.trainer.start();
       }
@@ -636,6 +636,7 @@ export class TrainScreen {
 
   onTrainer(type, data) {
     if (type === 'state') {
+      if (data) this.pausedFor = null;
       const b = $('#train-toggle');
       b.textContent = data ? 'Pause training' : 'Start training';
       b.classList.toggle('running', data);
@@ -1275,6 +1276,7 @@ export class TrainScreen {
     this.buildPraise();
     this.buildLearn();
     this.refreshTrainingViews();
+    if (this.pausedFor === this.s) this.trainer.start();
   }
 
   refreshTrainingViews() {
@@ -1287,7 +1289,7 @@ export class TrainScreen {
   }
 
   captureActivity() {
-    return { slot: this.s.vessel.id, running: this.trainer.running || !!this.resumeOnShow, tab: this.tab, speed: this.speed };
+    return { slot: this.s.vessel.id, running: this.trainer.running || !!this.resumeOnShow || this.pausedFor === this.s, tab: this.tab, speed: this.speed };
   }
 
   restoreActivity(saved) {
@@ -1298,13 +1300,19 @@ export class TrainScreen {
     else this.trainer.start();
   }
 
-  // Training only runs while you are on this screen.
   leave() {
     this.active = false;
-    this.resumeOnShow = false;
     const dialog = $('#card-delete');
     if (dialog.open) dialog.close('cancel');
+  }
+
+  // Stops training for now. It picks up again when this vessel is back on this screen.
+  pause() {
+    if (!this.trainer.running && !this.resumeOnShow) return;
+    this.resumeOnShow = false;
+    this.pausedFor = this.s;
     this.trainer.stop();
+    toast(`${this.s.vessel.name}'s training is paused. It carries on when you open Train with ${this.s.vessel.name}.`, 5000);
   }
 
   resizeCanvases() {

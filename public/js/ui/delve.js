@@ -41,7 +41,13 @@ export class DelveScreen {
     this.run = null;
     this.mode = null;
     this.combatRoster = new CombatRoster();
-    $('#dv-leave').addEventListener('click', () => { this.endRunView(); });
+    this.leaveDialog = $('#leave-delve');
+    $('#dv-leave').addEventListener('click', () => this.askToLeave());
+    this.leaveDialog.addEventListener('close', () => {
+      const leaving = this.leaveDialog.returnValue === 'leave';
+      this.leaveDialog.returnValue = '';
+      if (leaving && this.run && !this.result) this.endRunView();
+    });
     const cv = $('#dv-canvas');
     cv.addEventListener('pointermove', (e) => this.onPointer(e));
     cv.addEventListener('pointerleave', () => { this.pointer = null; this.arena.opts.ghostMark = null; });
@@ -243,8 +249,8 @@ export class DelveScreen {
     $('#dv-door-line').textContent = `${D.line} Eight to ten rooms, then one of its two bosses.`;
     $('#dv-rewards').replaceChildren(
       el('dt', { text: 'XP multiplier' }), el('dd', { text: `${rw.mul}×` }),
-      el('dt', { text: 'XP per room' }), el('dd', { text: xp(rw.room) }),
-      el('dt', { text: 'XP for a full clear' }), el('dd', { text: xp(rw.boss + rw.win) }),
+      el('dt', { text: 'XP for each room' }), el('dd', { text: `${[1, 2, 3].map((n) => xp(rw.room * n)).join(', ')} and rising` }),
+      el('dt', { text: 'XP for beating the boss' }), el('dd', { text: xp(rw.boss + rw.win) }),
       el('dt', { text: 'Monsters' }), el('dd', { text: `${Math.round(hard.hp * 100)}% health, ${Math.round(hard.dmg / 0.9 * 100)}% damage` }),
     );
   }
@@ -594,6 +600,7 @@ export class DelveScreen {
   finishRun(result, lessons, delay) {
     const run = this.run;
     this.result = result;
+    if (this.leaveDialog?.open) this.leaveDialog.close('');
     this.app.refreshCombat();
     const award = () => ({
       learned: this.app.learnCombat(this.combatContext, lessons),
@@ -805,9 +812,11 @@ export class DelveScreen {
     const t = $('#dv-timer');
     const dark = w.borderR < 5000;
     const cleared = phase === 'clear' || phase === 'travel';
-    $('#dv-clock').hidden = phase === 'reveal';
-    t.textContent = cleared ? '' : mmss(left);
-    $('#dv-clock-note').textContent = cleared ? 'Cleared' : dark ? 'The dark is closing' : '';
+    const clock = $('#dv-clock');
+    clock.hidden = phase === 'reveal';
+    clock.classList.toggle('stopped', cleared);
+    t.textContent = mmss(left);
+    $('#dv-clock-note').textContent = dark ? 'The dark is closing' : '';
     t.classList.toggle('hurry', dark || left <= 10);
     // Boss bar.
     if (this.bossSide >= 0) {
@@ -986,6 +995,19 @@ export class DelveScreen {
     host.innerHTML = '';
     host.append(box);
     host.hidden = false;
+  }
+
+  // Leaving pays nothing, so ask once there is something to lose.
+  askToLeave() {
+    const cleared = this.roomsCleared;
+    if (this.result || !cleared) { this.endRunView(); return; }
+    $('#leave-delve-help').textContent = `You have cleared ${cleared} ${cleared === 1 ? 'room' : 'rooms'}. If you leave now, the run ends for you and you get no XP for ${cleared === 1 ? 'it' : 'them'}.`;
+    this.leaveDialog.showModal();
+  }
+
+  get roomsCleared() {
+    const phase = this.mode === 'local' ? this.run.phase : this.view.phase;
+    return this.layoutNow.i + (phase === 'clear' || phase === 'travel' ? 1 : 0);
   }
 
   endRunView() {

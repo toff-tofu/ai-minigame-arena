@@ -135,6 +135,15 @@ function profileName(p) {
   return p.id.startsWith('google-') ? accountUsername(p.id) : p.name;
 }
 
+// Names that look alike count as the same name, so nobody can pass for someone
+// else on the ladder: capitals, spaces, hyphens and underscores are ignored.
+const nameKey = (name) => name.normalize('NFKC').toLowerCase().replace(/[\s_-]|\p{Default_Ignorable_Code_Point}/gu, '');
+
+function usernameTaken(username, id) {
+  const key = nameKey(username);
+  return Object.keys(ladder).some((other) => other !== id && other.startsWith('google-') && nameKey(accountUsername(other)) === key);
+}
+
 async function updateUsername(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'PUT') return res.writeHead(405, { Allow: 'PUT' }).end();
@@ -166,8 +175,13 @@ async function updateUsername(req, res) {
   }
 
   const p = ladder[id] ?? createProfile(id);
+  // Writes run one at a time, so two players cannot claim a name at once. An
+  // account that already shared its name before this check can keep it.
+  let taken = false;
   try {
     await writeLadder(async () => {
+      taken = username !== p.username && usernameTaken(username, id);
+      if (taken) return;
       await store.saveUsername(p, username);
       p.username = username;
     });
@@ -175,6 +189,7 @@ async function updateUsername(req, res) {
     console.error('Could not save a username:', err.message);
     return res.writeHead(503).end();
   }
+  if (taken) return res.writeHead(409).end();
   quest.renameAccount(id, username);
   for (const c of clients.values()) {
     if (c.account !== id || !c.vessel) continue;

@@ -63,6 +63,15 @@
     </form>
   </dialog>
 
+  <dialog class="card-delete frame" id="signin-prompt" aria-labelledby="signin-prompt-title" aria-describedby="signin-prompt-help">
+    <h2 class="ornate" id="signin-prompt-title"></h2>
+    <p id="signin-prompt-help"></p>
+    <form class="row card-delete-actions" method="dialog">
+      <button class="btn btn-quiet" value="later">Not now</button>
+      <button class="btn btn-primary" id="signin-prompt-go" value="signin">Sign in with Google</button>
+    </form>
+  </dialog>
+
   <ul class="award-feed" id="award-feed" role="status"></ul>
   <dialog class="save-conflict away-dialog frame" id="away-dialog" aria-labelledby="away-title" aria-describedby="away-summary">
     <h2 class="ornate" id="away-title">While you were away</h2>
@@ -439,7 +448,7 @@
             <ol class="ladder-list hall-list" id="hall-list" aria-label="Saved bots to challenge"></ol>
           </section>
           <section class="folio-page lobby-page practice" data-page="practice" aria-labelledby="practice-title">
-            <div class="panel-head"><h3 id="practice-title">Practice against a rival</h3><span>On this device, not rated</span></div>
+            <div class="panel-head"><h3 id="practice-title">Practice against a rival</h3><span>Easiest first, not rated</span></div>
             <div class="seg arena-pick" id="arena-pick" role="group" aria-label="Arena for practice and training"></div>
             <div class="lobby-cards" id="rivals"></div>
             <div class="panel-head own-rivals-head"><h3 id="own-rivals-title">Against your other vessels</h3><span>Mind against mind</span></div>
@@ -570,6 +579,14 @@
         <div class="result" id="dv-result" hidden></div>
       </div>
     </section>
+    <dialog class="card-delete frame" id="leave-delve" aria-labelledby="leave-delve-title" aria-describedby="leave-delve-help">
+      <h2 class="ornate" id="leave-delve-title">Leave this delve?</h2>
+      <p id="leave-delve-help"></p>
+      <form class="row card-delete-actions" method="dialog">
+        <button class="btn btn-quiet" value="stay" autofocus>Stay</button>
+        <button class="btn btn-danger" value="leave">Leave delve</button>
+      </form>
+    </dialog>
     <section class="screen" id="screen-quest" data-screen="quest" hidden>
       <canvas id="qt-canvas" aria-label="The Tidelands" tabindex="-1"></canvas>
       <div class="lobby quest-lobby" id="qt-lobby">

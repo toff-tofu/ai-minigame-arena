@@ -710,7 +710,7 @@ export class FightScreen {
     if (!this.rivals.length) { host.append(el('p', { class: 'fine', text: 'No house rivals are installed. Run npm run pretrain to make them.' })); return; }
     for (const r of this.rivals) {
       const b = lobbyCard({
-        label: r.name, accent: BLOOD, role: 'button', title: `${r.blurb} Trained ${fmt(r.rounds)} rounds. Click to fight.`,
+        label: r.name, note: r.blurb, accent: BLOOD, role: 'button', title: `Trained ${fmt(r.rounds)} rounds. Click to fight.`,
         art: (ctx, size) => { const p = idlePose(r.look, r.loadout, 0.7, -1); p.blink = false; const k = size / 80; ctx.translate(0, size * 0.52); ctx.scale(k, k); drawVessel(ctx, p, 1.7); },
         onClick: () => this.startLocal(r),
       });

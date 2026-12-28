@@ -1,13 +1,5 @@
 [
   {
-    "id": "bramble",
-    "file": "bramble.json"
-  },
-  {
-    "id": "pip",
-    "file": "pip.json"
-  },
-  {
     "id": "sorrel",
     "file": "sorrel.json"
   },
@@ -16,11 +8,19 @@
     "file": "nettle.json"
   },
   {
+    "id": "gloam",
+    "file": "gloam.json"
+  },
+  {
+    "id": "bramble",
+    "file": "bramble.json"
+  },
+  {
     "id": "hollow",
     "file": "hollow.json"
   },
   {
-    "id": "gloam",
-    "file": "gloam.json"
+    "id": "pip",
+    "file": "pip.json"
   }
 ]

@@ -2,7 +2,7 @@
 // The vessel stands on a candle-lit plinth and shows off each choice.
 
 import { dyeSeason } from '../sim/today.js';
-import { WEAPONS, SPELLS, CLOAKS, LOOK, MAX_HP, KIND_NAMES, UNLOCKS, MAX_LEVEL, levelXp, unlockLevel } from '../sim/constants.js';
+import { WEAPONS, SPELLS, CLOAKS, LOOK, MAX_HP, KIND_NAMES, UNLOCKS, MAX_LEVEL, levelXp, randomLook, unlockLevel } from '../sim/constants.js';
 import { HORN_NAMES, unlockName } from './names.js';
 import { drawVessel, idlePose, drawWeaponIcon, drawSpellIcon, portrait, INK, BONE, CANDLE, WISP, BLOOD, TILT, alpha } from '../render/art.js';
 import { $, $$, el, tarotButton, heartsHTML, toast, fmt } from './widgets.js';
@@ -41,14 +41,14 @@ export class DraftScreen {
       this.app.save();
     });
     $('#look-random').addEventListener('click', () => {
-      const look = this.s.vessel.look;
-      for (const k of ['kind', 'horns', 'ears', 'eyes', 'mark', 'wool', 'cloak']) {
-        const open = LOOK[k].filter((v) => this.app.unlocked(LOCK_KIND[k] || k, v));
-        look[k] = open[Math.floor(Math.random() * open.length)];
-      }
+      Object.assign(this.s.vessel.look, randomLook((kind, id) => this.app.unlocked(kind, id)));
       this.buildLook();
       this.playDemo('twirl');
       this.changed();
+    });
+    // Training carries on while this screen is open, so the round count keeps up.
+    app.trainer.on((type) => {
+      if (app.active === 'draft' && (type === 'round' || type === 'state')) this.refreshMind(this.s);
     });
     this.buildSlots();
     this.build();
@@ -239,6 +239,7 @@ export class DraftScreen {
     const experience = [];
     if (rounds) experience.push(`${fmt(rounds)} training ${rounds === 1 ? 'round' : 'rounds'}`);
     if (combat) experience.push(`${fmt(combat)} combat ${combat === 1 ? 'lesson' : 'lessons'}`);
+    const training = this.app.trainer.running ? 'Training now. ' : '';
     let mind = experience.length ? `Its mind has learned through ${experience.join(' and ')}.` : 'Its mind is fresh. It can learn in training and combat.';
     // A save can name an item that has since been removed from the game.
     const changedWeapon = WEAPONS[tw.weapon] && tw.weapon !== lo.weapon;
@@ -247,7 +248,7 @@ export class DraftScreen {
       const what = [changedWeapon && `the ${WEAPONS[tw.weapon].name.toLowerCase()}`, changedSpell && `${SPELLS[tw.spell].name.toLowerCase()}`].filter(Boolean).join(' and ');
       mind += ` It learned with ${what}, so it will need practice with the new choice.`;
     }
-    $('#stage-mind').textContent = mind;
+    $('#stage-mind').textContent = training + mind;
   }
 
   changed(redrawPortrait = true) {

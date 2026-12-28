@@ -8,7 +8,7 @@ import { initAudio, setSound } from './audio.js';
 import { portrait } from './render/art.js';
 import { Trainer } from './train/trainer.js';
 import { startScreenLoop } from './screen-loop.js';
-import { XP, XP_MULT, UNLOCKS, MAX_LEVEL, levelFor, levelXp, unlockLevel } from './sim/constants.js';
+import { XP, XP_MULT, UNLOCKS, MAX_LEVEL, levelFor, levelXp, randomLook, unlockLevel } from './sim/constants.js';
 import { SEASON_DYES } from './sim/today.js';
 import { unlockName } from './ui/names.js';
 
@@ -85,7 +85,7 @@ const app = {
   get accountId() { return account?.account ?? null; },
   selectSlot(index) {
     if (!state.slots[index]) return;
-    app.trainer.stop();
+    screens.train.pause();
     state.activeSlot = index;
     app.save();
     app.refreshChip();
@@ -96,7 +96,7 @@ const app = {
   },
   createSlot() {
     if (state.slots.length >= MAX_VESSELS) return;
-    state.slots.push(freshVessel(state.slots));
+    state.slots.push(freshVessel(state.slots, randomLook((kind, id) => app.unlocked(kind, id))));
     app.selectSlot(state.slots.length - 1);
   },
   deleteSlot() {
@@ -179,7 +179,7 @@ if (account) {
   screens.fight = new FightScreen(app);
   screens.delve = new DelveScreen(app);
   bindAutoCards(app, screens.fight, screens.delve);
-  progress.connect(() => app.save(), () => app.active === 'draft' && !screens.quest.combatActive && !screens.delve.run && !screens.fight.match, () => {
+  progress.connect(() => app.save(), () => app.active === 'draft' && !app.trainer.running && !screens.quest.combatActive && !screens.delve.run && !screens.fight.match, () => {
     if (!applyLevel40()) return;
     app.refreshChip();
     screens.draft.build();
@@ -192,12 +192,35 @@ if (account) {
     }
     if (app.active === 'delve' && !screens.delve.run) screens.delve.renderLobby();
   });
-  for (const link of phaseLinks) {
-    if (link.getAttribute('aria-disabled') !== 'true') continue;
-    link.href = `#${link.dataset.screen}`;
-    link.removeAttribute('aria-disabled');
-  }
 }
+for (const link of phaseLinks) {
+  if (link.getAttribute('aria-disabled') !== 'true') continue;
+  link.href = `#${link.dataset.screen}`;
+  link.removeAttribute('aria-disabled');
+  if (account) continue;
+  // Guests can see these tabs, and learn why they are shut.
+  link.classList.add('needs-account');
+  link.title = 'Sign in to play';
+  link.addEventListener('click', (event) => {
+    event.preventDefault();
+    askToSignIn(link.dataset.screen);
+  });
+}
+
+function askToSignIn(mode) {
+  const signIn = $('#google-signin'), open = signIn.hasAttribute('href');
+  $('#signin-prompt-title').textContent = `Sign in to ${mode === 'fight' ? 'fight' : 'delve'}`;
+  $('#signin-prompt-help').textContent = `${mode === 'fight' ? 'Fight pits your vessels against other players’.' : 'Delve sends your vessels into dungeons, alone or with other players.'} ${open
+    ? 'It needs a free account. The vessels you made here come with you.'
+    : 'It needs an account, and signing in is not available right now.'}`;
+  $('#signin-prompt-go').hidden = !open;
+  $('#signin-prompt').showModal();
+}
+$('#signin-prompt').addEventListener('close', (event) => {
+  const { returnValue } = event.target;
+  event.target.returnValue = '';
+  if (returnValue === 'signin') $('#google-signin').click();
+});
 for (const s of Object.values(screens)) {
   if (s.arena && reduceMotion) s.arena.opts.shake = 0.25;
 }
@@ -207,10 +230,13 @@ let openedTraining = false;
 function route() {
   const name = (location.hash || '#draft').slice(1);
   const next = Object.hasOwn(screens, name) ? name : 'draft';
-  if (phaseLinks.some((link) => link.dataset.screen === name && link.getAttribute('aria-disabled') === 'true')) {
+  if (phaseLinks.some((link) => link.dataset.screen === name && link.classList.contains('needs-account'))) {
     history.replaceState(history.state, '', '#draft');
+    askToSignIn(name);
   }
   if (app.active === next) return;
+  // Training carries on behind Draft. The other screens need the processor.
+  if (next !== 'train' && next !== 'draft') screens.train.pause();
   screens[app.active]?.leave?.();
   app.checkpoint();
   app.active = next;

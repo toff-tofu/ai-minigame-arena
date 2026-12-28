@@ -459,6 +459,8 @@ export function initUsernameForm(account, onSaved) {
         onSaved();
       } else if (response.status === 400) {
         feedback.textContent = 'Use up to 18 letters, numbers, spaces, hyphens, or underscores, including at least one letter or number.';
+      } else if (response.status === 409) {
+        feedback.textContent = 'Another player has that name, or one very close to it. Please pick another.';
       } else if (response.status === 401 || response.status === 412) {
         feedback.textContent = 'Reload the page to check your sign-in.';
       } else throw new Error('Username update failed');

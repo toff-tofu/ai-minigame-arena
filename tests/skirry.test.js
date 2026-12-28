@@ -629,6 +629,23 @@ test('a bot keeps its own name, shown under its owner\'s public username', { tim
   assert.equal((await getAccount()).username, 'Moon Fern');
   assert.equal(storedLadder(data)[account].username, 'Moon Fern');
 
+  // Nobody else can take the name or a lookalike, even when two ask at once.
+  const other = (letter) => {
+    const theirs = `${letter.repeat(43)}.${Date.now() + 60_000}`;
+    const mac = createHmac('sha256', secret).update('relay-session:' + theirs).digest('base64url');
+    return (username) => fetch(origin + '/api/account/username', {
+      method: 'PUT', body: JSON.stringify({ username }),
+      headers: { Origin: origin, Cookie: `relay_session=${theirs}.${mac}`, 'Content-Type': 'application/json', 'X-Skirry-Account': 'google-' + letter.repeat(43) },
+    });
+  };
+  const [second, third] = [other('b'), other('c')];
+  for (const copy of ['Moon Fern', 'moon fern', 'MOON_FERN', 'Moon\u034f Fern', 'Ｍoon Fern']) {
+    assert.equal((await second(copy)).status, 409, copy);
+  }
+  assert.deepEqual((await Promise.all([second('Ash'), third('ash')])).map((r) => r.status).sort(), [200, 409]);
+  assert.equal((await saveUsername('MOON fern')).status, 200, 'the owner can change its capitals');
+  assert.equal((await saveUsername('Moon Fern')).status, 200);
+
   async function connect(clientHeaders) {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: clientHeaders });
     t.after(() => ws.close());

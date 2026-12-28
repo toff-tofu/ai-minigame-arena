@@ -159,7 +159,7 @@ function duel({ vessel, owner, title, wins, losses }, house) {
   if (!params) throw new Error('Unreadable bot');
   const foe = { ...vessel, owner, title, params, team: 1 };
   document.title = `Can you beat ${vessel.name}? · Skirry`;
-  let pick = house[0];
+  let pick = house.find((r) => r.name === 'Bramble') ?? house[0];
 
   function intro() {
     tick = null;

@@ -1,6 +1,6 @@
 // Saves the vessel slots and the progress shared by all of them.
 
-import { DEFAULT_LOOK, DEFAULT_LOADOUT, DEFAULT_PRAISE, CARD_TEMPLATES, MAX_CARDS, LOOK, WEAPONS, SPELLS, CLOAKS, ARENAS, cappedXp, cardTarget, cleanRules } from './sim/constants.js';
+import { DEFAULT_LOOK, DEFAULT_LOADOUT, DEFAULT_PRAISE, CARD_TEMPLATES, MAX_CARDS, LOOK, WEAPONS, SPELLS, CLOAKS, ARENAS, STARTER, cappedXp, cardTarget, cleanRules, randomLook } from './sim/constants.js';
 import { createMind, encodeParams, decodeParams, growMoments, copyHead, encodeHalf, decodeHalf, archOf, isLegacyLength, DEFAULT_SHAPE, DEFAULT_SIZE } from './sim/brain.js';
 import { DEFAULT_SETTINGS, makeOptimizer } from './sim/es.js';
 import { PARTNER_ORDER } from './sim/partners.js';
@@ -15,7 +15,8 @@ const loadedAccountSaves = new WeakMap();
 const OLD_KEY = 'relay.save.v1'; // saves from before the game was renamed
 export const MAX_VESSELS = 12;
 export const MAX_SPARRING = 8;
-const NAMES = ['Mossy', 'Bramble', 'Wick', 'Thimble', 'Sorrel', 'Pip', 'Juniper', 'Nettle', 'Clove', 'Ember', 'Fennel', 'Tansy'];
+// None of these is a house rival's name.
+const NAMES = ['Mossy', 'Teasel', 'Wick', 'Thimble', 'Burdock', 'Quill', 'Juniper', 'Yarrow', 'Clove', 'Ember', 'Fennel', 'Tansy'];
 
 export function cardFrom(c) {
   return { name: c.name, sigil: c.sigil, target: cardTarget(c), praise: { ...DEFAULT_PRAISE, ...c.praise }, rules: cleanRules(c.rules), practice: c.practice !== false };
@@ -77,11 +78,13 @@ function readSpare(raw, n) {
 export const newBotId = () => Array.from({ length: 16 }, () => '0123456789abcdef'[Math.floor(Math.random() * 16)]).join('');
 const BOT_ID = /^[a-f0-9]{16}$/;
 
-export function freshVessel(slots = []) {
+const startingLook = () => randomLook((kind, id) => STARTER[kind].includes(id));
+
+export function freshVessel(slots = [], look = startingLook()) {
   const taken = new Set(slots.map((slot) => slot.vessel.name));
   const names = NAMES.filter((name) => !taken.has(name));
   return {
-    vessel: { id: newBotId(), name: names[Math.floor(Math.random() * names.length)] || 'Vessel', look: { ...DEFAULT_LOOK }, loadout: { ...DEFAULT_LOADOUT } },
+    vessel: { id: newBotId(), name: names[Math.floor(Math.random() * names.length)] || 'Vessel', look, loadout: { ...DEFAULT_LOADOUT } },
     mind: freshMind(),
     praise: { ...DEFAULT_PRAISE },
     rules: cleanRules(null),
@@ -119,7 +122,7 @@ function readParams(value, grow = true) {
 }
 
 function readVessel(raw, legacyArena) {
-  const slot = freshVessel();
+  const slot = freshVessel([], { ...DEFAULT_LOOK });
   const name = raw.vessel?.name;
   if (typeof name === 'string' && name.trim()) slot.vessel.name = name.trim().slice(0, 18);
   if (BOT_ID.test(raw.vessel?.id)) slot.vessel.id = raw.vessel.id;

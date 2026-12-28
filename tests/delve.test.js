@@ -177,6 +177,23 @@ test('a party of house rivals clears rooms and the run always ends', () => {
   assert.ok(d.result.xp > 0);
 });
 
+test('every room pays more than the last, and a lost run keeps that XP', () => {
+  const d = new Dungeon({ vessels: rivals.slice(0, 1), dungeon: 'grove', seed: 5 });
+  const { room, boss, win } = d.rewards;
+  const paid = [];
+  for (let i = 0; i < 3; i++) {
+    const before = d.xp;
+    d.roomClear([]);
+    paid.push(d.xp - before);
+    d.enterRoom(i + 1, []);
+  }
+  assert.deepEqual(paid, [room, room * 2, room * 3]);
+  d.finish(false, []);
+  assert.equal(d.result.xp, room * 6);
+  const nineRooms = room * 45;
+  assert.ok(nineRooms > (nineRooms + boss + win) * 0.2, 'the rooms are a real share of a full clear');
+});
+
 test('a snapshot rebuilds the room for a client', () => {
   const d = new Dungeon({ vessels: rivals.slice(0, 2), dungeon: 'ember', seed: 3 });
   for (let t = 0; t < 60 * 6; t++) d.tick([]);

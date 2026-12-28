@@ -67,6 +67,10 @@ export const RIVALS = {
   },
 };
 
+// From easiest to hardest, by how often each beats the others. The game lists them
+// in this order, so check it again after training them.
+const ORDER = ['sorrel', 'nettle', 'gloam', 'bramble', 'hollow', 'pip'];
+
 // A curriculum: learn to move and swing, then face moving and fighting partners.
 function partnersFor(round) {
   if (round < 120) return ['straw', 'wander'];
@@ -125,6 +129,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.log(`Wrote public/rivals/${id}.json`);
   }
   // Index every rival file that exists, in a stable order.
-  const index = Object.keys(RIVALS).filter((id) => existsSync(`${OUT}${id}.json`)).map((id) => ({ id, file: `${id}.json` }));
+  const index = ORDER.filter((id) => existsSync(`${OUT}${id}.json`)).map((id) => ({ id, file: `${id}.json` }));
   writeFileSync(`${OUT}index.json`, JSON.stringify(index, null, 2));
 }

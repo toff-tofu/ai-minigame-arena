@@ -38,8 +38,9 @@ export const DELVE = {
   reviveShare: 0.35, // health a fallen vessel gets back up with
   clearHeal: 30, // every living vessel mends a heart when a room is cleared
   darkDps: 12,
-  // A full clear pays a big lump at the end: about two levels at level 40 (8,100 XP).
-  xpRoom: 12, xpBoss: 120, xpWin: 8000,
+  // Each room pays xpRoom more than the one before, so getting deeper always
+  // counts. A full clear of nine rooms comes to about 8,200 XP.
+  xpRoom: 40, xpBoss: 120, xpWin: 6300,
 };
 
 // How strong monsters are for a party of n, in a dungeon of a given
@@ -52,8 +53,8 @@ export function partyScale(n, hard = null) {
   };
 }
 
-// XP a delve pays: per room, per boss and for a full clear, times the
-// dungeon's reward (the Drowned Mire pays five times the Hollow Grove).
+// XP a delve pays: for the first room (the second pays twice that, the third
+// three times), for the boss and for a full clear, times the dungeon's reward (the Drowned Mire pays five times the Hollow Grove).
 export function delveRewards(dungeonId) {
   const D = DUNGEON_BY_ID[dungeonId] || DUNGEON_BY_ID.grove;
   const k = D.reward || 1;
@@ -500,7 +501,7 @@ export class Dungeon {
     const heal = DELVE.clearHeal * (w.delveParty.clearHeal ?? 1) * (w.delveEnemy.clearHeal ?? 1);
     for (const f of w.fighters) if (!f.mon && f.st !== 'dead') f.hp = Math.min(f.maxHp, f.hp + heal);
     const boss = this.isBoss;
-    this.xp += boss ? this.rewards.boss + this.rewards.win : this.rewards.room;
+    this.xp += boss ? this.rewards.boss + this.rewards.win : this.rewards.room * (this.roomIndex + 1);
     out.push({ type: 'clear', index: this.roomIndex, boss, time: Math.round(this.roomTime) });
     if (boss) this.finish(true, out);
   }
@@ -510,7 +511,6 @@ export class Dungeon {
     this.experience?.endStretch();
     this.saveVessels();
     this.phase = 'end';
-    if (!won) this.xp += Math.round(this.roomsCleared * 2 * this.rewards.mul);
     this.result = {
       won, dungeon: this.plan.dungeon, boss: this.plan.boss, rooms: this.roomsCleared, total: this.roomCount,
       reachedBoss: this.isBoss, time: Math.round(this.totalTime), xp: this.xp, stats: this.stats,

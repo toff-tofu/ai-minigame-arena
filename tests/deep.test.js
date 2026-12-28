@@ -222,6 +222,7 @@ test('each deeper dungeon is much harder and pays more, up to five times', () =>
   assert.ok(hp[4] > hp[0] * 3, 'the last dungeon is far tougher');
   const last = new Dungeon({ vessels: [{ name: 'A', look: null, loadout: { weapon: 'sword', spell: 'blast', cloak: 'moth' }, params: createMind(makeRng(2)) }], dungeon: ids[4], seed: 2 });
   assert.equal(last.rewards.win, delveRewards(ids[0]).win * 5);
+  assert.equal(last.rewards.room, delveRewards(ids[0]).room * 5);
   assert.ok(last.scale.dmg > partyScale(1).dmg * 2);
 });
 
