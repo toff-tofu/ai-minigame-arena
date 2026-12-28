@@ -9,11 +9,12 @@
 
 import { MAX_HP, USUAL_CARD, XP_MULT, cardTarget } from '../sim/constants.js';
 import { createWorld } from '../sim/sim.js';
-import { Dungeon, dungeonView, dungeonCardPick, MAX_PARTY, planRun, delveRewards } from '../sim/dungeon.js';
+import { Dungeon, dungeonView, dungeonCardPick, MAX_PARTY, planRun, delveRewards, runXp, DELVE } from '../sim/dungeon.js';
 import { captureBattle, restoreBattle } from '../sim/battle-checkpoint.js';
 import { MODIFIERS_BY_ID } from '../sim/delve-modifiers.js';
 import { initDungeonWorld, spawnMonster } from '../sim/monsters.js';
 import { DUNGEONS, DUNGEON_BY_ID, ALL } from '../sim/bestiary.js';
+import { beatDungeon, deepestOpen, dungeonBefore, dungeonOpen } from '../sim/delve-unlocks.js';
 import { DungeonArena } from '../render/dungeon.js';
 import { drawDelveGlyph } from '../render/delve-glyphs.js';
 import { drawCreature, idleCreaturePose } from '../render/creatures.js';
@@ -28,6 +29,7 @@ const loadId = () => { try { return JSON.parse(localStorage.getItem(ID_KEY) || '
 const needsSpot = (c) => cardTarget(c) === 'spot';
 const mmss = (s) => { const t = Math.max(0, Math.ceil(s)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 export const MAX_DELVE_BOTS = 2;
+const inText = (D) => D.name.replace(/^The /, 'the ');
 const lerpAngle = (a, b, k) => { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return a + d * k; };
 
 export class DelveScreen {
@@ -71,9 +73,17 @@ export class DelveScreen {
   get prefs() {
     const d = this.s.settings.delve ||= { dungeon: 'grove' };
     if (!DUNGEON_BY_ID[d.dungeon]) d.dungeon = 'grove';
+    // A party can take a guest deeper than they have opened themselves.
+    if (!this.party && !this.unlocked(DUNGEON_BY_ID[d.dungeon])) d.dungeon = deepestOpen(this.s.progress.delve).id;
     return d;
   }
-  unlocked(D) { return this.app.level >= D.level; }
+  unlocked(D) { return dungeonOpen(this.s.progress.delve, D.id); }
+  beaten(D) { return this.s.progress.delve.beaten.includes(D.id); }
+  // A guest's win does not count here until they beat the dungeon in turn.
+  finished(D) {
+    const next = DUNGEONS[DUNGEONS.indexOf(D) + 1];
+    return this.beaten(D) && this.unlocked(next || D);
+  }
 
   // Your other vessel slots that you picked to come along.
   botSlots() {
@@ -224,14 +234,15 @@ export class DelveScreen {
       const open = this.unlocked(D);
       const selected = D.id === cur;
       const rw = delveRewards(D.id);
+      const locked = open ? '' : `Beat ${inText(dungeonBefore(D.id))} to open ${inText(D)}.`;
       const b = lobbyCard({
-        label: D.name, note: open ? null : `Unlocks at level ${D.level}`,
+        label: D.name, note: !open ? `Beat ${inText(dungeonBefore(D.id))} first` : this.finished(D) ? 'Beaten' : null,
         accent: selected ? selectedAccent : open ? D.accent : '#6a5a70', selected,
-        title: open ? `${D.line} Pays ${rw.mul}x XP.` : `${D.name} opens at level ${D.level}.`,
+        title: open ? `${D.line} Pays ${rw.mul}x XP.` : locked,
         art: (ctx, size) => drawDoorArt(ctx, size, D, open),
         onClick: () => {
           if (this.search) return;
-          if (!open) { toast(`${D.name} opens at level ${D.level}.`); return; }
+          if (!open) { toast(locked); return; }
           if (!leader) { toast('Only the party leader chooses the dungeon.'); return; }
           if (this.party) this.send({ t: 'dpSet', dungeon: D.id });
           this.prefs.dungeon = D.id; this.app.save(true);
@@ -245,13 +256,13 @@ export class DelveScreen {
     if (focused) $(`[data-dungeon="${focused}"]`, host)?.focus({ preventScroll: true });
     const D = DUNGEON_BY_ID[cur];
     const rw = delveRewards(D.id), xp = (v) => fmt(Math.round(v * XP_MULT));
-    const hard = D.hard || { hp: 1, dmg: 0.9 };
-    $('#dv-door-line').textContent = `${D.line} Eight to ten rooms, then one of its two bosses.`;
+    const hard = D.hard, first = DUNGEONS[0].hard;
+    $('#dv-door-line').textContent = `${D.line} Eight to ten rooms, then one of its two bosses. The party heals fully before the boss.`;
     $('#dv-rewards').replaceChildren(
       el('dt', { text: 'XP multiplier' }), el('dd', { text: `${rw.mul}×` }),
       el('dt', { text: 'XP for each room' }), el('dd', { text: `${[1, 2, 3].map((n) => xp(rw.room * n)).join(', ')} and rising` }),
-      el('dt', { text: 'XP for beating the boss' }), el('dd', { text: xp(rw.boss + rw.win) }),
-      el('dt', { text: 'Monsters' }), el('dd', { text: `${Math.round(hard.hp * 100)}% health, ${Math.round(hard.dmg / 0.9 * 100)}% damage` }),
+      el('dt', { text: 'XP for beating the boss' }), el('dd', { text: this.beaten(D) ? `${xp((rw.boss + rw.win) * DELVE.repeatShare)} (you had the full ${xp(rw.boss + rw.win)} for your first win)` : `${xp(rw.boss + rw.win)} the first time, then ${xp((rw.boss + rw.win) * DELVE.repeatShare)}` }),
+      el('dt', { text: 'Monsters' }), el('dd', { text: `${Math.round(hard.hp / first.hp * 100)}% health, ${Math.round(hard.dmg / first.dmg * 100)}% damage` }),
     );
   }
 
@@ -422,7 +433,7 @@ export class DelveScreen {
     if (this.search) { this.cancelSearch(); return; }
     if (!this.party?.ready && this.app.combatBlock('delve', true)) return;
     const D = DUNGEON_BY_ID[this.party?.dungeon || this.prefs.dungeon];
-    if ((!this.party || this.party.leader) && !this.party?.ready && !this.unlocked(D)) { toast(`${D.name} opens at level ${D.level}.`); return; }
+    if ((!this.party || this.party.leader) && !this.party?.ready && !this.unlocked(D)) { toast(`Beat ${inText(dungeonBefore(D.id))} to open ${inText(D)}.`); return; }
     if (this.party) this.send({ t: 'dpReady', ready: !this.party.ready, revision: this.party.revision });
     else if (this.lobbyMode === 'online') this.findParty(D.id);
     else this.startLocal(D.id);
@@ -602,13 +613,16 @@ export class DelveScreen {
     this.result = result;
     if (this.leaveDialog?.open) this.leaveDialog.close('');
     this.app.refreshCombat();
+    const repeat = result.won && this.beaten(DUNGEON_BY_ID[result.dungeon]);
     const award = () => ({
       learned: this.app.learnCombat(this.combatContext, lessons),
-      xp: this.app.gainXp(result.xp || 0, 'delve'),
+      xp: this.app.gainXp(runXp(result, repeat), 'delve'),
+      opened: result.won ? beatDungeon(this.s.progress.delve, result.dungeon) : null,
     });
     const receipt = this.app.settleBattle(this.mode === 'local' ? this.battleId : this.onlineActivity.id, award);
     this.combatLearned = receipt.learned;
     this.lastXp = receipt.xp;
+    this.opened = DUNGEON_BY_ID[receipt.opened] || null;
     if (delay) setTimeout(() => { if (this.run === run) this.showResult(result); }, delay);
     else this.showResult(result);
     this.app.checkpoint('delve');
@@ -967,7 +981,7 @@ export class DelveScreen {
     if (this.app.active === 'delve') play(r.won ? 'win' : 'lose');
     const why = r.won
       ? `The party cleared all ${r.total - 1} rooms of ${D.name} and felled ${boss.name}.`
-      : r.reachedBoss ? `${boss.name} broke the party in the final room.` : `The party fell in room ${r.rooms + 1} of ${r.total - 1}.`;
+      : r.reachedBoss ? `${boss.name} broke the party in the final room${r.bossLeft == null ? '' : ` with ${Math.max(1, Math.round(r.bossLeft * 100))}% of its health left`}.` : `The party fell in room ${r.rooms + 1} of ${r.total - 1}.`;
     const order = this.vessels.map((_, i) => i);
     const row = (label, f) => [el('span', { text: label }), ...order.map((i) => el('b', { text: String(f(r.stats[i])) }))];
     const box = el('div', { class: 'result-box frame' },
@@ -975,6 +989,8 @@ export class DelveScreen {
       el('p', { class: 'why', text: why }),
       el('p', { class: 'xp-gain', html: `<b>+${this.lastXp} XP</b>${(D.reward || 1) > 1 ? ` (${D.reward}x dungeon)` : ''}, ${r.rooms} ${r.rooms === 1 ? 'room' : 'rooms'} cleared in ${mmss(r.time)}` }),
       this.combatLearned ? el('p', { class: 'xp-gain', text: 'Your vessel learned from this delve.' }) : null,
+      this.opened ? el('p', { class: 'xp-gain', text: `${this.opened.name} is now open.` }) : null,
+      r.won && !this.unlocked(D) ? el('p', { class: 'xp-gain', text: `You came as a guest. Beat ${inText(dungeonBefore(D.id))} to open ${inText(D)} for yourself.` }) : null,
       el('div', { class: 'result-table', style: `grid-template-columns: 1fr repeat(${order.length}, auto)` },
         el('span', { class: 'h' }), ...order.map((i) => el('b', { class: `h ally${i === this.side ? ' me' : ''}`, text: this.vessels[i].name })),
         ...row('Damage dealt', (x) => Math.round(x.dealt)),
@@ -984,7 +1000,13 @@ export class DelveScreen {
       ),
     );
     const buttons = el('div', { class: 'row' });
-    const again = el('button', { type: 'button', class: 'btn btn-primary', text: 'Descend again' });
+    const deeper = this.party ? null : this.opened;
+    if (deeper) {
+      const next = el('button', { type: 'button', class: 'btn btn-primary', text: `Enter ${inText(deeper)}` });
+      next.addEventListener('click', () => { this.prefs.dungeon = deeper.id; this.app.save(true); this.endRunView(); this.descend(); });
+      buttons.append(next);
+    }
+    const again = el('button', { type: 'button', class: `btn ${deeper ? 'btn-quiet' : 'btn-primary'}`, text: 'Descend again' });
     again.addEventListener('click', () => { this.endRunView(); this.descend(); });
     const back = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Back to the circle' });
     back.addEventListener('click', () => this.endRunView());

@@ -35,7 +35,7 @@ export const PARTY_MODIFIERS = cards([
   ['last-petal', 'Last Petal', 'Landing a finishing blow restores 8 health.', { killHeal: 8 }],
   ['soul-catcher', 'Soul Catcher', 'Landing a finishing blow restores 18 spirit.', { killSpirit: 18 }],
   ['rising-bough', 'Rising Bough', 'Fallen vessels rise with 75% health on entry.', { reviveShare: 0.75 }],
-  ['hearth-song', 'Hearth Song', 'Each survivor heals 60 health on clearing the room.', { clearHeal: 2 }],
+  ['hearth-song', 'Hearth Song', 'Each survivor heals 90 health on clearing the room.', { clearHeal: 2 }],
   ['traitor-tiles', 'Traitor Tiles', 'Room traps deal twice as much damage to enemies.', { enemyTrapDamage: 2 }],
   ['tower-guard', 'Tower Guard', 'Hits from ahead deal 40% less damage to the party.', { frontGuard: 0.6 }],
   ['last-stand', 'Last Stand', 'Below one-third health, vessels take half damage.', { lowGuard: 0.5 }],
@@ -113,9 +113,28 @@ export const MODIFIERS_BY_ID = Object.fromEntries(
   [...PARTY_MODIFIERS, ...ENEMY_MODIFIERS].map((card) => [card.id, card]),
 );
 
-// A room rolls independently of layout and combat randomness, so the same
-// run seed gives every client the same pair without affecting dungeon plans.
-export function rollDelveModifiers(seed, roomIndex) {
+// A card only comes up where it can do something. These need more than the
+// others: a room with traps, an ally, a wound to mend, a fallen vessel, or a
+// room with another one after it.
+const NEEDS = {
+  'soft-tread': 'traps', 'sleepy-gears': 'traps', 'traitor-tiles': 'traps',
+  'grave-tread': 'traps', 'restless-gears': 'traps', 'barbed-floor': 'traps',
+  'braided-ward': 'allies', 'warm-welcome': 'hurt', 'rising-bough': 'fallen',
+  'hearth-song': 'onward', 'ashen-hearth': 'onward',
+};
+// Few rooms last until the dark comes, so help against it is only offered
+// when the enemy's card brings the dark at once.
+const AGAINST_DARK = new Set(['duskmantle', 'patient-flame', 'borrowed-light', 'wide-sanctum']);
+
+// A room rolls independently of layout and combat randomness, so the cards
+// never affect dungeon plans. `room` says what the cards would meet there:
+// { boss, traps, allies, hurt, fallen }. Without it any card can come up.
+export function rollDelveModifiers(seed, roomIndex, room = null) {
   const rng = makeRng(hashString(`delve-modifiers:${seed}:${roomIndex}`));
-  return { party: rng.pick(PARTY_MODIFIERS), enemy: rng.pick(ENEMY_MODIFIERS) };
+  const has = { ...room, onward: !room?.boss };
+  const useful = (card) => !room || !NEEDS[card.id] || has[NEEDS[card.id]];
+  const enemy = rng.pick(ENEMY_MODIFIERS.filter(useful));
+  const party = rng.pick(PARTY_MODIFIERS.filter((card) => useful(card)
+    && (!room || !AGAINST_DARK.has(card.id) || enemy.effects.darkNow)));
+  return { party, enemy };
 }

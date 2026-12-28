@@ -24,43 +24,49 @@ import { QUEST_COAST_WILDLIFE, QUEST_WILDLIFE } from './quest-wildlife.js';
 
 // ---------------------------------------------------------------- dungeons
 
+// `hard` scales a dungeon's monsters: health, damage, how many come, how fast
+// they act, and the boss's health on top. Small steps matter a lot, because
+// they multiply together over ten rooms. These were set by simulating hundreds
+// of delves with the house rivals and Auto cards on, alone and in parties.
+// They clear the first dungeon about two times in three and the last about one
+// time in six. `ease` evens out a boss that is harder than the dungeon's other one.
 export const DUNGEONS = [
   {
-    id: 'grove', hard: { hp: 1.0, dmg: 0.9, count: 1.0, pace: 1.0 }, reward: 1, name: 'The Hollow Grove', arena: 'grove',
+    id: 'grove', hard: { hp: 1, dmg: 0.58, count: 1, pace: 1, bossHp: 0.62 }, reward: 1, name: 'The Hollow Grove', arena: 'grove',
     line: 'Rotting roots and spore-choked shrines. The first descent.',
-    level: 1, flame: '#9fd06a', accent: '#7fa86a',
+    flame: '#9fd06a', accent: '#7fa86a',
     enemies: ['sporeling', 'thornhog', 'gloommoth', 'creeper', 'acolyte', 'beetle'],
     bosses: ['sporemother', 'bramblehorn'],
     traps: ['spikes', 'brambles', 'rune', 'blade'],
   },
   {
-    id: 'crypt', hard: { hp: 1.55, dmg: 1.2, count: 1.15, pace: 1.06 }, reward: 1.8, name: 'The Ossuary', arena: 'crypt',
+    id: 'crypt', hard: { hp: 1.05, dmg: 0.62, count: 1, pace: 1, bossHp: 0.62 }, reward: 1.8, name: 'The Ossuary', arena: 'crypt',
     line: 'Bone-stacked halls where a choir never stops singing.',
-    level: 3, flame: '#f4c56a', accent: '#b9a7d6',
+    flame: '#f4c56a', accent: '#b9a7d6',
     enemies: ['skitter', 'warden', 'shade', 'archer', 'priest', 'rattlesack'],
     bosses: ['bonechoir', 'gravekeeper'],
     traps: ['spikes', 'blade', 'rune', 'vent'],
   },
   {
-    id: 'frost', hard: { hp: 2.2, dmg: 1.5, count: 1.3, pace: 1.12 }, reward: 2.7, name: 'Rime Hollow', arena: 'frost',
+    id: 'frost', hard: { hp: 1.1, dmg: 0.65, count: 1, pace: 1, bossHp: 0.6 }, ease: { matriarch: 0.75, colossus: 1.15 }, reward: 2.7, name: 'Rime Hollow', arena: 'frost',
     line: 'Frozen caverns hung with webs and icicles.',
-    level: 5, flame: '#9fe8ff', accent: '#9fc8e0',
+    flame: '#9fe8ff', accent: '#9fc8e0',
     enemies: ['frostling', 'rimewolf', 'iciclebat', 'golem', 'snowhag', 'crystalsnail'],
     bosses: ['matriarch', 'colossus'],
     traps: ['icicles', 'spikes', 'blade', 'rune'],
   },
   {
-    id: 'ember', hard: { hp: 3.0, dmg: 1.85, count: 1.45, pace: 1.18 }, reward: 3.8, name: 'The Cinder Shrine', arena: 'ember',
+    id: 'ember', hard: { hp: 1.15, dmg: 0.67, count: 1, pace: 1, bossHp: 0.6 }, ease: { bishop: 0.85 }, reward: 3.8, name: 'The Cinder Shrine', arena: 'ember',
     line: 'A burning temple where the faithful walk into the fire.',
-    level: 7, flame: '#ff8a3a', accent: '#e0794a',
+    flame: '#ff8a3a', accent: '#e0794a',
     enemies: ['imp', 'zealot', 'magmaslug', 'pyrehound', 'idol', 'martyr'],
     bosses: ['bishop', 'salamander'],
     traps: ['vent', 'spikes', 'blade', 'embers'],
   },
   {
-    id: 'bog', hard: { hp: 4.0, dmg: 2.3, count: 1.6, pace: 1.25 }, reward: 5, name: 'The Drowned Mire', arena: 'bog',
+    id: 'bog', hard: { hp: 1.22, dmg: 0.71, count: 1.05, pace: 1.03, bossHp: 0.6 }, ease: { heronwitch: 0.85 }, reward: 5, name: 'The Drowned Mire', arena: 'bog',
     line: 'Black water, reeds, and things that watch from under it.',
-    level: 9, flame: '#c6f07a', accent: '#a6c46a',
+    flame: '#c6f07a', accent: '#a6c46a',
     enemies: ['leech', 'toad', 'mireeye', 'lurker', 'witchling', 'tentacle'],
     bosses: ['siltmother', 'heronwitch'],
     traps: ['pool', 'rune', 'spikes', 'vent'],

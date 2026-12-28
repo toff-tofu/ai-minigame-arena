@@ -150,6 +150,13 @@ test('an untouched starter stays pristine across reloads until the player makes 
   assert.equal(JSON.parse(items.get(SAVE_KEY)).pristine, undefined);
 });
 
+test('a save from before dungeons opened one at a time keeps the dungeon it last chose', () => {
+  const older = loadState({ progress: { xp: 90_000 }, settings: { delve: { dungeon: 'frost' } } });
+  assert.deepEqual(older.progress.delve, { open: 2, beaten: [] });
+  const current = loadState({ progress: { xp: 90_000, delve: { open: 1, beaten: ['grove'] } }, settings: { delve: { dungeon: 'frost' } } });
+  assert.deepEqual(current.progress.delve, { open: 1, beaten: ['grove'] });
+});
+
 test('loading an older account save does not queue an upload until progress changes', (t) => {
   const uploads = [];
   setAccountSave((save) => uploads.push(JSON.parse(save)));

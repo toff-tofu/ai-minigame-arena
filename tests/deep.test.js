@@ -212,18 +212,19 @@ test('training can be fought three, four or five a side', () => {
   }
 });
 
-test('each deeper dungeon is much harder and pays more, up to five times', () => {
+test('each deeper dungeon is harder and pays more, up to five times', () => {
   const ids = DUNGEONS.map((d) => d.id);
   const mul = ids.map((id) => delveRewards(id).mul);
   assert.deepEqual(mul, [...mul].sort((a, b) => a - b));
   assert.equal(mul[0], 1);
   assert.equal(mul[mul.length - 1], 5);
-  const hp = DUNGEONS.map((d) => partyScale(3, d.hard).hp);
-  assert.ok(hp[4] > hp[0] * 3, 'the last dungeon is far tougher');
+  // Health, damage and numbers multiply together, so each step is a small one.
+  const threat = DUNGEONS.map((d) => { const s = partyScale(3, d.hard); return s.hp * s.dmg * s.count * s.pace; });
+  for (let i = 1; i < threat.length; i++) assert.ok(threat[i] > threat[i - 1] * 1.05 && threat[i] < threat[i - 1] * 1.4, `${ids[i]} is one step harder than ${ids[i - 1]}`);
   const last = new Dungeon({ vessels: [{ name: 'A', look: null, loadout: { weapon: 'sword', spell: 'blast', cloak: 'moth' }, params: createMind(makeRng(2)) }], dungeon: ids[4], seed: 2 });
   assert.equal(last.rewards.win, delveRewards(ids[0]).win * 5);
   assert.equal(last.rewards.room, delveRewards(ids[0]).room * 5);
-  assert.ok(last.scale.dmg > partyScale(1).dmg * 2);
+  assert.ok(last.scale.dmg > partyScale(1, DUNGEONS[0].hard).dmg);
 });
 
 test('every abyss weapon hurts, every abyss spell casts and every abyss cloak fights without breaking', () => {

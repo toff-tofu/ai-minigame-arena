@@ -10,13 +10,14 @@ import { join } from 'node:path';
 import { makeRng } from '../public/js/sim/rng.js';
 import { createMind, encodeParams, decodeParams } from '../public/js/sim/brain.js';
 import { applyDamage, createWorld, step } from '../public/js/sim/sim.js';
-import { DELVE, Dungeon, planRun, dungeonView, packDungeonWorld, MAX_PARTY } from '../public/js/sim/dungeon.js';
+import { DELVE, delveRewards, runXp, Dungeon, planRun, dungeonView, packDungeonWorld, MAX_PARTY } from '../public/js/sim/dungeon.js';
 import { dropHeart, initDungeonWorld, spawnMonster } from '../public/js/sim/monsters.js';
 import { spellCostOf } from '../public/js/sim/cloaks.js';
 import { MAX_HP } from '../public/js/sim/constants.js';
 import { PARTY_MODIFIERS, ENEMY_MODIFIERS, rollDelveModifiers } from '../public/js/sim/delve-modifiers.js';
 import { DELVE_GLYPHS } from '../public/js/render/delve-glyphs.js';
 import { DUNGEONS, MONSTERS, BOSSES, MONSTER_IDS, BOSS_IDS, ALL } from '../public/js/sim/bestiary.js';
+import { beatDungeon, deepestOpen, dungeonOpen, readDelveProgress } from '../public/js/sim/delve-unlocks.js';
 import { createDelve } from '../server/delve.js';
 
 const rivals = (() => {
@@ -60,7 +61,7 @@ test('a run has 8 to 10 rooms and then a boss room, with traps and no walls', ()
 
 function withModifiers(party, enemy, dungeon = 'grove') {
   for (let seed = 1; seed <= 20_000; seed++) {
-    const roll = rollDelveModifiers(seed, 0);
+    const roll = rollDelveModifiers(seed, 0, { traps: planRun(dungeon, seed, 2).rooms[0].traps.length > 0, allies: true });
     if ((!party || roll.party.id === party) && (!enemy || roll.enemy.id === enemy)) {
       return new Dungeon({ vessels: rivals.slice(0, 2), dungeon, seed });
     }
@@ -102,7 +103,7 @@ test('each room reveals its own modifiers before the combat clock and enemies st
   assert.ok(events.findIndex((e) => e.type === 'dark') > events.findIndex((e) => e.type === 'begin'));
 
   d.enterRoom(d.roomCount - 1, []);
-  const boss = rollDelveModifiers(d.seed, d.roomIndex);
+  const boss = rollDelveModifiers(d.seed, d.roomIndex, { boss: true, traps: true, allies: true, hurt: false, fallen: false });
   assert.equal(d.phase, 'reveal');
   assert.equal(d.layout().kind, 'boss');
   assert.deepEqual(d.layout().modifiers, { party: boss.party.id, enemy: boss.enemy.id });
@@ -192,6 +193,65 @@ test('every room pays more than the last, and a lost run keeps that XP', () => {
   assert.equal(d.result.xp, room * 6);
   const nineRooms = room * 45;
   assert.ok(nineRooms > (nineRooms + boss + win) * 0.2, 'the rooms are a real share of a full clear');
+});
+
+test('good vessels can beat the first dungeon, alone and as a party', () => {
+  for (const [size, runs] of [[1, 10], [3, 6]]) {
+    let wins = 0;
+    for (let k = 0; k < runs && !wins; k++) {
+      const vessels = Array.from({ length: size }, (_, i) => rivals[(k + i) % rivals.length]);
+      const d = new Dungeon({ vessels, dungeon: 'grove', seed: 40 + k });
+      for (let t = 0; t < 60 * 60 * 20 && !d.result; t++) d.tick([]);
+      wins += d.result.won;
+    }
+    assert.ok(wins, `a party of ${size} never won`);
+  }
+});
+
+test('the party meets the boss at full health, and a loss says how close it was', () => {
+  const d = new Dungeon({ vessels: rivals.slice(0, 2), dungeon: 'grove', seed: 5 });
+  d.vesselState = [{ hp: 12 }, { hp: 0 }];
+  d.enterRoom(d.roomCount - 1, []);
+  assert.ok(d.world.fighters.every((f) => f.hp === f.maxHp));
+  while (!d.boss) d.tick([]);
+  d.boss.hp = d.boss.maxHp / 4;
+  d.finish(false, []);
+  assert.equal(d.result.bossLeft, 0.25);
+});
+
+test('room cards only come up where they do something', () => {
+  const last = { boss: true, traps: false, allies: false, hurt: false, fallen: false };
+  const idle = ['soft-tread', 'sleepy-gears', 'traitor-tiles', 'braided-ward', 'warm-welcome', 'rising-bough', 'hearth-song', 'grave-tread', 'restless-gears', 'barbed-floor', 'ashen-hearth'];
+  for (let seed = 1; seed <= 500; seed++) {
+    const { party, enemy } = rollDelveModifiers(seed, 9, last);
+    assert.ok(!idle.includes(party.id) && !idle.includes(enemy.id), `${party.id} and ${enemy.id}`);
+    if (['duskmantle', 'patient-flame', 'borrowed-light', 'wide-sanctum'].includes(party.id)) assert.equal(enemy.id, 'lights-out');
+  }
+});
+
+test('dungeons open one at a time, and older saves keep the one they were playing', () => {
+  const delve = readDelveProgress();
+  assert.deepEqual(delve, { open: 0, beaten: [] });
+  assert.equal(beatDungeon(delve, 'frost'), null, 'a guest win opens nothing');
+  assert.deepEqual(delve, { open: 0, beaten: ['frost'] }, 'but it is remembered, so its boss pays in full once');
+  assert.equal(beatDungeon(delve, 'grove'), 'crypt');
+  assert.equal(beatDungeon(delve, 'grove'), null, 'beating it again opens nothing more');
+  assert.ok(dungeonOpen(delve, 'crypt') && !dungeonOpen(delve, 'frost'));
+  for (const id of ['crypt', 'frost', 'ember', 'bog']) beatDungeon(delve, id);
+  assert.equal(delve.open, 4);
+  assert.deepEqual(delve.beaten.toSorted(), DUNGEONS.map((D) => D.id).toSorted());
+  assert.deepEqual(readDelveProgress(JSON.parse(JSON.stringify(delve)), 'grove'), { open: 4, beaten: DUNGEONS.map((D) => D.id) });
+
+  assert.equal(deepestOpen(readDelveProgress(undefined, 'ember')).id, 'ember');
+  assert.equal(readDelveProgress({ open: 99, beaten: ['nowhere'] }).open, 4);
+});
+
+test('a boss pays in full once per dungeon, then a quarter, and rooms always pay', () => {
+  const { boss, win } = delveRewards('crypt');
+  const won = { won: true, dungeon: 'crypt', xp: 1000 + boss + win };
+  assert.equal(runXp(won, false), won.xp);
+  assert.ok(Math.abs(runXp(won, true) - (1000 + (boss + win) / 4)) <= 1);
+  assert.equal(runXp({ won: false, dungeon: 'crypt', xp: 700 }, true), 700);
 });
 
 test('a snapshot rebuilds the room for a client', () => {

@@ -5,6 +5,7 @@ import { createMind, encodeParams, decodeParams, growMoments, copyHead, encodeHa
 import { DEFAULT_SETTINGS, makeOptimizer } from './sim/es.js';
 import { PARTNER_ORDER } from './sim/partners.js';
 import { DRILL_ORDER } from './sim/drills.js';
+import { readDelveProgress } from './sim/delve-unlocks.js';
 import { makeRng } from './sim/rng.js';
 import { headRules } from './sim/rules.js';
 import { applyCombatLessons } from './sim/combat-experience.js';
@@ -250,7 +251,7 @@ export function loadState(raw = readSave()) {
     slots: slots.length ? slots : [freshVessel()],
     activeSlot,
     record: { wins: 0, losses: 0, draws: 0, ...raw?.record },
-    progress: { ...raw?.progress, xp: cappedXp(raw?.progress?.xp) },
+    progress: { ...raw?.progress, xp: cappedXp(raw?.progress?.xp), delve: readDelveProgress(raw?.progress?.delve, settings.delve?.dungeon) },
     settings: { sound: true, shake: 1, autoPlay: true, queueMode: 'duel', ...settings },
     seenIntro: !!raw?.seenIntro,
     sparring: (Array.isArray(raw?.sparring) ? raw.sparring : []).map(readSparring).filter(Boolean).slice(-MAX_SPARRING),

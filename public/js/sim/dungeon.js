@@ -35,21 +35,34 @@ export const DELVE = {
   clear: 2.6, // the door opens, then the party walks through
   travel: 1.1, // the screen goes dark between rooms
   bossIntro: 3.4,
-  reviveShare: 0.35, // health a fallen vessel gets back up with
-  clearHeal: 30, // every living vessel mends a heart when a room is cleared
+  reviveShare: 0.5, // health a fallen vessel gets back up with
+  clearHeal: 45, // every living vessel mends a heart and a half when a room is cleared
   darkDps: 12,
+  // How the dungeon meets a party of one to six. A lone vessel takes every hit
+  // meant for a party and has nobody to hold on while it is down, so it faces
+  // fewer, softer monsters. Bigger parties face more of them.
+  party: {
+    hp: [1, 1.18, 1.36, 1.54, 1.72, 1.9],
+    bossHp: [0.52, 1.1, 1.7, 2.3, 2.85, 3.4],
+    dmg: [0.67, 0.87, 0.97, 1.06, 1.15, 1.23],
+    count: [0.8, 1.3, 1.72, 2.1, 2.5, 2.85],
+    adds: [0.4, 0.9, 1.4, 1.75, 2.1, 2.4],
+  },
   // Each room pays xpRoom more than the one before, so getting deeper always
   // counts. A full clear of nine rooms comes to about 8,200 XP.
   xpRoom: 40, xpBoss: 120, xpWin: 6300,
+  // The boss pays in full the first time a player beats a dungeon, then this share.
+  repeatShare: 0.25,
 };
 
 // How strong monsters are for a party of n, in a dungeon of a given
-// hardness (each deeper dungeon is much harder; see DUNGEONS in bestiary.js).
+// hardness (each deeper dungeon is harder; see DUNGEONS in bestiary.js).
 export function partyScale(n, hard = null) {
-  const h = { hp: 1, dmg: 0.9, count: 1, pace: 1, ...hard };
+  const h = { hp: 1, dmg: 0.6, count: 1, pace: 1, bossHp: 0.62, ...hard };
+  const P = DELVE.party, k = Math.max(1, Math.min(MAX_PARTY, n)) - 1;
   return {
-    hp: (1 + 0.18 * (n - 1)) * h.hp, bossHp: (0.6 + 0.36 * n) * h.hp, dmg: h.dmg,
-    adds: (0.7 + 0.25 * n) * Math.sqrt(h.count), count: (0.75 + 0.32 * n) * h.count, pace: h.pace,
+    hp: P.hp[k] * h.hp, bossHp: P.bossHp[k] * h.hp * h.bossHp, dmg: P.dmg[k] * h.dmg,
+    adds: P.adds[k] * Math.sqrt(h.count), count: P.count[k] * h.count, pace: h.pace,
   };
 }
 
@@ -59,6 +72,13 @@ export function delveRewards(dungeonId) {
   const D = DUNGEON_BY_ID[dungeonId] || DUNGEON_BY_ID.grove;
   const k = D.reward || 1;
   return { mul: k, room: Math.round(DELVE.xpRoom * k), boss: Math.round(DELVE.xpBoss * k), win: Math.round(DELVE.xpWin * k) };
+}
+
+// What a finished run pays one player. Rooms always pay in full.
+export function runXp(result, beatenBefore) {
+  if (!result.won || !beatenBefore) return result.xp || 0;
+  const { boss, win } = delveRewards(result.dungeon);
+  return result.xp - Math.round((boss + win) * (1 - DELVE.repeatShare));
 }
 
 // ---------------------------------------------------------------- room plans
@@ -108,6 +128,10 @@ function planRoom(D, i, count, rng, sc, forceLayout = null) {
   return { kind: 'room', i, hw, hh, layout, traps, props, waves, limit: Math.min(120, Math.round(45 + total * 6.5)) };
 }
 
+// How crowded drill rooms are. Kept apart from the numbers above, so tuning a
+// delve never changes what training teaches.
+const DRILL_COUNT = 1.07;
+
 // One room on its own, for training drills: a monster den somewhere in the
 // descent, a trap-heavy gauntlet, or a boss room.
 export function planDrillRoom(dungeonId, seed, kind) {
@@ -116,7 +140,7 @@ export function planDrillRoom(dungeonId, seed, kind) {
   if (kind === 'boss') return planBossRoom(D, rng.pick(D.bosses), rng);
   const count = 8, i = 1 + rng.int(count - 1);
   const layout = kind === 'gauntlet' ? rng.pick(['checker', 'gauntlet', 'lanes', 'cross', 'ring']) : null;
-  return planRoom(D, kind === 'gauntlet' ? count - 1 : i, count, rng, partyScale(1), layout);
+  return planRoom(D, kind === 'gauntlet' ? count - 1 : i, count, rng, { count: DRILL_COUNT }, layout);
 }
 
 function planBossRoom(D, boss, rng) {
@@ -256,7 +280,14 @@ export class Dungeon {
     this.experience?.endStretch(true);
     this.roomIndex = i;
     const R = this.room;
-    const { party, enemy } = rollDelveModifiers(this.seed, i);
+    const boss = R.kind === 'boss';
+    // The party rests at the last door, so a boss is never met half dead.
+    if (boss) for (const v of this.vesselState) v.hp = MAX_HP;
+    const health = this.vesselState.map((v) => v.hp);
+    const { party, enemy } = rollDelveModifiers(this.seed, i, {
+      boss, traps: R.traps.length > 0, allies: this.vessels.length > 1,
+      hurt: health.some((hp) => hp < MAX_HP), fallen: health.some((hp) => hp <= 0),
+    });
     const P = party.effects, E = enemy.effects;
     this.modifiers = { party: party.id, enemy: enemy.id };
     this.darkAt = Math.max(0, (E.darkNow ? 0 : R.limit) + (P.darkDelay ?? 0) + (E.darkDelay ?? 0));
@@ -286,9 +317,11 @@ export class Dungeon {
     w.delveCombatTime = 0;
     initDungeonWorld(w, {
       ...this.scale,
+      bossHp: this.scale.bossHp * (this.D.ease?.[R.boss] ?? 1),
       dmg: this.scale.dmg * (E.damage ?? 1),
       pace: this.scale.pace * (E.pace ?? 1),
     });
+    this.baseDmg = w.scale.dmg;
     const vesselEffects = {
       ...P,
       darkGuard: (P.darkGuard ?? 1) * (E.partyDarkDamage ?? 1),
@@ -319,7 +352,7 @@ export class Dungeon {
     this.dark = false;
     this.boss = null;
     this.marks = this.vessels.map((_, k) => (this.marks[k] && this.marks[k].target !== 'spot' ? this.marks[k] : null));
-    out.push({ type: 'room', index: i, boss: R.kind === 'boss' });
+    out.push({ type: 'room', index: i, boss });
   }
 
   get timeLeft() { return Math.max(0, this.darkAt - this.roomTime); }
@@ -404,7 +437,7 @@ export class Dungeon {
     if (this.phase === 'fight') {
       this.roomTime += DT;
       w.delveCombatTime = this.roomTime;
-      if (w.delveEnemy.lateDamage && this.roomTime >= 25) w.scale.dmg = this.scale.dmg * w.delveEnemy.lateDamage;
+      if (w.delveEnemy.lateDamage && this.roomTime >= 25) w.scale.dmg = this.baseDmg * w.delveEnemy.lateDamage;
     }
     const fighting = this.phase === 'fight' || this.phase === 'clear';
     if (fighting && w.tick % DECIDE_EVERY === 0) {
@@ -513,7 +546,7 @@ export class Dungeon {
     this.phase = 'end';
     this.result = {
       won, dungeon: this.plan.dungeon, boss: this.plan.boss, rooms: this.roomsCleared, total: this.roomCount,
-      reachedBoss: this.isBoss, time: Math.round(this.totalTime), xp: this.xp, stats: this.stats,
+      reachedBoss: this.isBoss, bossLeft: won || !this.boss ? null : Math.max(0, this.boss.hp / this.boss.maxHp), time: Math.round(this.totalTime), xp: this.xp, stats: this.stats,
     };
     out.push({ type: 'end', ...this.result });
   }
