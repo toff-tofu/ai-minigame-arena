@@ -439,10 +439,11 @@ input[type='checkbox']:checked {
 .curve-key .lg-raw { height: 1px; background: var(--wisp); opacity: 0.35; }
 .curve-key .lg-dealt { background: var(--candle); }
 .curve-key .lg-taken { background: #ef8a99; }
-.curve-key :is(.lg-praise, .lg-coach) { display: grid; place-items: center; height: 14px; }
-.curve-key :is(.lg-praise, .lg-coach)::before { content: ''; height: 100%; }
+.curve-key :is(.lg-praise, .lg-coach, .lg-back) { display: grid; place-items: center; height: 14px; }
+.curve-key :is(.lg-praise, .lg-coach, .lg-back)::before { content: ''; height: 100%; }
 .curve-key .lg-praise::before { border-left: 2px dashed var(--bone-dim); }
 .curve-key .lg-coach::before { border-left: 2px dotted var(--candle); }
+.curve-key .lg-back::before { border-left: 2px dashed #ef8a99; }
 .curve canvas { width: 100%; height: 176px; }
 .curve-read { margin-top: 6px; color: var(--bone-dim); font-size: 14px; }
 .experiments canvas { width: 100%; height: 140px; }
@@ -573,13 +574,18 @@ details > * + * { margin-top: 10px; }
 
 
 .advice { display: grid; gap: 8px; }
-.advice:empty { display: none; }
-.advice .note {
+.advice:empty, .version:empty { display: none; }
+:is(.advice, .version) .note {
   display: grid; gap: 8px; padding: 12px 14px; font-size: 14px; color: var(--bone);
   background: linear-gradient(90deg, rgba(240, 178, 58, 0.12), rgba(240, 178, 58, 0.03));
   box-shadow: inset 3px 0 0 var(--candle);
 }
-.advice .btn { min-height: 34px; padding: 0 14px; font-size: 14px; }
+:is(.advice, .version) .btn { min-height: 34px; padding: 0 14px; font-size: 14px; }
+
+.version .note { background: rgba(234, 215, 178, 0.06); box-shadow: inset 3px 0 0 var(--bone-dim); }
+.version .note.good { background: rgba(143, 227, 196, 0.1); box-shadow: inset 3px 0 0 var(--wisp); }
+.version .note.bad { background: rgba(196, 38, 61, 0.14); box-shadow: inset 3px 0 0 #ef8a99; }
+.version progress { width: 100%; accent-color: var(--candle); }
 
 .balance { display: grid; gap: 4px; }
 .balance-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: #140d18; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.8); gap: 1px; }

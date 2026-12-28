@@ -27,7 +27,50 @@ function freshCards() {
 
 function freshMind(params = null, shape = DEFAULT_SHAPE, size = DEFAULT_SIZE) {
   params ||= createMind(makeRng((Math.random() * 2 ** 31) | 0), shape, size);
-  return { params, opt: makeOptimizer(params.length), rounds: 0, combat: 0, boutsTried: 0, born: Date.now(), trainedWith: {} };
+  return { params, opt: makeOptimizer(params.length), rounds: 0, combat: 0, boutsTried: 0, born: Date.now(), trainedWith: {}, spare: null, report: null, goals: null, edited: false };
+}
+
+// ---------------------------------------------------------------- versions
+
+// Each mind keeps one other version of itself, the `spare`, so training can
+// always be undone. Its role says why it was kept:
+//   best    the strongest version its test fights have found so far
+//   before  the mind as it was before training that made it stronger
+//   newer   later training that was set aside
+export function versionOf(mind, role) {
+  return { params: mind.params.slice(), rounds: mind.rounds, combat: mind.combat, role };
+}
+
+// Weights change in place, because fights and charts hold on to the array. The
+// optimizer's averages belong to the weights that were replaced.
+export function useWeights(mind, params) {
+  mind.params.set(params);
+  mind.opt = makeOptimizer(params.length);
+}
+
+export function swapVersion(mind) {
+  const { spare } = mind;
+  if (!spare) return false;
+  const role = spare.role === 'newer' ? 'before' : 'newer';
+  mind.spare = versionOf(mind, role);
+  useWeights(mind, spare.params);
+  return true;
+}
+
+// What the mind is asked to do. Test fights can only judge a session fairly
+// if this has stayed the same.
+export function goalsOf(s) {
+  const text = JSON.stringify([s.praise, s.rules, s.cards.map((c) => [c.praise, c.rules, c.target]), s.training.selectedCards]);
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return (h >>> 0).toString(36);
+}
+
+const ROLES = ['best', 'before', 'newer'];
+function readSpare(raw, n) {
+  const params = readHalf(raw?.params);
+  if (!params || params.length !== n || !ROLES.includes(raw.role)) return null;
+  return { params, rounds: raw.rounds || 0, combat: raw.combat || 0, role: raw.role };
 }
 
 // Every vessel slot has a stable id, so the server can keep a rating per bot.
@@ -91,11 +134,13 @@ function readVessel(raw, legacyArena) {
 
   const params = readParams(raw.mind?.params);
   if (params) {
-    const { opt, rounds, combat, boutsTried, born, trainedWith } = raw.mind;
+    const { opt, rounds, combat, boutsTried, born, trainedWith, spare, report, goals, edited } = raw.mind;
     slot.mind = {
       ...freshMind(params), opt: decodeOpt(opt, params.length), rounds: rounds || 0,
       combat: Number.isSafeInteger(combat) && combat > 0 ? combat : 0,
       boutsTried: boutsTried || 0, born: born || Date.now(), trainedWith: trainedWith || {},
+      spare: readSpare(spare, params.length), report: report && typeof report === 'object' ? report : null,
+      goals: typeof goals === 'string' ? goals : null, edited: !!edited,
     };
     if (Array.isArray(raw.history)) slot.history = raw.history;
   }
@@ -216,7 +261,7 @@ function encodeVessel(slot) {
   const { vessel, mind, praise, rules, cards, training, history } = slot;
   return {
     vessel,
-    mind: { ...mind, params: encodeParams(mind.params), opt: encodeOpt(mind.opt) },
+    mind: { ...mind, params: encodeParams(mind.params), opt: encodeOpt(mind.opt), spare: mind.spare && { ...mind.spare, params: encodeHalf(mind.spare.params) } },
     praise,
     rules,
     cards,
@@ -298,13 +343,15 @@ export function seedCardHead(s, cardIndex) {
   copyHead(s.mind.params, 0, cardIndex + 1);
   copyHead(s.mind.opt.m, 0, cardIndex + 1);
   copyHead(s.mind.opt.v, 0, cardIndex + 1);
+  if (s.mind.spare) copyHead(s.mind.spare.params, 0, cardIndex + 1);
 }
 
 // Removing a card shifts the later cards' learned heads down one slot.
 export function removeCard(s, index) {
   s.cards.splice(index, 1);
   s.training.selectedCards = s.training.selectedCards.filter((i) => i !== index).map((i) => i > index ? i - 1 : i);
-  for (const arr of [s.mind.params, s.mind.opt.m, s.mind.opt.v]) {
+  for (const arr of [s.mind.params, s.mind.opt.m, s.mind.opt.v, s.mind.spare?.params]) {
+    if (!arr) continue;
     for (let j = index; j < MAX_CARDS - 1; j++) copyHead(arr, j + 2, j + 1);
     copyHead(arr, 0, MAX_CARDS);
   }
@@ -369,7 +416,10 @@ export function learnFromCombat(state, context, lessons) {
       Object.keys(loadout).some((key) => loadout[key] !== slot.vessel.loadout[key])) return false;
   const sameHead = (head) => head === 0 ? profiles[0] === headProfile(slot)
     : !!cards[head - 1] && cards[head - 1] === slot.cards[head - 1] && profiles[head] === headProfile(cards[head - 1]);
+  const before = mind.spare ? null : versionOf(mind, 'best');
   if (!applyCombatLessons(mind.params, lessons, sameHead)) return false;
+  // Lessons are small but add up, so the first one keeps the mind it started from.
+  if (before) mind.spare = before;
   mind.combat += 1;
   mind.trainedWith = { weapon: loadout.weapon, spell: loadout.spell };
   return true;

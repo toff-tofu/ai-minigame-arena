@@ -47,6 +47,8 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 - **Playbook.** Up to four strategy cards, each with its own goals, rules and output head in the network. A card's marker can go to a spot you pick, where the vessel stands, the center, behind the foe, or the dark behind the foe.
 - **Cards to train.** Choose **Cycle all** to mix your Playbook cards, including **Usual**, or select one or more cards to train exclusively. Usual is the default card and has its own goals and rules.
 - **Advice.** When the mind struggles, a note suggests a one-click fix.
+- **Test fights.** The training score comes from short bouts judged by praise, so it can climb while a vessel gets worse at real fights. When you pause training, the vessel plays 80 to 160 test fights as long as real ones, against the house rivals and the partners you picked, and so does the version from before. You see how many each won. If training clearly made it weaker, it goes back to the stronger version by itself, and one button brings the newer one back. If you changed its goals, or its mind was fresh, it only tells you and leaves the choice to you. During long sessions a shorter test runs every 40 rounds.
+- **Versions.** Each vessel saves one other version of its mind at half precision: its best one so far, the one from before training, or the one that was set aside. Lessons from real fights, Jolt and Calm can be undone the same way.
 - **Views.** A learning curve (score, plus damage dealt and taken), the live network, a reflex grid you can edit by dragging, Option-scrolling or the arrow keys, and card drills that check obedience.
 
 **Fight.** One life each, a ring of darkness that starts closing at 30 seconds, and a 120-second limit with sudden death on a tie.

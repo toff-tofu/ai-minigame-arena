@@ -19,7 +19,7 @@ import { DungeonArena } from '../render/dungeon.js';
 import { drawCreature } from '../render/creatures.js';
 import { drawVessel, idlePose, drawSigil, iconCanvas, INK, BONE, BLOOD, CANDLE, WISP, alpha, mix } from '../render/art.js';
 import { $, $$, el, slider, tarotButton, toast, fmt, revealInFolio } from './widgets.js';
-import { resetMind, seedCardHead, removeCard, cardFrom, removeSparring, MAX_SPARRING } from '../store.js';
+import { resetMind, swapVersion, versionOf, seedCardHead, removeCard, cardFrom, removeSparring, MAX_SPARRING } from '../store.js';
 import { play } from '../audio.js';
 
 const SKILLS = [
@@ -54,7 +54,10 @@ const CURVE_TAKEN = '#ef8a99';
 const CURVE_MARKS = {
   praise: { label: 'Praise changed', color: alpha(BONE, 0.55), dash: [5, 3] },
   coach: { label: 'Partners changed', color: alpha(CANDLE, 0.65), dash: [2, 3] },
+  back: { label: 'Went back to its best', color: alpha(CURVE_TAKEN, 0.75), dash: [6, 2] },
 };
+const pct = (v) => `${Math.round(v * 100)}%`;
+const LESSONS_UNTESTED = 20; // lessons from real fights before the panel suggests a test
 const trim = (v) => v.toFixed(2).replace(/\.?0+$/, '') || '0';
 const hasTarget = (c) => !!c && c.target && c.target !== 'none';
 const SENSE_GROUPS = [['all', 'All'], ['foe', 'The foe'], ['threat', 'Shots and marks'], ['self', 'Itself'], ['world', 'The world'], ['ally', 'Allies'], ['mark', 'The marker'], ['card', 'Cards']];
@@ -158,7 +161,7 @@ export class TrainScreen {
     // Training pauses while the browser tab is hidden and picks up again on return.
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
-        if (this.trainer.running) { this.resumeOnShow = true; this.trainer.stop(); }
+        if (this.trainer.running) { this.resumeOnShow = true; this.trainer.stop({ test: false }); }
       } else if (this.resumeOnShow && this.active) {
         this.resumeOnShow = false;
         this.trainer.start();
@@ -205,7 +208,7 @@ export class TrainScreen {
     $('#card-add').addEventListener('click', () => this.addCard());
     $('#mind-reset').addEventListener('click', () => {
       if (!confirm(`Start a new mind for ${this.s.vessel.name}? This will erase its training progress.`)) return;
-      this.trainer.stop();
+      this.trainer.stop({ test: false });
       resetMind(this.s);
       this.app.save();
       this.app.refreshChip();
@@ -215,12 +218,14 @@ export class TrainScreen {
       toast('A fresh mind. It can barely stand.');
     });
     $('#mind-jolt').addEventListener('click', () => {
+      this.keepBest();
       const p = this.s.mind.params, r = makeRng((Math.random() * 1e9) | 0);
       for (let i = 0; i < p.length; i++) p[i] += r.gauss() * 0.15;
       this.app.save(true);
       toast('Jolted. Every weight moved a little at random.');
     });
     $('#mind-calm').addEventListener('click', () => {
+      this.keepBest();
       const p = this.s.mind.params;
       for (let i = 0; i < p.length; i++) p[i] *= 0.85;
       this.app.save(true);
@@ -232,6 +237,15 @@ export class TrainScreen {
     const mv = $('#mindview');
     mv.addEventListener('pointermove', (e) => { const r = mv.getBoundingClientRect(); this.mindHover = { x: e.clientX - r.left, y: e.clientY - r.top }; });
     mv.addEventListener('pointerleave', () => { this.mindHover = null; });
+  }
+
+  // Jolting and calming are gambles, so the mind as it was stays within reach.
+  keepBest() {
+    const { mind } = this.s;
+    this.trainer.cancelTest();
+    if (mind.spare?.role !== 'best') mind.spare = versionOf(mind, 'best');
+    mind.report = null;
+    this.renderVersion();
   }
 
   buildPartners() {
@@ -594,7 +608,7 @@ export class TrainScreen {
     go.onclick = () => {
       if (same) return;
       if (s.mind.rounds > 0 && !confirm(`Give ${s.vessel.name} a new ${S.name} mind? Its ${fmt(s.mind.rounds)} rounds of training will be erased.`)) return;
-      this.trainer.stop();
+      this.trainer.stop({ test: false });
       resetMind(s, pick.shape, pick.size);
       this.app.save();
       this.app.refreshChip();
@@ -630,8 +644,24 @@ export class TrainScreen {
         this.renderAdvice();
         this.renderProgress();
       }
+      this.renderVersion();
     } else if (type === 'error') {
       toast(`Training stopped: ${data}`);
+    } else if (type === 'test') {
+      this.renderVersion();
+    } else if (type === 'back') {
+      this.renderVersion();
+      const { name } = data.slot.vessel;
+      if (this.active) toast(data.returns > 1
+        ? `This training keeps making ${name} weaker, so it went back to its best version again. Try tougher partners or other goals.`
+        : `Those rounds made ${name} weaker, so it went back to its best version and is trying again.`, 6000);
+    } else if (type === 'report') {
+      const { slot, report } = data;
+      if (slot === this.s) { this.renderVersion(); if (this.tab === 'reflex') this.buildReflex(); }
+      if (!this.active || slot !== this.s) {
+        if (report.verdict === 'back' && !report.helped) toast(`${slot.vessel.name}'s last training made it weaker, so it went back to its stronger version.`, 6000);
+        else if (report.verdict === 'better' || report.helped) toast(`Training paid off: ${slot.vessel.name} now wins ${pct(report.kept ?? report.now)} of its test fights, up from ${pct(report.before)}.`, 6000);
+      }
     } else if (type === 'round') {
       this.s.lastRound = data;
       this.app.refreshChip();
@@ -643,6 +673,75 @@ export class TrainScreen {
         else $('#stat-rounds').textContent = fmt(this.s.mind.rounds);
       }
     }
+  }
+
+  // Whether training made it stronger, and the way back to its other version.
+  renderVersion() {
+    const host = $('#version');
+    const { mind } = this.s, { spare, report } = mind;
+    const T = this.trainer.test;
+    host.replaceChildren();
+    if (this.trainer.running) {
+      if (spare?.role === 'best' && spare.rounds) host.append(el('p', { class: 'fine', text: `Its best version, from round ${fmt(spare.rounds)}, is kept safe. Test fights check for a better one every so often.` }));
+      return;
+    }
+    if (T?.slot === this.s) {
+      host.append(el('div', { class: 'note' },
+        el('p', { text: 'Testing what it learned in real-length fights…' }),
+        el('progress', { max: T.total, value: T.done, 'aria-label': 'Test fights played' })));
+      return;
+    }
+    if (!spare) return;
+    const fought = mind.combat - (report?.combat ?? spare.combat);
+    const tested = report && report.rounds === mind.rounds && fought < LESSONS_UNTESTED;
+    const swap = (text) => {
+      const b = el('button', { type: 'button', class: 'btn btn-quiet', text });
+      b.addEventListener('click', () => this.switchVersion());
+      return b;
+    };
+    let text, tone = '', actions;
+    if (tested && report.verdict === 'switched') {
+      text = 'You switched to its other version.';
+      actions = [swap('Switch back')];
+    } else if (tested) {
+      const kept = pct(report.kept), now = pct(report.now), before = pct(report.before);
+      if (report.verdict === 'better') {
+        tone = 'good';
+        text = `That made it stronger. It wins ${now} of its test fights, up from ${before}.`;
+        actions = [swap('Undo this training')];
+      } else if (report.verdict === 'back') {
+        text = report.helped
+          ? `Its strongest version came earlier, at round ${fmt(report.from)}, so it went back to that one. It wins ${kept} of its test fights, up from ${before} before you trained.`
+          : `That made it weaker: it won ${now} of its test fights, and its version from round ${fmt(report.from)} won ${kept}. It went back to that version.`;
+        actions = [swap('Use the newer one')];
+      } else if (report.verdict === 'worse') {
+        tone = 'bad';
+        text = `It wins ${now} of its test fights now, and ${kept} before. That can be the price of new goals, so the choice is yours.`;
+        actions = [swap('Go back to before')];
+      } else {
+        text = `About as strong as before. It won ${now} of its test fights, and ${before} before.`;
+        actions = [swap('Go back to before')];
+      }
+    } else if (mind.rounds > spare.rounds || fought >= LESSONS_UNTESTED || !report) {
+      if (mind.rounds === spare.rounds && fought < LESSONS_UNTESTED && mind.combat !== spare.combat) return;
+      const test = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Test it now' });
+      test.addEventListener('click', () => this.trainer.testNow());
+      text = 'It has changed since its last test fights.';
+      actions = [test, swap('Go back to before')];
+    } else return;
+    host.append(el('div', { class: `note ${tone}` }, el('p', { text }), el('div', { class: 'row' }, ...actions)));
+  }
+
+  switchVersion() {
+    const { mind } = this.s;
+    if (this.trainer.running || this.trainer.test?.slot === this.s || !swapVersion(mind)) return;
+    mind.report = { rounds: mind.rounds, combat: mind.combat, verdict: 'switched' };
+    mind.edited = false;
+    this.trainer.session = null;
+    this.app.mindChanged(this.s);
+    this.renderVersion();
+    if (this.tab === 'reflex') this.buildReflex();
+    this.startBout();
   }
 
   // Plain suggestions from the latest skills, each with a one-click fix.
@@ -815,7 +914,7 @@ export class TrainScreen {
     // Draw change markers behind the data lines. The key explains their styles.
     h.forEach((p, i) => {
       if (!p.note) return;
-      const mark = p.note === 'coach' ? CURVE_MARKS.coach : CURVE_MARKS.praise;
+      const mark = CURVE_MARKS[p.note] || CURVE_MARKS.praise;
       const x = xs(i);
       ctx.strokeStyle = mark.color; ctx.setLineDash(mark.dash);
       ctx.beginPath(); ctx.moveTo(x, top.y); ctx.lineTo(x, bot.y + bot.h); ctx.stroke();
@@ -841,7 +940,7 @@ export class TrainScreen {
       ctx.strokeStyle = alpha(BONE, 0.5); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, top.y); ctx.lineTo(x, bot.y + bot.h); ctx.stroke();
       for (const [v, ys, c] of [[fitS[i], ys1, WISP], [dealt[i], ys2, CANDLE], [taken[i], ys2, CURVE_TAKEN]]) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, ys(v), 3.5, 0, Math.PI * 2); ctx.fill(); }
       const point = h[i];
-      const mark = point.note === 'coach' ? CURVE_MARKS.coach : CURVE_MARKS.praise;
+      const mark = CURVE_MARKS[point.note] || CURVE_MARKS.praise;
       const change = point.note ? ` · ${mark.label}` : '';
       read.textContent = `Round ${fmt(point.r)} · Score ${point.fit} · ${fmt(point.dealt)} dealt/min · ${fmt(point.taken)} taken/min${change}`;
     } else read.textContent = 'Hover over the chart for round details.';
@@ -997,7 +1096,7 @@ export class TrainScreen {
       for (const j of shown) {
         const idx = reflexIndex(A, i, j);
         const cell = el('div', { class: 'cell', title: `${sn.label} → ${ACTIONS[j].label}`, tabindex: '0', role: 'slider', 'aria-label': `${sn.label} to ${ACTIONS[j].label}` });
-        const set = (v) => { v = Math.max(-4, Math.min(4, v)); this.s.mind.params[idx] = v; this.paintCell(cell, v); };
+        const set = (v) => { v = Math.max(-4, Math.min(4, v)); this.s.mind.params[idx] = v; this.s.mind.edited = true; this.paintCell(cell, v); };
         let startY = 0, startV = 0, dragging = false;
         cell.addEventListener('pointerdown', (e) => { dragging = true; startY = e.clientY; startV = this.s.mind.params[idx]; cell.setPointerCapture(e.pointerId); });
         cell.addEventListener('pointermove', (e) => { if (dragging) set(startV + (startY - e.clientY) * 0.03); });
@@ -1182,6 +1281,7 @@ export class TrainScreen {
     if (this.tab === 'cards') this.renderObey();
     if (this.tab === 'reflex') this.buildReflex();
     this.renderProgress();
+    this.renderVersion();
     this.renderAdvice();
     $('#sandbox-hint').hidden = this.s.mind.rounds > 0 || this.trainer.running;
   }

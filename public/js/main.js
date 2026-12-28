@@ -112,14 +112,18 @@ const app = {
   },
   learnCombat(context, lessons) {
     if (!learnFromCombat(state, context, lessons)) return false;
+    app.mindChanged(context.slot);
+    return true;
+  },
+  // Saves a mind whose weights changed outside a training round, and hands it to the arenas.
+  mindChanged(slot) {
     app.refreshChip();
-    screens.draft.refreshMind(context.slot);
+    screens.draft.refreshMind(slot);
     app.save();
-    if (context.slot === app.character) {
+    if (slot === app.character) {
       screens.fight?.characterChanged();
       screens.delve?.characterChanged();
     }
-    return true;
   },
   // Adds XP and announces anything a new level unlocks.
   gainXp(amount, source) {
