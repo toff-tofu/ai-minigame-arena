@@ -15,6 +15,7 @@ import { fieldNorm } from './field.js';
 import { closestOnSegment, foeOf, spellCost, swingReaches, angleDiff, rad } from './sim.js';
 import { applyRules } from './rules.js';
 import { makeRng } from './rng.js';
+import { fastSums, weightsFor } from './kernel.js';
 
 export const SENSES = [
   { key: 'bias', label: 'Always on', group: 'self' },
@@ -208,7 +209,7 @@ const pickSenses = (groups) => Int32Array.from(SENSES.flatMap((s, i) => (groups.
 function layoutBuilder() {
   const b = { off: 0, blocks: [] };
   b.dense = (name, nIn, nOut, gain = 1.1) => {
-    const B = { name, nIn, nOut, w: b.off, b: b.off + nIn * nOut, gain };
+    const B = { k: b.blocks.length, name, nIn, nOut, w: b.off, b: b.off + nIn * nOut, gain };
     b.off += nIn * nOut + nOut;
     b.blocks.push(B);
     return B;
@@ -327,14 +328,37 @@ function buildShape(shapeId, sizeId) {
 
 const sigmoid = (v) => 1 / (1 + Math.exp(-v));
 
-function layer(p, B, x, y, skip = false, yOff = 0) {
-  const nIn = B.nIn, w = B.w, b = B.b;
-  for (let j = 0; j < B.nOut; j++) {
-    let s = p[b + j];
-    const row = w + j * nIn;
-    for (let i = 0; i < nIn; i++) s += p[row + i] * x[i];
-    y[yOff + j] = skip ? x[j] + Math.tanh(s) : Math.tanh(s);
+// Each output's bias plus its weighted inputs, before squashing. Works through
+// four outputs at once, which keeps the processor busier than one by one.
+// The result is shared: read it before asking for the next one.
+const SUMS = new Float64Array(1024);
+function sums(s, p, B, x, xOff = 0) {
+  if (s.fast) {
+    const out = fastSums(s.fast, p, B, x, xOff);
+    if (out) return out;
   }
+  const nIn = B.nIn, nOut = B.nOut, b = B.b;
+  let j = 0, row = B.w;
+  for (; j + 4 <= nOut; j += 4, row += 4 * nIn) {
+    const r1 = row + nIn, r2 = r1 + nIn, r3 = r2 + nIn;
+    let s0 = p[b + j], s1 = p[b + j + 1], s2 = p[b + j + 2], s3 = p[b + j + 3];
+    for (let i = 0; i < nIn; i++) {
+      const v = x[xOff + i];
+      s0 += p[row + i] * v; s1 += p[r1 + i] * v; s2 += p[r2 + i] * v; s3 += p[r3 + i] * v;
+    }
+    SUMS[j] = s0; SUMS[j + 1] = s1; SUMS[j + 2] = s2; SUMS[j + 3] = s3;
+  }
+  for (; j < nOut; j++, row += nIn) {
+    let v = p[b + j];
+    for (let i = 0; i < nIn; i++) v += p[row + i] * x[xOff + i];
+    SUMS[j] = v;
+  }
+  return SUMS;
+}
+
+function layer(s, p, B, x, y, skip = false, yOff = 0) {
+  const v = sums(s, p, B, x);
+  for (let j = 0; j < B.nOut; j++) y[yOff + j] = skip ? x[j] + Math.tanh(v[j]) : Math.tanh(v[j]);
 }
 
 const ALLOC = {
@@ -350,47 +374,35 @@ const ALLOC = {
 const FORWARD = {
   funnel(p, A, s, x, feat) {
     const c = s.cols;
-    layer(p, A.l[0], x, c[1]);
-    layer(p, A.l[1], c[1], c[2]);
-    layer(p, A.l[2], c[2], c[3], true);
+    layer(s, p, A.l[0], x, c[1]);
+    layer(s, p, A.l[1], c[1], c[2]);
+    layer(s, p, A.l[2], c[2], c[3], true);
     feat.set(c[3]);
   },
   sprawl(p, A, s, x, feat) {
-    layer(p, A.l[0], x, s.cols[1]);
+    layer(s, p, A.l[0], x, s.cols[1]);
     feat.set(s.cols[1]);
   },
   echo(p, A, s, x, feat) {
     const c = s.cols, P = A.P, M = A.M, mem = c[2];
-    layer(p, A.pre, x, c[1]);
+    layer(s, p, A.pre, x, c[1]);
     s.cat.set(c[1]);
     s.cat.set(mem, P);
     // Gated memory: z decides how much of each cell to overwrite this thought.
-    const G = A.gate;
-    for (let j = 0; j < M; j++) {
-      let v = p[G.b + j];
-      const row = G.w + j * G.nIn;
-      for (let i = 0; i < G.nIn; i++) v += p[row + i] * s.cat[i];
-      s.z[j] = sigmoid(v);
-    }
-    const C = A.cand;
-    for (let j = 0; j < M; j++) {
-      let v = p[C.b + j];
-      const row = C.w + j * C.nIn;
-      for (let i = 0; i < C.nIn; i++) v += p[row + i] * s.cat[i];
-      mem[j] += s.z[j] * (Math.tanh(v) - mem[j]);
-    }
+    const keep = sums(s, p, A.gate, s.cat);
+    for (let j = 0; j < M; j++) s.z[j] = sigmoid(keep[j]);
+    const next = sums(s, p, A.cand, s.cat);
+    for (let j = 0; j < M; j++) mem[j] += s.z[j] * (Math.tanh(next[j]) - mem[j]);
     feat.set(c[1]);
     feat.set(mem, P);
   },
   coven(p, A, s, x, feat) {
     const c = s.cols, E = A.E, H1 = A.H1, H2 = A.H2;
     // Softmax gate over experts.
-    const G = A.gate;
+    const gate = sums(s, p, A.gate, x);
     let mx = -Infinity;
     for (let e = 0; e < E; e++) {
-      let v = p[G.b + e];
-      const row = G.w + e * G.nIn;
-      for (let i = 0; i < G.nIn; i++) v += p[row + i] * x[i];
+      const v = gate[e];
       s.g[e] = v;
       if (v > mx) mx = v;
     }
@@ -401,9 +413,9 @@ const FORWARD = {
     blend.fill(0);
     for (let e = 0; e < E; e++) {
       const [a, b] = A.ex[e];
-      layer(p, a, x, c[1], false, e * H1);
+      layer(s, p, a, x, c[1], false, e * H1);
       s.h1.set(c[1].subarray(e * H1, (e + 1) * H1));
-      layer(p, b, s.h1, c[2], false, e * H2);
+      layer(s, p, b, s.h1, c[2], false, e * H2);
       const ge = s.g[e];
       for (let j = 0; j < H2; j++) blend[j] += ge * c[2][e * H2 + j];
     }
@@ -415,41 +427,33 @@ const FORWARD = {
     const c = s.cols, H1 = A.H1, H2 = A.H2;
     for (let i = 0; i < A.ia.length; i++) s.xa[i] = x[A.ia[i]];
     for (let i = 0; i < A.ib.length; i++) s.xb[i] = x[A.ib[i]];
-    layer(p, A.a1, s.xa, c[1], false, 0);
-    layer(p, A.b1, s.xb, c[1], false, H1);
+    layer(s, p, A.a1, s.xa, c[1], false, 0);
+    layer(s, p, A.b1, s.xb, c[1], false, H1);
     s.t.set(c[1].subarray(0, H1));
-    layer(p, A.a2, s.t, c[2], false, 0);
+    layer(s, p, A.a2, s.t, c[2], false, 0);
     s.t.set(c[1].subarray(H1));
-    layer(p, A.b2, s.t, c[2], false, H2);
+    layer(s, p, A.b2, s.t, c[2], false, H2);
     feat.set(c[2]);
   },
   watcher(p, A, s, x, feat, tokens) {
     const c = s.cols, D = A.D, H2 = A.H2;
-    layer(p, A.t1, x, c[2]);
-    layer(p, A.t2, c[2], c[3]);
+    layer(s, p, A.t1, x, c[2]);
+    layer(s, p, A.t2, c[2], c[3]);
     // Where to look, from the senses.
-    const Q = A.query;
-    for (let j = 0; j < D; j++) {
-      let v = p[Q.b + j];
-      const row = Q.w + j * Q.nIn;
-      for (let i = 0; i < Q.nIn; i++) v += p[row + i] * x[i];
-      s.q[j] = v;
-    }
+    const look = sums(s, p, A.query, x);
+    for (let j = 0; j < D; j++) s.q[j] = look[j];
     const n = tokens ? tokens.count | 0 : 0;
     const focus = c[4];
     focus.fill(0);
     c[1].fill(0);
     if (n > 0) {
-      const Enc = A.enc, scale = 1 / Math.sqrt(D);
+      const scale = 1 / Math.sqrt(D);
       let mx = -Infinity;
       for (let k = 0; k < n; k++) {
-        const t = k * TOKEN_DIM, eo = k * D;
+        const eo = k * D, read = sums(s, p, A.enc, tokens, k * TOKEN_DIM);
         let score = 0;
         for (let j = 0; j < D; j++) {
-          let v = p[Enc.b + j];
-          const row = Enc.w + j * TOKEN_DIM;
-          for (let i = 0; i < TOKEN_DIM; i++) v += p[row + i] * tokens[t + i];
-          v = Math.tanh(v);
+          const v = Math.tanh(read[j]);
           s.e[eo + j] = v;
           score += v * s.q[j];
         }
@@ -681,19 +685,23 @@ export function makeBrain(params) {
     forward(input, head = 0, tokens = null) {
       const p = brain.params;
       if (!brain.arch || brain.arch.total !== p.length) brain.setup();
-      const A = brain.arch;
+      const A = brain.arch, state = brain.state;
+      const fast = state.fast = weightsFor(p);
       brain.head = head;
       brain.cols[0].set(input);
-      A.forward(p, A, brain.state, input, brain.feat, tokens);
-      const H = A.heads[head] || A.heads[0], F = A.F, feat = brain.feat, out = brain.out;
-      for (let j = 0; j < N_OUT; j++) {
-        let s = p[H.b + j];
-        const row = H.w + j * F;
-        for (let i = 0; i < F; i++) s += p[row + i] * feat[i];
+      A.forward(p, A, state, input, brain.feat, tokens);
+      const H = A.heads[head] || A.heads[0], out = brain.out;
+      let v = fast && fastSums(fast, p, H, brain.feat, 0, A.reflex, input);
+      if (!v) {
+        state.fast = null;
+        v = sums(state, p, H, brain.feat);
         // Reflexes add a direct sense-to-action path.
-        for (let i = 0; i < N_IN; i++) s += p[A.reflex + i * N_OUT + j] * input[i];
-        out[j] = Math.tanh(s);
+        for (let i = 0, k = A.reflex; i < N_IN; i++) {
+          const x = input[i];
+          for (let j = 0; j < N_OUT; j++) v[j] += p[k++] * x;
+        }
       }
+      for (let j = 0; j < N_OUT; j++) out[j] = Math.tanh(v[j]);
       return out;
     },
   };

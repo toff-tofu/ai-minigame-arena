@@ -8,10 +8,10 @@
 // stops. The mind's strongest version is kept, and training that makes it
 // clearly weaker is set aside.
 
-import { planRound, planObedience, sampleNoise, shapeScores, esUpdate, lessonFor } from '../sim/es.js';
+import { planRound, planObedience, shapeScores, esUpdate, lessonFor } from '../sim/es.js';
 import { readSkills } from '../sim/episode.js';
 import { makeRng } from '../sim/rng.js';
-import { MAX_CARDS, XP } from '../sim/constants.js';
+import { MAX_CARDS, ROUNDS_PER_XP, XP } from '../sim/constants.js';
 import { headRules } from '../sim/rules.js';
 import { archOf, decodeParams } from '../sim/brain.js';
 import { compare, planTest, testFoes, winRate } from '../sim/proving.js';
@@ -29,7 +29,8 @@ const FINAL_SECONDS = 15; // slow machines and big teams stop at FINAL_MIN after
 const MIN_ROUNDS = 5; // a shorter session is not worth testing yet
 // How sure a comparison must be (in standard errors) to act on it.
 const SURE = 1.6, VERY_SURE = 2.5;
-const PACE_DELAY = { watch: 900, steady: 120, full: 0 };
+const PACE_DELAY = { watch: 900, steady: 30, full: 0 };
+const MAX_WORKERS = 12;
 
 export class Trainer {
   constructor(app) {
@@ -56,6 +57,22 @@ export class Trainer {
     });
   }
 
+  // Hands out work in small pieces, so no core sits idle while another still
+  // has a pile. Each worker has its next piece waiting, except near the end.
+  // Resolves to every piece's answer, in order.
+  async share(workers, pieces) {
+    const answers = new Array(pieces.length);
+    let next = 0;
+    const take = async (worker, spare) => {
+      while (next < pieces.length - spare) {
+        const i = next++;
+        answers[i] = await this.run(worker, ...pieces[i]);
+      }
+    };
+    await Promise.all([...workers.map((w) => take(w, 0)), ...workers.map((w) => take(w, workers.length))]);
+    return answers;
+  }
+
   endWorkers(workers, reason) {
     for (const worker of workers) worker.terminate();
     for (const [id, job] of this.jobs) {
@@ -66,7 +83,7 @@ export class Trainer {
   }
 
   // Spins up the training worker pool.
-  makeWorkers(limit = 8) {
+  makeWorkers(limit = MAX_WORKERS) {
     const n = Math.max(1, Math.min(limit, (navigator.hardwareConcurrency || 4) - 1));
     return Array.from({ length: n }, () => {
       const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
@@ -75,7 +92,7 @@ export class Trainer {
         if (!job) return;
         this.jobs.delete(e.data.id);
         if (e.data.error) job.reject(new Error(e.data.error));
-        else job.resolve(e.data.results);
+        else job.resolve(e.data);
       };
       return worker;
     });
@@ -168,10 +185,10 @@ export class Trainer {
   // Every version plays the same n fights. Resolves to one list of results per version.
   async playTests({ shared, foes, cards }, versions, n, workers) {
     const fights = planTest(this.rng, foes, cards, n);
-    const per = Math.ceil(n / workers.length), jobs = [];
-    for (let w = 0; w * per < n; w++) jobs.push(this.run(workers[w], shared, fights.slice(w * per, (w + 1) * per), versions));
-    const parts = await Promise.all(jobs);
-    return versions.map((_, v) => parts.flatMap((part) => part[v]));
+    const per = Math.max(1, Math.floor(n / (workers.length * 4))), pieces = [];
+    for (let i = 0; i < n; i += per) pieces.push([shared, fights.slice(i, i + per), versions]);
+    const parts = await this.share(workers, pieces);
+    return versions.map((_, v) => parts.flatMap((part) => part.results[v]));
   }
 
   // A quick check between rounds: keep a stronger version, drop a weaker one.
@@ -227,7 +244,7 @@ export class Trainer {
       this.emit('test', T);
       const setup = await this.testSetup(slot);
       if (stale()) return;
-      T.workers = this.activeWorkers(this.makeWorkers(slot.training.pace === 'full' ? 8 : 2), slot);
+      T.workers = this.activeWorkers(this.makeWorkers(slot.training.pace === 'full' ? MAX_WORKERS : 2), slot);
       // The mind now, its best version, and the mind at the start of the session.
       const live = mind.params.slice(), best = mind.spare;
       const old = best.params === S.start.params ? [best] : [best, S.start];
@@ -380,33 +397,30 @@ export class Trainer {
     const base = this.sharedFor(theta.slice());
     const partners = this.partners();
     const { pairs, tasks, frozen } = planRound(this.rng, settings, partners, PROBE_SEEDS, base.rotation, base.places, base.cardsOnly, archOf(theta));
-    const eps = sampleNoise(this.rng, n, pairs);
-
-    // Split experiment pairs across workers; each gets only its slice of noise.
-    const W = workers.length;
-    const per = Math.ceil(pairs / W);
-    const jobs = [];
-    for (let w = 0; w < W; w++) {
-      const a = w * per, b = Math.min(pairs, a + per);
-      if (a >= b) break;
-      const slice = eps.subarray(a * n, b * n).slice();
-      const mine = tasks.filter((t) => t.pair >= a && t.pair < b);
-      jobs.push(this.run(workers[w], { ...base, eps: slice, pairBase: a, curiosity: settings.curiosity }, mine));
-    }
-    const probeTask = tasks.find((t) => t.pair === -1);
-    const probeWorker = workers[(mind.rounds + 1) % W];
-    jobs.push(this.run(probeWorker, { ...base, eps: new Float32Array(0), curiosity: settings.curiosity }, [probeTask]));
+    base.curiosity = settings.curiosity;
+    // Workers only need the saved minds this round can meet.
+    base.rivals = Object.fromEntries(Object.entries(base.rivals).filter(([id]) => partners.includes(id)));
+    const pieces = [[base, tasks.filter((t) => t.pair === -1)]];
 
     // Every so often, test how well each practiced card is obeyed.
     const obeyDue = base.rotation.some((i) => i >= 0) && (mind.rounds % 12 === 0 || !s.lastObey);
     if (obeyDue) {
       const ot = planObedience(partners, base.rotation, OBEY_SEEDS, base.places);
-      ot.forEach((t, i) => jobs.push(this.run(workers[i % W], { ...base, eps: new Float32Array(0), curiosity: settings.curiosity }, [t])));
+      for (const t of ot) pieces.push([base, [t]]);
+    }
+    // One piece per experiment pair. The worker makes up the pair's random
+    // changes from a seed and sends them back with the scores.
+    const firstPair = pieces.length;
+    for (let k = 0; k < pairs; k++) {
+      pieces.push([{ ...base, pairBase: k, noiseSeed: this.rng.seed() }, tasks.filter((t) => t.pair === k)]);
     }
 
-    const results = (await Promise.all(jobs)).flat();
+    const answers = await this.share(workers, pieces);
     // A new mind (another shape) replaced this one while the round ran.
     if (this.workers !== pool || selectedCards !== s.training.selectedCards || s.mind !== mind) return;
+    const results = answers.flatMap((a) => a.results);
+    const eps = new Float32Array(n * pairs);
+    for (let k = 0; k < pairs; k++) eps.set(answers[firstPair + k].noise, k * n);
     const plus = new Array(pairs), minus = new Array(pairs);
     let probe = null;
     const obey = [];
@@ -441,7 +455,7 @@ export class Trainer {
     if (obey.length) s.lastObey = { round: mind.rounds, results: obey };
     if (s.praiseChanged) point.note = 'praise';
     s.praiseChanged = false;
-    this.app.gainXp(XP.round, 'train');
+    if (mind.rounds % ROUNDS_PER_XP === 0) this.app.gainXp(XP.round, 'train');
 
     this.app.save(true);
     this.emit('round', {

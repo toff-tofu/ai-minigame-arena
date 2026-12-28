@@ -5,6 +5,7 @@
 
 import { makeRng } from './rng.js';
 import { runEpisode, emptyStats, addStats, makeSchedule, targetOf } from './episode.js';
+import { fastMath } from './kernel.js';
 import { unusedMask, DEFAULT_ARCH, archOf } from './brain.js';
 
 export const DEFAULT_SETTINGS = {
@@ -136,7 +137,8 @@ export function lessonFor(results) {
 export function evaluateTasks(shared, tasks) {
   const n = shared.theta.length;
   const buf = new Float32Array(n);
-  return tasks.map((task) => {
+  // One task at a time: the next experiment's weights land in the same buffer.
+  return tasks.map((task) => fastMath(() => {
     const params = task.sign === 0 ? shared.theta : candidate(shared.theta, shared.eps, task.pair - (shared.pairBase || 0), task.sign, shared.curiosity, buf);
     const stats = emptyStats();
     let fitness = 0;
@@ -168,7 +170,7 @@ export function evaluateTasks(shared, tasks) {
       addStats(stats, r.stats);
     }
     return { pair: task.pair, sign: task.sign, hold: task.hold, ghost: task.ghost, fitness: fitness / task.seeds.length, bouts, stats };
-  });
+  }));
 }
 
 // Lays out one round of work. Antithetic pairs share bouts (same seeds, same

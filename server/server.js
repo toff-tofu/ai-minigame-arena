@@ -2,13 +2,13 @@
 // Run with `npm start`, then open http://localhost:4173.
 
 import { createServer } from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { extname, join, normalize, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { accountId, handleAccount, onlineAccount } from './accounts.js';
 import { fileProgressStore, handleProgress, openLevel40Grant, resetFileProgress } from './progress.js';
+import { createAssets } from './assets.js';
 import { handleUpgrade } from './ws.js';
 import { createDelve } from './delve.js';
 import { createQuest } from './quest.js';
@@ -27,17 +27,7 @@ const ROOT = resolve(fileURLToPath(new URL('../public', import.meta.url)));
 const PORT = Number(process.env.PORT) || 4173;
 const HOST = process.env.HOST || '0.0.0.0';
 
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.ico': 'image/x-icon',
-  '.woff2': 'font/woff2',
-};
+const serveAsset = createAssets(ROOT);
 
 const server = createServer(async (req, res) => {
   try {
@@ -52,24 +42,7 @@ const server = createServer(async (req, res) => {
     }
     if (url.pathname.startsWith('/api/replay/')) return await replays.serve(req, res, url.pathname.slice(12));
     if (url.pathname.startsWith('/api/duel/')) return await journal.serveLink(req, res, url.pathname.slice(10));
-    let path = decodeURIComponent(url.pathname);
-    if (path.endsWith('/')) path += 'index.html';
-    const file = normalize(join(ROOT, path));
-    if (file !== ROOT && !file.startsWith(ROOT + sep)) {
-      res.writeHead(403).end('Forbidden');
-      return;
-    }
-    const info = await stat(file).catch(() => null);
-    if (!info || !info.isFile()) {
-      res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found');
-      return;
-    }
-    const body = await readFile(file);
-    res.writeHead(200, {
-      'content-type': MIME[extname(file)] || 'application/octet-stream',
-      'cache-control': 'no-cache',
-    });
-    res.end(body);
+    await serveAsset(req, res, url.pathname);
   } catch (err) {
     res.writeHead(500).end('Server error');
     console.error(err);

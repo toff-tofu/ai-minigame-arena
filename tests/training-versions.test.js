@@ -12,11 +12,11 @@ const read = (file) => JSON.parse(readFileSync(new URL(`../public/${file}`, impo
 
 // Workers that score a version by its first weight: that is its chance to win.
 class FakeWorker {
-  postMessage({ id, tasks, versions }) {
+  postMessage({ id, shared, tasks, versions }) {
     const results = versions
       ? versions.map((p) => tasks.map((f) => { const win = +(makeRng(f.seed ^ Math.round(p[0] * 1000)).next() < p[0]); return { win, margin: win - 0.5 }; }))
       : tasks.map((t) => ({ pair: t.pair, sign: t.sign, hold: t.hold, ghost: t.ghost, fitness: 0, bouts: t.seeds.map(() => 0), stats: emptyStats() }));
-    setTimeout(() => { if (!this.dead) this.onmessage({ data: { id, results } }); });
+    setTimeout(() => { if (!this.dead) this.onmessage({ data: { id, results, noise: versions ? null : new Float32Array(shared.theta.length) } }); });
   }
   terminate() { this.dead = true; }
 }
@@ -32,7 +32,7 @@ function setup(t, strength = 0.6, rounds = 100) {
   slot.training.pace = 'full';
   const app = {
     state: { slots: [slot], sparring: [] }, character: slot, unlocked: () => true, saves: 0, changed: 0,
-    gainXp() {}, save() { this.saves += 1; }, mindChanged() { this.changed += 1; },
+    xp: 0, gainXp(n) { this.xp += n; }, save() { this.saves += 1; }, mindChanged() { this.changed += 1; },
   };
   const trainer = new Trainer(app);
   t.after(() => { trainer.stop({ test: false }); trainer.cancelTest(); Object.assign(globalThis, old); });
@@ -188,4 +188,11 @@ test('test fights tell a trained mind from an untrained one, and replay the same
   assert.ok(winRate(trained) > winRate(fresh));
   assert.ok(compare(trained, fresh).z > 2);
   assert.deepEqual(play(decodeParams(pip.params)), trained);
+});
+
+test('training pays XP once every three rounds', async (t) => {
+  const { app, train, mind } = setup(t, 0.6, 99);
+  await train(9, 0.6);
+  assert.equal(app.xp, Math.floor(mind.rounds / 3) - 33);
+  assert.ok(app.xp >= 3);
 });
