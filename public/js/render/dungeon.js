@@ -12,6 +12,8 @@ import { drawCreature } from './creatures.js';
 import { BOSS_HEIGHT } from './bosses.js';
 import { INK, BONE, BLOOD, CANDLE, WISP, TILT, alpha, mix, shade3 } from './art.js';
 import { DUNGEON_BY_ID, ALL } from '../sim/bestiary.js';
+import { DOORS } from '../sim/delve-doors.js';
+import { DOOR_X } from '../sim/dungeon.js';
 import { trapState } from '../sim/monsters.js';
 import { makeRng } from '../sim/rng.js';
 import { paintTerrain, paintDetails } from './terrain.js';
@@ -114,7 +116,7 @@ function buildRoomScene(dungeonId, layout, seed) {
   // A worn path from the south door to the north door.
   g.fillStyle = 'rgba(20,14,24,0.14)';
   g.beginPath(); g.ellipse(W(0), W(hh - 60), S(70), S(80), 0, 0, TAU); g.fill();
-  g.beginPath(); g.ellipse(W(0), W(-hh + 50), S(70), S(70), 0, 0, TAU); g.fill();
+  for (const x of northDoors(layout)) { g.beginPath(); g.ellipse(W(x), W(-hh + 50), S(70), S(70), 0, 0, TAU); g.fill(); }
   g.restore();
 
   // A ledge of stones all around the room's edge.
@@ -127,7 +129,7 @@ function buildRoomScene(dungeonId, layout, seed) {
     g.fillStyle = alpha(T.stone[2], 0.4);
     g.beginPath(); g.ellipse(W(x) - rx * 0.2, W(y) - ry * 0.3, rx * 0.55, ry * 0.4, 0, 0, TAU); g.fill();
   };
-  for (let x = -hw; x <= hw; x += 22) { if (Math.abs(x) > 64) ledge(x + rng.range(-6, 6), -hh - rng.range(0, 10)); if (Math.abs(x) > 64) ledge(x + rng.range(-6, 6), hh + rng.range(0, 10)); }
+  for (let x = -hw; x <= hw; x += 22) { if (northDoors(layout).every((d) => Math.abs(x - d) > 64)) ledge(x + rng.range(-6, 6), -hh - rng.range(0, 10)); if (Math.abs(x) > 64) ledge(x + rng.range(-6, 6), hh + rng.range(0, 10)); }
   for (let y = -hh; y <= hh; y += 22) { ledge(-hw - rng.range(0, 10), y + rng.range(-6, 6)); ledge(hw + rng.range(0, 10), y + rng.range(-6, 6)); }
   // Darkness creeping in at the corners.
   const vg = g.createRadialGradient(W(0), W(0), S(Math.min(hw, hh) * 0.7), W(0), W(0), S(Math.hypot(hw, hh) * 1.05));
@@ -141,7 +143,7 @@ function buildRoomScene(dungeonId, layout, seed) {
   const P = T.props;
   const backKinds = D.id === 'crypt' ? ['grave', 'stone', 'grave', 'tree'] : D.id === 'frost' ? ['tree', 'crystal', 'crystal', 'stone'] : D.id === 'ember' ? ['stone', 'brazier', 'tree', 'stone'] : D.id === 'bog' ? ['tree', 'reed', 'tree', 'mushroom'] : ['tree', 'tree', 'bush', 'stone'];
   for (let x = -hw - 120; x <= hw + 120; x += rng.range(34, 60)) {
-    if (Math.abs(x) < 90) continue;
+    if (northDoors(layout).some((d) => Math.abs(x - d) < 90)) continue;
     const kind = rng.pick(backKinds);
     props.push(edgeProp(kind, x, -hh - rng.range(26, 110), rng));
   }
@@ -161,6 +163,9 @@ function buildRoomScene(dungeonId, layout, seed) {
   scenes.set(key, scene);
   return scene;
 }
+
+// Where the doors out of a room stand along its far wall.
+const northDoors = (layout) => (layout.forks ? DOOR_X : [0]);
 
 function edgeProp(kind, x, y, rng, low = false) {
   // Braziers are bright; a few go a long way.
@@ -201,7 +206,14 @@ export class DungeonArena extends Arena {
     this.reset(false);
     this.boltTrails.clear();
     this.doorOpen = 0;
+    this.opts.doorIds = this.opts.doorPick = null;
     if (this.world) this.updateCamera(1, true);
+  }
+
+  // A door on offer glows for what is behind it: red for the risky one.
+  doorGlow(k) {
+    const id = this.opts.doorIds?.[k];
+    return id ? (DOORS[id].risky ? '#ff4a5e' : '#ffd27a') : this.D.flame;
   }
 
   get D() { return DUNGEON_BY_ID[this.dungeonId] || DUNGEON_BY_ID.grove; }
@@ -523,11 +535,14 @@ export class DungeonArena extends Arena {
       ctx.beginPath(); ctx.arc(p.x, p.y, 110, 0, TAU); ctx.fill();
     }
     if (this.doorOpen > 0.01) {
-      const gr = ctx.createRadialGradient(0, -R.hh, 0, 0, -R.hh, 260);
-      gr.addColorStop(0, alpha(this.D.flame, 0.35 * this.doorOpen));
-      gr.addColorStop(1, alpha(this.D.flame, 0));
-      ctx.fillStyle = gr;
-      ctx.beginPath(); ctx.arc(0, -R.hh, 260, 0, TAU); ctx.fill();
+      northDoors(this.layout).forEach((x, k) => {
+        const glow = this.doorGlow(k);
+        const gr = ctx.createRadialGradient(x, -R.hh, 0, x, -R.hh, 260);
+        gr.addColorStop(0, alpha(glow, 0.35 * this.doorOpen));
+        gr.addColorStop(1, alpha(glow, 0));
+        ctx.fillStyle = gr;
+        ctx.beginPath(); ctx.arc(x, -R.hh, 260, 0, TAU); ctx.fill();
+      });
     }
     ctx.globalCompositeOperation = 'source-over';
 
@@ -538,6 +553,13 @@ export class DungeonArena extends Arena {
     this.drawStrikes(ctx, w);
     this.drawTells(ctx, w);
     this.drawGroundMarks(ctx, w);
+
+    // The vessel a player boss is aiming at.
+    const aim = w.fighters[this.opts.aimSide];
+    if (aim && !aim.mon && aim.st !== 'dead') {
+      ctx.strokeStyle = alpha(RED, 0.85); ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(aim.x, aim.y, 34 + Math.sin(this.time * 6) * 2, 0, TAU); ctx.stroke();
+    }
 
     // Shadows.
     for (const f of w.fighters) {
@@ -587,8 +609,8 @@ export class DungeonArena extends Arena {
     w.fighters.forEach((f, i) => { if (!f.mon && f.mark && f.st !== 'dead') items.push({ y: f.mark.y - 0.1, stake: { ...f.mark, side: i, card: f.cmd } }); });
     if (this.opts.ghostMark) items.push({ y: this.opts.ghostMark.y, stake: { ...this.opts.ghostMark, ghost: true } });
     if (!this.scene.outdoors) {
-      items.push({ y: -R.hh - 4, door: 'north' });
-      items.push({ y: R.hh + 4, door: 'south' });
+      northDoors(this.layout).forEach((x, k) => items.push({ y: -R.hh - 4, door: 'north', x, k }));
+      items.push({ y: R.hh + 4, door: 'south', x: 0, k: 0 });
     }
     items.sort((a, b) => a.y - b.y);
     for (const it of items) {
@@ -604,7 +626,7 @@ export class DungeonArena extends Arena {
       else if (it.arc) drawArcanaItem(this, ctx, it.arc);
       else if (it.thorn) this.drawThorn(ctx, it.thorn);
       else if (it.stake) this.drawStake(ctx, it.stake);
-      else if (it.door) this.drawDoor(ctx, it.door, R);
+      else if (it.door) this.drawDoor(ctx, it, R);
     }
     this.drawBeams(ctx, w, base);
     ctx.setTransform(base);
@@ -1118,15 +1140,18 @@ export class DungeonArena extends Arena {
   }
 
   // The archways: you come in through the south, and leave through the north
-  // once the room is clear. The north door is sealed by the dungeon's growth
-  // until then.
-  drawDoor(ctx, which, R) {
+  // once the room is clear. The north doors are sealed by the dungeon's growth
+  // until then, and all but the picked one close again.
+  drawDoor(ctx, { door: which, x: at, k }, R) {
     const z = this.cam.zoom;
     const D = this.D, T = this.scene.theme;
     const y = which === 'north' ? -R.hh - 6 : R.hh + 6;
     const ol = Math.max(1.2, z * 1.6);
-    const [lx, ly] = this.project(-54, y, 0), [rx] = this.project(54, y, 0);
+    const [lx, ly] = this.project(at - 54, y, 0), [rx] = this.project(at + 54, y, 0);
     const h = (which === 'north' ? 120 : 34) * z;
+    const glow = this.doorGlow(k);
+    const pick = this.opts.doorPick ?? null;
+    const open = pick === null || pick === k ? this.doorOpen : 0;
     ctx.save();
     ctx.lineJoin = 'round';
     ctx.strokeStyle = INK; ctx.lineWidth = ol;
@@ -1135,17 +1160,17 @@ export class DungeonArena extends Arena {
       const inner = new Path2D();
       inner.moveTo(lx + 8 * z, ly); inner.lineTo(lx + 8 * z, ly - h * 0.65); inner.quadraticCurveTo((lx + rx) / 2, ly - h * 1.05, rx - 8 * z, ly - h * 0.65); inner.lineTo(rx - 8 * z, ly); inner.closePath();
       ctx.fillStyle = '#07050a'; ctx.fill(inner);
-      if (this.doorOpen > 0.01) {
+      if (open > 0.01) {
         ctx.save(); ctx.clip(inner);
         const g = ctx.createLinearGradient(0, ly - h, 0, ly);
-        g.addColorStop(0, alpha(D.flame, 0.9 * this.doorOpen)); g.addColorStop(1, alpha('#ffffff', 0.4 * this.doorOpen));
+        g.addColorStop(0, alpha(glow, 0.9 * open)); g.addColorStop(1, alpha('#ffffff', 0.4 * open));
         ctx.fillStyle = g; ctx.fill(inner);
         ctx.restore();
       }
-      if (this.doorOpen < 0.99) {
+      if (open < 0.99) {
         // The seal: a lattice of thorns, bones or ice, receding as the door opens.
         ctx.save(); ctx.clip(inner);
-        ctx.globalAlpha = 1 - this.doorOpen;
+        ctx.globalAlpha = 1 - open;
         const seal = D.id === 'frost' ? '#bfe6ff' : D.id === 'crypt' ? '#d9cfb8' : D.id === 'ember' ? '#3a2a28' : '#4a3a2a';
         ctx.lineCap = 'round';
         for (let i = -4; i <= 4; i++) {
@@ -1163,7 +1188,7 @@ export class DungeonArena extends Arena {
       for (const x of [lx, rx]) {
         const p = new Path2D(); p.roundRect(x - 11 * z, ly - h * 0.72, 22 * z, h * 0.72, 3 * z);
         ctx.stroke(p); shade3(ctx, p, T.stone[0], T.stone[1], T.stone[2], 3 * z, 1.4 * z);
-        ctx.fillStyle = alpha(D.flame, 0.6); ctx.beginPath(); ctx.arc(x, ly - h * 0.45, 3 * z, 0, TAU); ctx.fill();
+        ctx.fillStyle = alpha(glow, 0.6); ctx.beginPath(); ctx.arc(x, ly - h * 0.45, 3 * z, 0, TAU); ctx.fill();
       }
       const arch = new Path2D();
       arch.moveTo(lx - 14 * z, ly - h * 0.68); arch.quadraticCurveTo((lx + rx) / 2, ly - h * 1.2, rx + 14 * z, ly - h * 0.68);
@@ -1172,7 +1197,7 @@ export class DungeonArena extends Arena {
       // A skull keystone.
       const kx = (lx + rx) / 2, ky = ly - h * 0.98;
       ctx.fillStyle = BONE; ctx.beginPath(); ctx.ellipse(kx, ky, 8 * z, 7 * z, 0, 0, TAU); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = this.doorOpen > 0.5 ? D.flame : INK;
+      ctx.fillStyle = open > 0.5 ? glow : INK;
       ctx.beginPath(); ctx.arc(kx - 3 * z, ky, 1.8 * z, 0, TAU); ctx.arc(kx + 3 * z, ky, 1.8 * z, 0, TAU); ctx.fill();
     } else {
       // The south door is a low gap between two worn stumps of stone.

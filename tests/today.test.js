@@ -12,7 +12,7 @@ import { makeRng } from '../public/js/sim/rng.js';
 import { createMind, encodeParams } from '../public/js/sim/brain.js';
 import { Match } from '../public/js/sim/match.js';
 import { LOOK, MAX_HP } from '../public/js/sim/constants.js';
-import { SEASON_DYES, TWISTS, applyTwist, dailyFor, dailyScore, dayKey, feedFlame, flameOn, noteFeats, questsFor, seasonOf, softReset, titleOf } from '../public/js/sim/today.js';
+import { SEASON_DYES, TWISTS, applyTwist, dailyDelveFor, dailyFor, dailyScore, dayKey, feedFlame, flameOn, noteFeats, questsFor, seasonOf, softReset, titleOf } from '../public/js/sim/today.js';
 import { openStore } from '../server/db.js';
 
 const HOUR = 3600_000;
@@ -215,6 +215,26 @@ test('the daily challenge allows three tries, keeps the best and feeds the flame
   const back = await connect(t, port, 'Ash', 1, again);
   await back.wait('today');
   assert.deepEqual(back.seen.filter((m) => m.t === 'award').map((a) => a.id), [awards[1].id], 'an unconfirmed award is offered again');
+});
+
+test('the daily delve allows three tries, alone in the day’s dungeon', { timeout: 60_000 }, async (t) => {
+  const port = await startServer(t, seedData([]));
+  const c = await connect(t, port, 'Ash', 1);
+  const day = dailyDelveFor(dayKey());
+  for (let tries = 1; tries <= 3; tries++) {
+    const at = c.seen.length;
+    c.send({ t: 'ddayStart' });
+    const start = await c.wait('dstart', () => true, at);
+    assert.ok(start.daily && start.vessels.length === 1);
+    assert.deepEqual([start.dungeon, start.seed, start.tier], [day.dungeon, day.seed, 'crypt']);
+    assert.equal((await c.wait('dday', () => true, at)).tries, tries);
+    c.send({ t: 'dleave', activity: start.activity });
+  }
+  const at = c.seen.length;
+  c.send({ t: 'ddayStart' });
+  await c.wait('error', (m) => /no tries left/.test(m.text), at);
+  const view = await c.wait('dday', () => true, at);
+  assert.deepEqual([view.tries, view.best, view.players], [3, null, 0], 'a run you leave has no score');
 });
 
 test('quest progress reaches an open page, and solo Delve rooms count once each', async (t) => {

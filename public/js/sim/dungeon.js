@@ -1,8 +1,8 @@
 // A dungeon run for a party of up to six vessels: 8 to 10 rooms of monsters,
 // traps and breakable things, then a boss room. Each room has a timer; when it
 // runs out the candles gutter and the dark closes in from the walls. Clearing
-// every monster opens the far door, and the party walks through to the next
-// room. Vessels that fell get back up in the next room; the run is lost only
+// every monster opens two doors, one safer and one that pays double, and the
+// party picks which to walk through (delve-doors.js). Vessels that fell get back up in the next room; the run is lost only
 // when the whole party is down at once.
 //
 // Runs in the page (a party of you plus house rivals) and on the server
@@ -17,11 +17,13 @@ import { initDungeonWorld, spawnMonster, liveMonsters, dropHeart } from './monst
 import { DUNGEON_BY_ID, MONSTERS, ALL, TYPE_LIST, TYPE_INDEX } from './bestiary.js';
 import { makeRng } from './rng.js';
 import { MODIFIERS_BY_ID, rollDelveModifiers } from './delve-modifiers.js';
+import { DOORS, countVotes, doorXp, openDoor, rollDoors, throughDoor } from './delve-doors.js';
 import { delveSpell, delveWeapon } from './delve-effects.js';
 import { STATES } from './match.js';
 import { packArcana, unpackArcana, packStatus, unpackStatus } from './arcana.js';
 
 export const MAX_PARTY = 6;
+export const DOOR_X = [-130, 130]; // where the two doors stand in the far wall
 // Built on first use: training drills import this file from inside match.js's import chain.
 let stateCode = null;
 const STATE_CODE_OF = (st) => (stateCode ||= Object.fromEntries(STATES.map((s, i) => [s, i])))[st];
@@ -33,6 +35,8 @@ export const DELVE = {
   reveal: 4, // read the room cards before anything moves
   enter: 1.6, // walking in before monsters wake
   clear: 2.6, // the door opens, then the party walks through
+  cheer: 1, // the shorter pause before a choice of doors
+  choose: 10, // time to pick a door
   travel: 1.1, // the screen goes dark between rooms
   bossIntro: 3.4,
   reviveShare: 0.5, // health a fallen vessel gets back up with
@@ -53,6 +57,8 @@ export const DELVE = {
   xpRoom: 40, xpBoss: 120, xpWin: 6300,
   // The boss pays in full the first time a player beats a dungeon, then this share.
   repeatShare: 0.25,
+  // A boss fight against a player pays this to each side, whatever the dungeon.
+  bossFightWin: 400, bossFightLose: 150,
 };
 
 // How strong monsters are for a party of n, in a dungeon of a given
@@ -75,26 +81,29 @@ export function delveRewards(dungeonId) {
 }
 
 // What a finished run pays one player. Rooms always pay in full.
-export function runXp(result, beatenBefore) {
+export function runXp(result, beatenBefore, asBoss = false) {
+  if (result.bossFight) return result.won !== asBoss ? DELVE.bossFightWin : DELVE.bossFightLose;
   if (!result.won || !beatenBefore) return result.xp || 0;
-  const { boss, win } = delveRewards(result.dungeon);
+  const { boss, win } = delveRewards(result.tier || result.dungeon);
   return result.xp - Math.round((boss + win) * (1 - DELVE.repeatShare));
 }
 
 // ---------------------------------------------------------------- room plans
 
 // A run is planned up front from its seed: room sizes, trap layouts, props
-// and which monsters come in each wave.
+// and which monsters come in each wave. `opts.tier` names another dungeon to
+// borrow the hardness and pay of.
 export function planRun(dungeonId, seed, partySize, opts = {}) {
   const D = DUNGEON_BY_ID[dungeonId] || DUNGEON_BY_ID.grove;
   const rng = makeRng(seed);
   const count = opts.rooms ?? 8 + rng.int(3);
-  const sc = partyScale(partySize, D.hard);
+  const tier = DUNGEON_BY_ID[opts.tier] ? opts.tier : D.id;
+  const sc = partyScale(partySize, DUNGEON_BY_ID[tier].hard);
   const rooms = [];
   for (let i = 0; i < count; i++) rooms.push(planRoom(D, i, count, rng, sc));
   const boss = opts.boss && D.bosses.includes(opts.boss) ? opts.boss : rng.pick(D.bosses);
   rooms.push(planBossRoom(D, boss, rng));
-  return { dungeon: D.id, seed, rooms, boss };
+  return { dungeon: D.id, tier, seed, rooms, boss };
 }
 
 const LAYOUTS = ['scatter', 'cross', 'ring', 'lanes', 'corners', 'checker', 'gauntlet', 'center'];
@@ -104,7 +113,8 @@ function planRoom(D, i, count, rng, sc, forceLayout = null) {
   const hw = Math.round(430 + rng.int(4) * 30 + depth * 40), hh = Math.round(300 + rng.int(3) * 25 + depth * 20);
   const layout = forceLayout || (i === 0 ? 'scatter' : rng.pick(LAYOUTS));
   const traps = planTraps(D, layout, hw, hh, rng, depth);
-  const props = planProps(D, hw, hh, rng, traps);
+  // No candles where the two doors stand.
+  const props = planProps(D, hw, hh, rng, traps).filter((p) => p.kind !== 'candles' || p.y > 0 || Math.abs(p.x) > 200);
   // Waves: a budget spent on monsters the depth allows.
   const pool = D.enemies.filter((id) => MONSTERS[id].tier <= 1 + Math.floor(depth * 2.6 + (i > 1 ? 0.5 : 0)));
   const budget = (2.4 + i * 0.6) * sc.count;
@@ -247,16 +257,20 @@ function planProps(D, hw, hh, rng, traps, density = 1) {
 function emptyStats() { return { dealt: 0, taken: 0, kos: 0, downs: 0, hearts: 0, cards: 0 }; }
 
 export class Dungeon {
-  /** vessels: [{ name, look, loadout, params, rules, cards, team? }] (max six) */
-  constructor({ vessels, dungeon = 'grove', seed = 1, rooms, boss, learn = [], plan = null }) {
+  /**
+   * vessels: [{ name, look, loadout, params, rules, cards, team? }] (max six)
+   * pilot: a player steers the boss, through steerBoss
+   */
+  constructor({ vessels, dungeon = 'grove', seed = 1, rooms, boss, tier, learn = [], plan = null, pilot = false }) {
     this.vessels = vessels.slice(0, MAX_PARTY);
-    this.plan = plan || planRun(dungeon, seed, this.vessels.length, { rooms, boss });
+    this.plan = plan ? { ...plan, rooms: plan.rooms.slice() } : planRun(dungeon, seed, this.vessels.length, { rooms, boss, tier });
     this.D = DUNGEON_BY_ID[this.plan.dungeon];
     this.seed = seed;
-    this.scale = partyScale(this.vessels.length, this.D.hard);
-    this.rewards = delveRewards(this.D.id);
+    this.scale = partyScale(this.vessels.length, DUNGEON_BY_ID[this.tier].hard);
+    this.rewards = delveRewards(this.tier);
     this.controllers = this.vessels.map((v) => mindController(v.params, headRules(v.rules, v.cards || [])));
     this.experience = learn.length ? new CombatExperience(this.vessels, learn, seed) : null;
+    this.pilot = pilot ? { mx: 0, my: 0, target: -1, want: null, wantUntil: 0, at: -Infinity } : null;
     this.stats = this.vessels.map(() => emptyStats());
     this.marks = this.vessels.map(() => null);
     this.acts = this.vessels.map(() => ({}));
@@ -266,19 +280,32 @@ export class Dungeon {
     this.freeze = 0;
     this.acc = 0;
     this.totalTime = 0;
+    this.fightTime = 0;
+    this.risks = 0; // riskier rooms cleared
     this.xp = 0;
     this.vesselState = this.vessels.map(() => ({ hp: MAX_HP }));
+    this.choice = null; // the doors on offer: { doors, votes, pick }
     this.enterRoom(0, []);
   }
 
   get room() { return this.plan.rooms[this.roomIndex]; }
+  // A run saved before dungeons could borrow a hardness has none in its plan.
+  get tier() { return this.plan.tier || this.D.id; }
   get isBoss() { return this.room.kind === 'boss'; }
   get roomCount() { return this.plan.rooms.length; }
+  // Whether this room ends in two doors. The way to the boss is a single one.
+  get forks() { return this.roomIndex + 2 < this.roomCount; }
 
-  // Builds the world for room i. Vessels keep their health between rooms.
-  enterRoom(i, out) {
+  // Builds the world for room i, entered by the door that was picked. Vessels
+  // keep their health between rooms.
+  enterRoom(i, out, picked = null) {
     this.experience?.endStretch(true);
     this.roomIndex = i;
+    this.picked = picked;
+    const door = this.door = picked && openDoor(this.seed, i, picked);
+    this.choice = null;
+    if (door) this.plan.rooms[i] = throughDoor(this.plan.rooms[i], door, this.seed);
+    const behind = DOORS[door] || {};
     const R = this.room;
     const boss = R.kind === 'boss';
     // The party rests at the last door, so a boss is never met half dead.
@@ -318,7 +345,8 @@ export class Dungeon {
     initDungeonWorld(w, {
       ...this.scale,
       bossHp: this.scale.bossHp * (this.D.ease?.[R.boss] ?? 1),
-      dmg: this.scale.dmg * (E.damage ?? 1),
+      hp: this.scale.hp * (behind.hp ?? 1),
+      dmg: this.scale.dmg * (E.damage ?? 1) * (behind.dmg ?? 1),
       pace: this.scale.pace * (E.pace ?? 1),
     });
     this.baseDmg = w.scale.dmg;
@@ -339,7 +367,7 @@ export class Dungeon {
       const extra = P.bonusHealth ?? 0;
       f.maxHp = MAX_HP + extra;
       const carried = prev.hp > 0 ? prev.hp : Math.round(MAX_HP * (P.reviveShare ?? DELVE.reviveShare));
-      f.hp = Math.min(f.maxHp, carried + extra + (P.entryHeal ?? 0));
+      f.hp = Math.min(f.maxHp, carried + extra + (P.entryHeal ?? 0) + (behind.heal ?? 0));
       if (P.fullSpirit) f.spirit = SPIRIT_MAX;
       f.cmd = prev.cmd ?? -1;
     });
@@ -355,6 +383,7 @@ export class Dungeon {
     out.push({ type: 'room', index: i, boss });
   }
 
+  get chooseLeft() { return this.phase === 'choose' ? Math.max(0, DELVE.choose - this.phaseT) : 0; }
   get timeLeft() { return Math.max(0, this.darkAt - this.roomTime); }
 
   // Monsters of wave w come out of summoning circles.
@@ -365,6 +394,7 @@ export class Dungeon {
     const extra = world.delveEnemy.extraEnemy;
     if (R.kind === 'boss') {
       this.boss = spawnMonster(world, R.boss, 0, -R.hh * 0.32, 1.4);
+      if (this.pilot) this.boss.mon.pilot = this.pilot;
       if (extra) spawnMonster(world, this.D.enemies[0], R.hw * 0.3, -R.hh * 0.2, 1.4);
       out.push({ type: 'bossIntro', who: this.boss.side, boss: R.boss });
       return;
@@ -407,6 +437,21 @@ export class Dungeon {
     return changed;
   }
 
+  // What the player who is the boss is pressing: a direction to walk, the
+  // vessel to aim at, and an attack to use as soon as the boss is ready.
+  steerBoss({ mx, my, target, attack }) {
+    const p = this.pilot;
+    if (!p) return;
+    const x = Number(mx) || 0, y = Number(my) || 0, d = Math.max(1, Math.hypot(x, y));
+    p.mx = Number.isFinite(d) ? x / d : 0;
+    p.my = Number.isFinite(d) ? y / d : 0;
+    if (Number.isInteger(target) && this.vessels[target]) p.target = target;
+    p.at = this.world.time;
+    if (typeof attack !== 'string') return;
+    p.want = attack;
+    p.wantUntil = this.world.time + 1.2;
+  }
+
   placeMark(side) {
     const m = this.marks[side];
     const f = this.world.fighters[side];
@@ -436,10 +481,11 @@ export class Dungeon {
     }
     if (this.phase === 'fight') {
       this.roomTime += DT;
+      this.fightTime += DT;
       w.delveCombatTime = this.roomTime;
       if (w.delveEnemy.lateDamage && this.roomTime >= 25) w.scale.dmg = this.baseDmg * w.delveEnemy.lateDamage;
     }
-    const fighting = this.phase === 'fight' || this.phase === 'clear';
+    const fighting = this.phase === 'fight' || this.phase === 'clear' || this.phase === 'choose';
     if (fighting && w.tick % DECIDE_EVERY === 0) {
       for (let i = 0; i < n; i++) {
         this.placeMark(i);
@@ -481,15 +527,49 @@ export class Dungeon {
         break;
       }
       case 'clear':
-        if (this.phaseT >= DELVE.clear) { this.phase = 'travel'; this.phaseT = 0; out.push({ type: 'travel' }); }
+        if (this.phaseT < (this.forks ? DELVE.cheer : DELVE.clear)) break;
+        if (this.forks) this.offerDoors(out);
+        else this.setOff(out);
+        break;
+      case 'choose':
+        if (this.phaseT >= DELVE.choose) this.settleDoor(out);
         break;
       case 'travel':
         if (this.phaseT >= DELVE.travel) {
           this.saveVessels();
-          this.enterRoom(this.roomIndex + 1, out);
+          this.enterRoom(this.roomIndex + 1, out, this.choice?.doors[this.choice.pick]);
         }
         break;
     }
+  }
+
+  setOff(out) {
+    this.phase = 'travel';
+    this.phaseT = 0;
+    out.push({ type: 'travel' });
+  }
+
+  offerDoors(out) {
+    const hurt = this.world.fighters.some((f) => !f.mon && (f.st === 'dead' || f.hp < MAX_HP));
+    this.choice = { doors: rollDoors(this.seed, this.roomIndex + 1, hurt), votes: this.vessels.map(() => null), pick: null };
+    this.phase = 'choose';
+    this.phaseT = 0;
+    out.push({ type: 'doors' });
+  }
+
+  // A player's vote for the left (0) or right (1) door. The party sets off
+  // once every player has voted. Bots follow along.
+  voteDoor(side, k) {
+    if (this.phase !== 'choose' || (k !== 0 && k !== 1) || !this.vessels[side] || this.vessels[side].bot) return false;
+    const { votes } = this.choice;
+    votes[side] = k;
+    if (this.vessels.every((v, i) => v.bot || votes[i] !== null)) this.phaseT = DELVE.choose;
+    return true;
+  }
+
+  settleDoor(out) {
+    this.choice.pick = countVotes(this.choice.doors, this.choice.votes);
+    this.setOff(out);
   }
 
   startDark(out) {
@@ -504,10 +584,9 @@ export class Dungeon {
   // Before minds take over, vessels walk in through the south door.
   walkIn(i) {
     const f = this.world.fighters[i];
-    if (this.phase === 'clear') return {};
     if (this.phase === 'travel') {
-      const R = this.room;
-      return { aimAt: -Math.PI / 2, mx: (0 - f.x) / 200, my: -1 + 0 * R.hh };
+      const x = this.choice ? DOOR_X[this.choice.pick] : 0;
+      return { aimAt: -Math.PI / 2, mx: (x - f.x) / 200, my: -1 };
     }
     return { aimAt: -Math.PI / 2, mx: 0, my: this.phaseT < 0.7 ? -0.6 : 0 };
   }
@@ -522,6 +601,7 @@ export class Dungeon {
     this.phase = 'clear';
     this.phaseT = 0;
     this.roomsCleared += 1;
+    if (doorXp(this.picked) > 1) this.risks += 1;
     w.ring = null;
     w.borderR = 99999;
     w.delveFighting = false;
@@ -534,7 +614,7 @@ export class Dungeon {
     const heal = DELVE.clearHeal * (w.delveParty.clearHeal ?? 1) * (w.delveEnemy.clearHeal ?? 1);
     for (const f of w.fighters) if (!f.mon && f.st !== 'dead') f.hp = Math.min(f.maxHp, f.hp + heal);
     const boss = this.isBoss;
-    this.xp += boss ? this.rewards.boss + this.rewards.win : this.rewards.room * (this.roomIndex + 1);
+    this.xp += boss ? this.rewards.boss + this.rewards.win : this.rewards.room * (this.roomIndex + 1) * doorXp(this.picked);
     out.push({ type: 'clear', index: this.roomIndex, boss, time: Math.round(this.roomTime) });
     if (boss) this.finish(true, out);
   }
@@ -545,8 +625,8 @@ export class Dungeon {
     this.saveVessels();
     this.phase = 'end';
     this.result = {
-      won, dungeon: this.plan.dungeon, boss: this.plan.boss, rooms: this.roomsCleared, total: this.roomCount,
-      reachedBoss: this.isBoss, bossLeft: won || !this.boss ? null : Math.max(0, this.boss.hp / this.boss.maxHp), time: Math.round(this.totalTime), xp: this.xp, stats: this.stats,
+      won, dungeon: this.plan.dungeon, tier: this.tier, bossFight: !!this.pilot, boss: this.plan.boss, rooms: this.roomsCleared, total: this.roomCount,
+      reachedBoss: this.isBoss, bossLeft: won || !this.boss ? null : Math.max(0, this.boss.hp / this.boss.maxHp), time: Math.round(this.totalTime), fightTime: Math.round(this.fightTime), risks: this.risks, xp: this.xp, stats: this.stats,
     };
     out.push({ type: 'end', ...this.result });
   }
@@ -575,12 +655,14 @@ export class Dungeon {
 
   layout() {
     const R = this.room;
-    return { i: this.roomIndex, n: this.roomCount, kind: R.kind, hw: R.hw, hh: R.hh, limit: this.darkAt, boss: R.boss || null, modifiers: this.modifiers, traps: this.roomTraps, props: R.props.map((p) => ({ ...p })) };
+    return { i: this.roomIndex, n: this.roomCount, kind: R.kind, hw: R.hw, hh: R.hh, limit: this.darkAt, boss: R.boss || null, forks: this.forks, door: this.door, picked: this.picked, modifiers: this.modifiers, traps: this.roomTraps, props: R.props.map((p) => ({ ...p })) };
   }
 
   snapshot(withLayout = false) {
     return {
       ...packDungeonWorld(this.world), ph: this.phase, ri: this.roomIndex, tl: r1(this.timeLeft),
+      ...(this.pilot && this.boss && { cd: this.boss.mon.def.attacks.map((a) => r1(Math.max(0, this.boss.mon.cd[a.id] || 0))) }),
+      ...(this.choice && { ch: { ...this.choice, left: r1(this.chooseLeft) } }),
       ...(withLayout && { L: this.layout() }),
     };
   }
@@ -636,6 +718,8 @@ export function dungeonView(snap, vessels, layout, view) {
   view.time = snap.wt;
   view.phase = snap.ph;
   view.timeLeft = snap.tl;
+  view.choice = snap.ch || null;
+  view.bossCd = snap.cd || null;
   view.borderR = snap.br;
   snap.f.forEach((a, i) => {
     let f = view.fighters[i];

@@ -184,6 +184,8 @@
             <div class="look-row"><span>Ears</span><div class="options" id="opt-ears"></div></div>
             <div class="look-row"><span>Eyes</span><div class="options" id="opt-eyes"></div></div>
             <div class="look-row"><span>Mark</span><div class="options" id="opt-mark"></div></div>
+            <div class="look-row"><span>Boss hats</span><div class="options" id="opt-hat"></div></div>
+            <p class="fine" id="hat-help"></p>
             <div class="look-row"><span>Fur and wool</span><div class="swatches" id="opt-wool"></div></div>
             <div class="look-row"><span>Cloak dye</span><div class="swatches" id="opt-cloak"></div></div>
             <button class="btn btn-quiet" id="look-random" type="button">Roll a random look</button>
@@ -535,6 +537,11 @@
             <div class="panel-head"><h3 id="dv-party-title">Party</h3><span class="party-code" id="dv-code"></span></div>
             <div class="party-slots" id="dv-seats"></div>
             <div class="row party-actions" id="dv-party-actions"></div>
+            <div class="dv-be-boss" id="dv-be-boss" role="group" aria-labelledby="dv-be-boss-title" hidden>
+              <h4 id="dv-be-boss-title">Be the boss</h4>
+              <p class="fine" id="dv-be-boss-line"></p>
+              <div class="seg" id="dv-be-boss-pick"></div>
+            </div>
             <div class="squad-draft" id="dv-bots">
               <p class="fine squad-hint" id="dv-bots-hint">Bring up to two of your trained bots.</p>
               <div class="squad-pool" id="dv-bots-pool" role="group" aria-label="Your bots to bring"></div>
@@ -543,6 +550,16 @@
         </div>
         <section class="lobby-panel lobby-right frame" aria-labelledby="dv-doors-title">
           <div class="lobby-page">
+            <section class="dv-daily" id="dv-daily" aria-labelledby="dv-daily-title" hidden>
+              <div class="panel-head"><h3 id="dv-daily-title">Daily delve</h3><span id="dv-daily-ends"></span></div>
+              <p id="dv-daily-line"></p>
+              <p class="fine" id="dv-daily-best"></p>
+              <button class="btn btn-primary" id="dv-daily-go" type="button"></button>
+              <details class="dungeon-details" id="dv-daily-scores">
+                <summary>Today's scores</summary>
+                <ol class="ladder-list" id="dv-daily-board"></ol>
+              </details>
+            </section>
             <div class="panel-head"><h3 id="dv-doors-title">Choose a dungeon</h3></div>
             <div class="lobby-cards" id="dv-doors" role="radiogroup" aria-label="Dungeon"></div>
             <details class="dungeon-details">
@@ -568,6 +585,12 @@
         <section class="dv-modifiers" id="dv-modifiers" aria-label="Room modifiers" aria-live="polite" hidden>
           <h2 id="dv-mod-room"></h2>
           <div class="dv-mod-cards" id="dv-mod-cards"></div>
+        </section>
+        <section class="dv-choose" id="dv-choose" aria-labelledby="dv-choose-title" hidden>
+          <h2 id="dv-choose-title">Pick a door</h2>
+          <div class="dv-choose-doors" id="dv-choose-doors"></div>
+          <p class="dv-choose-left"><i id="dv-choose-bar"></i></p>
+          <p class="dv-choose-note" id="dv-choose-note" role="status"></p>
         </section>
         <div class="callout" id="dv-callout" aria-live="polite"></div>
         <div class="title-card" id="dv-title" hidden></div>

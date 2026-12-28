@@ -9,7 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { ARENAS, MAX_HP } from '../public/js/sim/constants.js';
 import {
-  ALL_QUESTS_XP, DAILY_TRIES, QUESTS, SEASON_FIGHTS, dailyFor, dailyScore, dayKey, feedFlame, flameOn, flameXp,
+  ALL_QUESTS_XP, DAILY_TRIES, DELVE_TRIES, dailyDelveFor, delveScore, QUESTS, SEASON_FIGHTS, dailyFor, dailyScore, dayKey, feedFlame, flameOn, flameXp,
   nextDay, questsFor, seasonById, seasonOf, softReset, titleOf, titlesOf,
 } from '../public/js/sim/today.js';
 import { replayId, shownVessel } from './replays.js';
@@ -37,6 +37,7 @@ export function createJournal({ ladder, hall, store, replays, send, saveLadder, 
     const day = dayKey();
     if (j.quests?.day !== day) j.quests = { day, counts: {}, done: [] };
     if (j.daily?.day !== day) j.daily = { day, tries: 0, best: null };
+    if (j.delve?.day !== day) j.delve = { day, tries: 0, best: null };
     return j;
   }
 
@@ -126,6 +127,41 @@ export function createJournal({ ladder, hall, store, replays, send, saveLadder, 
     j.daily.tries += 1;
     saveLadder(p.id);
     return daily();
+  }
+
+  // ---------------------------------------------------------------- daily delve
+
+  function delveBoard(day = dayKey()) {
+    return Object.values(ladder)
+      .filter((p) => p.journal?.delve?.day === day && p.journal.delve.best !== null)
+      .sort((a, b) => b.journal.delve.best - a.journal.delve.best || a.journal.delve.at - b.journal.delve.at);
+  }
+
+  function delveView(p) {
+    const d = dailyDelveFor(dayKey()), mine = of(p).delve, board = delveBoard();
+    return {
+      number: d.number, dungeon: d.dungeon, tier: d.tier, ends: nextDay(d.day),
+      tries: mine.tries, max: DELVE_TRIES, best: mine.best, won: !!mine.won, rank: board.indexOf(p) + 1 || null, players: board.length,
+      top: board.slice(0, 10).map((o, i) => ({ rank: i + 1, name: profileName(o), look: o.look, best: o.journal.delve.best, won: !!o.journal.delve.won, me: o === p })),
+    };
+  }
+
+  function startDelve(p) {
+    const mine = of(p).delve;
+    if (mine.tries >= DELVE_TRIES) return null;
+    mine.tries += 1;
+    saveLadder(p.id);
+    return dailyDelveFor(mine.day);
+  }
+
+  // Returns the run's score. One that began before midnight is too late for the board.
+  function finishDelve(p, day, result) {
+    const mine = of(p).delve, score = delveScore(result);
+    if (mine.day === day && (mine.best === null || score > mine.best)) {
+      Object.assign(mine, { best: score, won: result.won, at: Date.now() });
+      saveLadder(p.id);
+    }
+    return score;
   }
 
   // ---------------------------------------------------------------- fights
@@ -432,5 +468,5 @@ export function createJournal({ ladder, hall, store, replays, send, saveLadder, 
     return false;
   }
 
-  return { of, count, played, finished, startDaily, hello, left, takeRevenge, onMessage, sendToday, rollSeasons, serveLink, titleFor: (p, bot) => titleOf(bot, p?.journal?.crowns) };
+  return { of, count, played, finished, startDaily, delveView, startDelve, finishDelve, hello, left, takeRevenge, onMessage, sendToday, rollSeasons, serveLink, titleFor: (p, bot) => titleOf(bot, p?.journal?.crowns) };
 }

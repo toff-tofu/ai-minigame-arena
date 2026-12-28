@@ -5,6 +5,7 @@ import { dyeSeason } from '../sim/today.js';
 import { WEAPONS, SPELLS, CLOAKS, LOOK, MAX_HP, KIND_NAMES, UNLOCKS, MAX_LEVEL, levelXp, randomLook, unlockLevel } from '../sim/constants.js';
 import { HORN_NAMES, unlockName } from './names.js';
 import { drawVessel, idlePose, drawWeaponIcon, drawSpellIcon, portrait, INK, BONE, CANDLE, WISP, BLOOD, TILT, alpha } from '../render/art.js';
+import { DUNGEON_BY_ID, ALL } from '../sim/bestiary.js';
 import { $, $$, el, tarotButton, heartsHTML, toast, fmt } from './widgets.js';
 import { play } from '../audio.js';
 import { MAX_VESSELS } from '../store.js';
@@ -177,7 +178,7 @@ export class DraftScreen {
       const host = $(`#opt-${key}`);
       host.innerHTML = '';
       const buttons = LOOK[key].map((v) => {
-        const look = { ...s.vessel.look, [key]: v };
+        const look = { ...s.vessel.look, hat: 'none', [key]: v };
         const open = this.app.unlocked(key, v);
         const label = `${LOOK_LABEL[v] || v}${open ? '' : `, unlocks at level ${unlockLevel(key, v)}`}`;
         const wide = key === 'horns' || key === 'kind';
@@ -194,6 +195,7 @@ export class DraftScreen {
       });
       host.append(...buttons);
     }
+    this.buildHats();
     for (const key of ['wool', 'cloak']) {
       const host = $(`#opt-${key}`);
       host.innerHTML = '';
@@ -215,6 +217,30 @@ export class DraftScreen {
     }
     // Cloak cards show the vessel wearing them, so redraw with the new look.
     this.cloakButtons?.forEach((b) => b.redraw());
+  }
+
+  // Hats come from beating bosses in Delve, never from levels.
+  buildHats() {
+    const { look, loadout } = this.s.vessel;
+    const host = $('#opt-hat');
+    host.replaceChildren(...LOOK.hat.map((id) => {
+      const boss = ALL[id];
+      const open = this.app.unlocked('hat', id);
+      const how = boss && `Beat ${boss.name.replace(/^The /, 'the ')} in ${DUNGEON_BY_ID[boss.biome].name.replace(/^The /, 'the ')} to earn this hat.`;
+      const label = !boss ? 'No hat' : open ? boss.name : how;
+      const b = el('button', { type: 'button', role: 'radio', class: open ? '' : 'locked', 'aria-checked': String((look.hat || 'none') === id), title: label, 'aria-label': label },
+        portrait({ ...look, hat: id }, loadout, 44, 44, { scale: 0.72, feet: -20, weapon: false }));
+      b.addEventListener('click', () => {
+        if (!open) { toast(how); return; }
+        look.hat = id;
+        play('pick');
+        this.buildLook();
+        this.changed();
+      });
+      return b;
+    }));
+    const owned = LOOK.hat.filter((id) => ALL[id] && this.app.unlocked('hat', id)).length;
+    $('#hat-help').textContent = `${owned} of ${LOOK.hat.length - 1} earned. Beat a boss in Delve to wear a tiny one on your head.`;
   }
 
   notes() {

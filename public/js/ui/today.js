@@ -13,7 +13,7 @@ const signed = (n) => `${n >= 0 ? '+' : '−'}${Math.abs(n)}`;
 const button = (text, onclick, cls = 'btn btn-quiet') => el('button', { type: 'button', class: cls, text, onclick });
 const FLAME = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c1 4 6 6.5 6 12a6 6 0 0 1-12 0c0-3 1.6-4.4 2.6-6.4.9 1 1.3 2 1.4 3C11.600 8.600 12.400 5.500 12 2z" fill="currentColor"/></svg>';
 
-function until(at) {
+export function until(at) {
   const m = Math.max(0, Math.ceil((at - Date.now()) / 60_000));
   if (m >= 2880) return `${Math.floor(m / 1440)} days`;
   return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;

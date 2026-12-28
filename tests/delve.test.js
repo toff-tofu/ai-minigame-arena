@@ -13,11 +13,13 @@ import { applyDamage, createWorld, step } from '../public/js/sim/sim.js';
 import { DELVE, delveRewards, runXp, Dungeon, planRun, dungeonView, packDungeonWorld, MAX_PARTY } from '../public/js/sim/dungeon.js';
 import { dropHeart, initDungeonWorld, spawnMonster } from '../public/js/sim/monsters.js';
 import { spellCostOf } from '../public/js/sim/cloaks.js';
-import { MAX_HP } from '../public/js/sim/constants.js';
+import { HATS, MAX_HP } from '../public/js/sim/constants.js';
+import { DOORS, countVotes, rollDoors, throughDoor } from '../public/js/sim/delve-doors.js';
 import { PARTY_MODIFIERS, ENEMY_MODIFIERS, rollDelveModifiers } from '../public/js/sim/delve-modifiers.js';
 import { DELVE_GLYPHS } from '../public/js/render/delve-glyphs.js';
 import { DUNGEONS, MONSTERS, BOSSES, MONSTER_IDS, BOSS_IDS, ALL } from '../public/js/sim/bestiary.js';
-import { beatDungeon, deepestOpen, dungeonOpen, readDelveProgress } from '../public/js/sim/delve-unlocks.js';
+import { beatDungeon, deepestOpen, dungeonOpen, earnHat, readDelveProgress } from '../public/js/sim/delve-unlocks.js';
+import { dailyDelveFor, delveScore } from '../public/js/sim/today.js';
 import { createDelve } from '../server/delve.js';
 
 const rivals = (() => {
@@ -246,12 +248,76 @@ test('dungeons open one at a time, and older saves keep the one they were playin
   assert.equal(readDelveProgress({ open: 99, beaten: ['nowhere'] }).open, 4);
 });
 
+test('every boss has a hat, earned once with the first win over it', () => {
+  assert.deepEqual(HATS, ['none', ...BOSS_IDS]);
+  const progress = {};
+  assert.equal(earnHat(progress, 'bishop'), 'bishop');
+  assert.equal(earnHat(progress, 'bishop'), null);
+  assert.deepEqual(progress.hats, ['bishop']);
+});
+
 test('a boss pays in full once per dungeon, then a quarter, and rooms always pay', () => {
   const { boss, win } = delveRewards('crypt');
   const won = { won: true, dungeon: 'crypt', xp: 1000 + boss + win };
   assert.equal(runXp(won, false), won.xp);
   assert.ok(Math.abs(runXp(won, true) - (1000 + (boss + win) / 4)) <= 1);
   assert.equal(runXp({ won: false, dungeon: 'crypt', xp: 700 }, true), 700);
+});
+
+// Clears the room at once and waits for the doors.
+function clearToDoors(d) {
+  d.roomClear([]);
+  while (d.phase === 'clear') d.tick([]);
+}
+
+test('each cleared room offers one safer and one riskier door, except on the way to the boss', () => {
+  const d = new Dungeon({ vessels: rivals.slice(0, 1), dungeon: 'grove', seed: 5, rooms: 3 });
+  const { room } = d.rewards;
+  const risky = () => d.choice.doors.findIndex((id) => DOORS[id].risky);
+  clearToDoors(d);
+  assert.equal(d.phase, 'choose');
+  assert.equal(d.choice.doors.filter((id) => DOORS[id].risky).length, 1);
+  assert.ok(!d.voteDoor(0, 2) && !d.voteDoor(5, 0), 'only real doors and real players count');
+  const view = dungeonView(JSON.parse(JSON.stringify(d.snapshot(true))), d.vessels, d.layout(), null);
+  assert.deepEqual(view.choice.doors, d.choice.doors);
+  assert.ok(d.voteDoor(0, risky()));
+  while (d.roomIndex === 0) d.tick([]);
+  const before = d.xp;
+  clearToDoors(d);
+  assert.equal(d.xp - before, room * 2 * 2, 'the riskier door pays double');
+  // Nobody votes, so the party takes the safer door.
+  for (let t = 0; t < DELVE.choose * 60 + 120 && d.roomIndex === 1; t++) d.tick([]);
+  assert.equal(d.roomIndex, 2);
+  assert.ok(!DOORS[d.picked].risky);
+  assert.equal(d.forks, false);
+  d.roomClear([]);
+  while (d.roomIndex === 2) { d.tick([]); assert.notEqual(d.phase, 'choose'); }
+  assert.ok(d.isBoss);
+});
+
+test('doors change the room behind them, and a party goes with the most votes', () => {
+  const doors = ['savage', 'quiet'];
+  assert.equal(countVotes(doors, [0, 0, 1]), 0);
+  assert.equal(countVotes(doors, [0, 1, null]), 1, 'a tie is safe');
+  assert.equal(countVotes(doors, [null, null]), 1);
+  const plan = planRun('grove', 5, 3).rooms[4];
+  const size = (room) => room.waves.flat().length;
+  assert.ok(size(throughDoor(plan, 'crowded', 5)) > size(plan));
+  assert.ok(size(throughDoor(plan, 'quiet', 5)) < size(plan));
+  assert.equal(throughDoor(plan, 'savage', 5), plan);
+  const seen = new Set();
+  for (let seed = 1; seed < 300; seed++) for (const id of rollDoors(seed, 3)) seen.add(id);
+  assert.deepEqual([...seen].toSorted(), Object.keys(DOORS).toSorted(), 'every door can come up');
+  for (let seed = 1; seed < 300; seed++) assert.ok(!rollDoors(seed, 3, false).includes('hearth'), 'a hearth needs a wound');
+
+  const d = new Dungeon({ vessels: [...rivals.slice(0, 2), { ...rivals[2], bot: true }], dungeon: 'grove', seed: 5 });
+  clearToDoors(d);
+  assert.ok(!d.voteDoor(2, 0), 'bots follow along');
+  d.voteDoor(0, 0); d.tick([]);
+  assert.equal(d.phase, 'choose', 'it waits for the second player');
+  d.voteDoor(1, 0); d.tick([]);
+  assert.equal(d.phase, 'travel');
+  assert.equal(d.choice.pick, 0);
 });
 
 test('a snapshot rebuilds the room for a client', () => {
@@ -381,18 +447,85 @@ function matchmaking(t) {
   let now = 0;
   t.mock.method(performance, 'now', () => now);
   t.mock.timers.enable({ apis: ['setInterval'] });
-  const delve = createDelve({ send: (c, m) => c.messages.push(m), cleanVessel: (v) => v });
+  const delve = createDelve({ send: (c, m) => c.messages.push(m), cleanVessel: (v) => v, makeCode: () => 'ABCD' });
   const player = (name, id = name) => ({
     ws: { open: true, send() {} }, profile: { id }, vessel: { ...rivals[0], name, study: null }, messages: [],
   });
   return {
-    player,
+    player, delve,
     search: (c, dungeon, bots = 0) => delve.onMessage(c, { t: 'dqJoin', dungeon, bots: rivals.slice(0, bots) }),
     cancel: (c) => delve.onMessage(c, { t: 'dqCancel' }),
     disconnect: (c) => { c.ws.open = false; delve.onClose(c); },
     at: (ms) => { now = ms; t.mock.timers.tick(17); },
   };
 }
+
+test('a player can be the boss of an invite circle', (t) => {
+  const { player, at, delve } = matchmaking(t);
+  const [ash, briar] = ['Ash', 'Briar'].map((name) => player(name));
+  delve.onMessage(ash, { t: 'dpCreate', dungeon: 'grove' });
+  const last = (c, type) => c.messages.findLast((m) => m.t === type);
+  const { code } = last(ash, 'dparty');
+  delve.onMessage(ash, { t: 'dpBoss', boss: 'sporemother' });
+  assert.equal(last(ash, 'dparty').members[0].boss, undefined, 'the boss needs someone to fight');
+  delve.onMessage(briar, { t: 'dpJoin', code });
+  delve.onMessage(briar, { t: 'dpBots', bots: [rivals[1]] });
+  delve.onMessage(briar, { t: 'dpBoss', boss: 'bishop' });
+  assert.ok(last(ash, 'dparty').members.every((m) => !m.boss), 'only a boss of this dungeon');
+  delve.onMessage(briar, { t: 'dpBoss', boss: 'bramblehorn' });
+  delve.onMessage(ash, { t: 'dpBoss', boss: 'sporemother' });
+  const { members, revision } = last(ash, 'dparty');
+  assert.deepEqual(members.map((m) => m.boss), [undefined, 'bramblehorn'], 'one boss, who brings no bots');
+  for (const c of [ash, briar]) delve.onMessage(c, { t: 'dpReady', ready: true, revision });
+  const start = last(ash, 'dstart'), boss = last(briar, 'dstart');
+  assert.equal(start.vessels.length, 1);
+  assert.equal(start.snap.L.kind, 'boss');
+  assert.equal(start.snap.L.boss, 'bramblehorn');
+  assert.ok(boss.asBoss && boss.side === -1 && !start.asBoss);
+  at(20);
+  delve.onClose(briar);
+  assert.equal(last(ash, 'dparty').members.length, 1);
+});
+
+test('a boss goes where its player says, waits for its cooldowns, and fights alone when left', () => {
+  const d = new Dungeon({ vessels: rivals.slice(0, 2), dungeon: 'grove', seed: 5, rooms: 0, boss: 'sporemother', pilot: true });
+  assert.equal(d.roomCount, 1);
+  const go = (seconds, input, seen = []) => {
+    for (let t = 0; t < seconds * 60 && !d.result; t++) { if (input) d.steerBoss(input); const out = []; d.tick(out); seen.push(...out); }
+    return seen.filter((e) => e.type === 'windup' && e.boss).map((e) => e.id);
+  };
+  while (d.phase !== 'fight') d.tick([]);
+  for (const f of d.world.fighters) f.hp = f.maxHp = 1e6;
+  const x = d.boss.x;
+  assert.deepEqual(go(3, { mx: 1, my: 0, target: 1 }), [], 'it only walks');
+  assert.ok(d.boss.x > x + 60);
+  assert.equal(d.boss.mon.target, 1);
+  assert.deepEqual(go(3, { mx: 0, my: 0, target: 0, attack: 'drizzle' }), ['drizzle'], 'once, until the cooldown ends');
+  assert.deepEqual(go(1, { mx: 0, my: 0, attack: 'whorl' }), [], 'not an attack of this phase');
+  d.steerBoss({ mx: 'x', my: NaN, target: 99, attack: {} });
+  d.steerBoss({ mx: Infinity, my: 1e308, target: -1 });
+  assert.ok(Number.isFinite(d.pilot.mx) && Number.isFinite(d.pilot.my));
+  assert.ok(go(15, null).length >= 2, 'left alone, it fights by itself');
+  assert.ok(Array.isArray(d.snapshot().cd));
+  d.finish(false, []);
+  assert.ok(d.result.bossFight);
+  assert.equal(runXp(d.result, false, true), DELVE.bossFightWin);
+  assert.equal(runXp(d.result, false), DELVE.bossFightLose);
+});
+
+test('the daily delve is the same for everyone, as hard as the Ossuary, and scores riskier rooms double', () => {
+  const day = dailyDelveFor('2027-01-03');
+  assert.deepEqual(day, dailyDelveFor('2027-01-03'));
+  assert.notEqual(day.seed, dailyDelveFor('2027-01-04').seed);
+  assert.equal(new Set([3, 4, 5, 6, 7].map((n) => dailyDelveFor(`2027-01-0${n}`).dungeon)).size, 5);
+  const D = DUNGEONS.find((x) => x.id !== 'crypt');
+  const d = new Dungeon({ vessels: rivals.slice(0, 1), dungeon: D.id, seed: 9, tier: day.tier });
+  assert.deepEqual(d.rewards, delveRewards('crypt'));
+  assert.deepEqual(d.scale, new Dungeon({ vessels: rivals.slice(0, 1), dungeon: 'crypt', seed: 9 }).scale);
+  assert.equal(delveScore({ won: false, rooms: 4, risks: 1, reachedBoss: false }), 500);
+  assert.equal(delveScore({ won: false, rooms: 8, risks: 0, reachedBoss: true, bossLeft: 0.25 }), 1550);
+  assert.equal(delveScore({ won: true, rooms: 9, risks: 8, reachedBoss: true, fightTime: 200 }), 1600 + 2000 + 400);
+});
 
 test('Online Delve matches the same dungeon, waits ten seconds and preserves bot picks that fit', (t) => {
   const { player, search, at } = matchmaking(t);

@@ -3,6 +3,7 @@
 // Pure functions with no DOM, shared by the page and the server.
 
 import { cleanRules, MAX_HP } from './constants.js';
+import { DUNGEONS } from './bestiary.js';
 import { hashString, makeRng } from './rng.js';
 
 const DAY_MS = 24 * 3600 * 1000;
@@ -53,6 +54,28 @@ export function applyTwist(vessel, twist, foe = false) {
 export function dailyScore({ won, hp, time, dealt, foeHp }) {
   if (won) return 1000 + Math.round(Math.max(0, Math.min(1, hp / MAX_HP)) * 500) + Math.max(0, 120 - Math.round(time)) * 5;
   return Math.round(Math.max(0, Math.min(1, dealt / foeHp)) * 600);
+}
+
+// ---------------------------------------------------------------- daily delve
+
+export const DELVE_TRIES = 3;
+// Whatever the day's dungeon, it is as hard and pays as much as this one, so
+// the board is fair to everyone and nobody needs to have opened it.
+export const DAILY_DELVE_TIER = 'crypt';
+
+// The same dungeon, rooms, doors and boss for everyone on a given day.
+export function dailyDelveFor(day) {
+  const n = dayNumber(day) - dayNumber('2026-12-28');
+  const D = DUNGEONS[((n % DUNGEONS.length) + DUNGEONS.length) % DUNGEONS.length];
+  return { day, number: n + 1, dungeon: D.id, tier: DAILY_DELVE_TIER, seed: hashString(`daily delve ${day}`) % 2 ** 31 };
+}
+
+// Every cleared room scores, a riskier one twice. Then the boss: the share of
+// its health taken off, or a win with a bonus for speed.
+export function delveScore({ won, rooms, risks = 0, reachedBoss, bossLeft, fightTime }) {
+  const cleared = 100 * (rooms - (won ? 1 : 0) + risks);
+  if (won) return cleared + 2000 + Math.max(0, 600 - Math.round(fightTime));
+  return cleared + (reachedBoss ? Math.round(1000 * (1 - (bossLeft ?? 1))) : 0);
 }
 
 // ---------------------------------------------------------------- quests

@@ -671,12 +671,16 @@ export const spellKind = (id) => SPELLS[id]?.base || id;
 export const weaponArt = (id) => WEAPONS[id]?.base || id;
 export const cloakArt = (id) => CLOAKS[id]?.art || id;
 
+// Beating a boss in Delve earns a tiny one to wear.
+export const HATS = ['none', 'sporemother', 'bramblehorn', 'bonechoir', 'gravekeeper', 'matriarch', 'colossus', 'bishop', 'salamander', 'siltmother', 'heronwitch'];
+
 export const LOOK = {
   kind: ['lamb', 'fox', 'cat', 'hare', 'owl', 'frog', 'bat'],
   horns: ['curl', 'spike', 'antler', 'moth', 'halo', 'nub', 'none'],
   ears: ['floppy', 'perky', 'tuft'],
   eyes: ['round', 'sleepy', 'bright', 'glow'],
   mark: ['moon', 'eye', 'runes', 'spots', 'none'],
+  hat: HATS,
   wool: ['#efe4d0', '#d8bd92', '#9a8c86', '#433746', '#c7875f', '#b5c6bb', '#e08a4a', '#7a8a5c', '#5b6f8c', '#2a2430'],
   cloak: ['#a8243a', '#3d5c8c', '#4a6b39', '#6a3d7c', '#c08a2b', '#2f2934', '#1f6b6b', '#8c4a2b', '#d0c8b8', '#5a1830',
     // One for each month's season, earned on the ladder instead of by level. See today.js.
@@ -684,7 +688,7 @@ export const LOOK = {
 };
 export const KIND_NAMES = { lamb: 'Lamb', fox: 'Fox', cat: 'Cat', hare: 'Hare', owl: 'Owl', frog: 'Frog', bat: 'Bat' };
 
-export const DEFAULT_LOOK = { kind: 'lamb', horns: 'curl', ears: 'floppy', eyes: 'round', mark: 'moon', wool: LOOK.wool[0], cloak: LOOK.cloak[0] };
+export const DEFAULT_LOOK = { kind: 'lamb', horns: 'curl', ears: 'floppy', eyes: 'round', mark: 'moon', hat: 'none', wool: LOOK.wool[0], cloak: LOOK.cloak[0] };
 
 export function cleanText(s, max, fallback) {
   const t = String(s ?? '').replace(/[^\p{L}\p{N} '’\-.!?]/gu, '').trim().slice(0, max);
@@ -725,7 +729,7 @@ export function cappedXp(xp) {
 }
 export const STARTER = {
   weapon: ['sword', 'dagger'], spell: ['blast', 'dash'], cloak: ['moth', 'bell'],
-  kind: ['lamb', 'fox'], horns: ['curl', 'nub', 'none'], ears: ['floppy', 'perky', 'tuft'], eyes: ['round', 'sleepy'], mark: ['moon', 'none'],
+  kind: ['lamb', 'fox'], horns: ['curl', 'nub', 'none'], ears: ['floppy', 'perky', 'tuft'], eyes: ['round', 'sleepy'], mark: ['moon', 'none'], hat: ['none'],
   wool: LOOK.wool.slice(0, 4), cloakDye: LOOK.cloak.slice(0, 3), arena: ['grove'],
 };
 export const UNLOCKS = [

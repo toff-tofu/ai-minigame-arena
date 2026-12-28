@@ -35,3 +35,12 @@ export function beatDungeon(delve, id) {
   delve.open += 1;
   return DUNGEONS[delve.open].id;
 }
+
+// The first win over a boss earns its hat, even as a guest. Returns the boss's
+// id when the hat is new.
+export function earnHat(progress, boss) {
+  const hats = progress.hats ||= [];
+  if (hats.includes(boss)) return null;
+  hats.push(boss);
+  return boss;
+}

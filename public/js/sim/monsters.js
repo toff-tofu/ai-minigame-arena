@@ -147,11 +147,34 @@ function victims(world, team) {
   return world.fighters.filter((o) => o.st !== 'dead' && !o.hidden && !o.air && (team < 0 || o.team !== team));
 }
 
+// ---------------------------------------------------------------- a player as the boss
+
+// A player can steer a boss through `mon.pilot`: { mx, my, target, want,
+// wantUntil, at }. The boss keeps its own windups, cooldowns and pauses. When
+// the player has been still for a while, it fights on its own.
+export const PILOT_IDLE = 5;
+const PILOT_SPEED = 70; // even a rooted boss can creep along
+const piloted = (world, m) => !!m.pilot && world.time - m.pilot.at < PILOT_IDLE;
+
+function pilotAttack(world, f, m, t) {
+  const p = m.pilot;
+  if (!p.want || world.time > p.wantUntil || !t) return null;
+  const a = attacksNow(m).find((x) => x.id === p.want);
+  return a && inReach(f, a, t) && (m.cd[a.id] || 0) <= 0 ? a : null;
+}
+
+const reachOf = (f, t) => Math.hypot(t.x - f.x, t.y - f.y) - rad(t);
+export const inReach = (f, a, t) => reachOf(f, t) >= a.range[0] && reachOf(f, t) <= a.range[1];
+
 // ---------------------------------------------------------------- monster brain
 
 function pickTarget(world, f, m) {
   const vs = areaTargets(world, f);
   if (!vs.length) return null;
+  if (piloted(world, m)) {
+    const aim = vs.find((v) => v.side === m.pilot.target);
+    if (aim) { m.target = aim.side; return aim; }
+  }
   const cur = world.fighters[m.target];
   m.retarget -= DT;
   if (cur && !cur.mon && cur.st !== 'dead' && m.retarget > 0 && (!world.nearby || vs.includes(cur))) return cur;
@@ -183,6 +206,13 @@ function roamingSpeed(world, f) {
 
 function locomote(world, f, m, t) {
   const def = m.def;
+  if (piloted(world, m)) {
+    const { mx, my } = m.pilot;
+    const pace = Math.max(PILOT_SPEED, def.speed) * m.pace * roamingSpeed(world, f);
+    steer(f, mx * pace, my * pace);
+    f.moveX = mx; f.moveY = my;
+    return;
+  }
   const speed = def.speed * m.pace * roamingSpeed(world, f);
   let dvx = 0, dvy = 0;
   if (speed <= 0 || !t) {
@@ -924,7 +954,9 @@ function control(world, f) {
   locomote(world, f, m, t);
   m.think -= DT;
   if (m.think <= 0) {
-    const a = chooseAttack(world, f, m, t);
+    const steered = piloted(world, m);
+    const a = steered ? pilotAttack(world, f, m, t) : chooseAttack(world, f, m, t);
+    if (steered && a) m.pilot.want = null;
     if (a) startMove(world, f, m, a, t);
     else m.think = 0.15;
   }

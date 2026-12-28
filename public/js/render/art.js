@@ -860,6 +860,9 @@ const BODY_M = new DOMMatrix([BODY_SX, 0, 0, BODY_SY, 0, 0]);
 const HEAD_M = new DOMMatrix([HEAD_K, 0, 0, HEAD_K, 0, HEAD_TY]);
 const xf = (p, m) => { const q = new Path2D(); q.addPath(p, m); return q; };
 const B = (x, y) => [x * BODY_SX, y * BODY_SY];
+// hats.js paints the boss hats. It needs the creature art, which needs this file.
+let drawHat = null;
+export const setHatArt = (fn) => { drawHat = fn; };
 export const VESSEL_TOP = -58; // height of the head top above the feet
 
 /**
@@ -1092,6 +1095,12 @@ export function drawVessel(ctx, pose, ol = 1.6) {
     if (look.horns === 'halo') drawHalo(ctx, pose.t, flash, ol);
   });
   if (!pose.back) drawHorns();
+  if (look.hat && look.hat !== 'none' && drawHat) {
+    ctx.save();
+    ctx.translate(0, VESSEL_TOP + 5);
+    drawHat(ctx, look.hat, pose.t, flash);
+    ctx.restore();
+  }
 
   if (pose.showWeapon && pose.weaponFront) weaponDraw();
   if (pose.cast && !flash) {

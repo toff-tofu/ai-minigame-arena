@@ -2,6 +2,7 @@
 
 import { Arena } from './render/arena.js';
 import { portrait, idlePose, drawVessel, WISP } from './render/art.js';
+import './render/hats.js';
 import { initAudio } from './audio.js';
 import { Match, viewFromSnapshot } from './sim/match.js';
 import { decodeParams } from './sim/brain.js';

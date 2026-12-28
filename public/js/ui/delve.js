@@ -9,16 +9,20 @@
 
 import { MAX_HP, USUAL_CARD, XP_MULT, cardTarget } from '../sim/constants.js';
 import { createWorld } from '../sim/sim.js';
-import { Dungeon, dungeonView, dungeonCardPick, MAX_PARTY, planRun, delveRewards, runXp, DELVE } from '../sim/dungeon.js';
+import { DOOR_X, Dungeon, dungeonView, dungeonCardPick, MAX_PARTY, planRun, delveRewards, runXp, DELVE } from '../sim/dungeon.js';
 import { captureBattle, restoreBattle } from '../sim/battle-checkpoint.js';
+import { DOORS, RISK_XP, doorXp } from '../sim/delve-doors.js';
 import { MODIFIERS_BY_ID } from '../sim/delve-modifiers.js';
-import { initDungeonWorld, spawnMonster } from '../sim/monsters.js';
+import { PILOT_IDLE, initDungeonWorld, spawnMonster } from '../sim/monsters.js';
 import { DUNGEONS, DUNGEON_BY_ID, ALL } from '../sim/bestiary.js';
-import { beatDungeon, deepestOpen, dungeonBefore, dungeonOpen } from '../sim/delve-unlocks.js';
+import { beatDungeon, deepestOpen, dungeonBefore, dungeonOpen, earnHat } from '../sim/delve-unlocks.js';
 import { DungeonArena } from '../render/dungeon.js';
 import { drawDelveGlyph } from '../render/delve-glyphs.js';
 import { drawCreature, idleCreaturePose } from '../render/creatures.js';
 import { portrait, tarotCanvas, CANDLE, BONE } from '../render/art.js';
+import { BossControls } from './boss-controls.js';
+import { usesTouch } from './touch-stick.js';
+import { until } from './today.js';
 import { $, el, drawSealTicks, lobbyCard, modeAccent, partyInviteControls, partySlot, renderCommandCards, toast, fmt } from './widgets.js';
 import { CombatRoster, captureCombatContext, combatContext, restoreCombatContext, vesselForFight } from '../store.js';
 import { play } from '../audio.js';
@@ -43,6 +47,7 @@ export class DelveScreen {
     this.run = null;
     this.mode = null;
     this.combatRoster = new CombatRoster();
+    this.bossControls = new BossControls(this.arena, (m) => this.send(m));
     this.leaveDialog = $('#leave-delve');
     $('#dv-leave').addEventListener('click', () => this.askToLeave());
     this.leaveDialog.addEventListener('close', () => {
@@ -57,6 +62,7 @@ export class DelveScreen {
     window.addEventListener('keydown', (e) => this.onKey(e));
     drawSealTicks($('#dv-seal-ticks'));
     $('#dv-go').addEventListener('click', () => this.descend());
+    $('#dv-daily-go').addEventListener('click', () => this.startDaily());
     for (const b of $('#dv-mode').querySelectorAll('button')) {
       b.addEventListener('click', () => {
         if (this.party || this.search || b.dataset.mode === this.lobbyMode) return;
@@ -142,6 +148,7 @@ export class DelveScreen {
     this.arena.resize();
     if (this.run) { $('#dv-lobby').hidden = true; $('#dv-run').hidden = false; this.arena.resize(); return; }
     if (this.party) this.hello();
+    this.send({ t: 'dday' });
     this.renderLobby();
   }
 
@@ -157,7 +164,41 @@ export class DelveScreen {
     this.renderCoven();
     this.renderBots();
     this.renderDoors();
+    this.renderDaily();
     this.preview();
+  }
+
+  // ---------------------------------------------------------------- the daily delve
+
+  get dailyLeft() { return this.today ? this.today.max - this.today.tries : 0; }
+
+  renderDaily() {
+    const d = this.today;
+    $('#dv-daily').hidden = !d;
+    if (!d) return;
+    const D = DUNGEON_BY_ID[d.dungeon], left = this.dailyLeft;
+    $('#dv-daily-title').textContent = `Daily delve ${d.number}: ${D.name}`;
+    $('#dv-daily-ends').textContent = `New in ${until(d.ends)}`;
+    $('#dv-daily-line').textContent = `Everyone gets the same rooms, doors and boss today, and goes in alone. Whichever dungeon comes up, it is as hard as ${inText(DUNGEON_BY_ID[d.tier])} and anyone can play it. Riskier rooms score double.`;
+    $('#dv-daily-best').textContent = d.best === null ? 'You have no score yet today.' : this.dailyStanding();
+    const go = $('#dv-daily-go');
+    go.textContent = left ? `Enter the daily delve (${left} left)` : 'No tries left today';
+    go.disabled = !left || !!this.party || !!this.search;
+    $('#dv-daily-board').replaceChildren(...(d.top.length ? d.top.map((r) => el('li', { class: r.me ? 'me' : '' },
+      el('span', { class: 'rk', text: String(r.rank) }),
+      r.look ? portrait(r.look, { weapon: 'sword', spell: 'blast', cloak: 'moth' }, 30, 30, { scale: 0.42, feet: -4, weapon: false }) : el('span'),
+      el('span', { class: 'nm', text: r.name }), el('small', { text: r.won ? 'Won' : '' }), el('b', { text: fmt(r.best) })))
+      : [el('li', { class: 'empty', text: 'Nobody has a score yet today. Be the first.' })]));
+  }
+
+  dailyStanding() {
+    const { best, rank, players } = this.today;
+    return `Your best today is ${fmt(best)}, ranked ${rank} of ${players}.`;
+  }
+
+  startDaily() {
+    if (this.run || this.party || this.search || this.app.combatBlock('delve', true)) return;
+    this.withServer(() => { this.hello(); this.send({ t: 'ddayStart' }); play('pick'); }, () => toast('Cannot reach the server right now. The daily delve needs it.'));
   }
 
   // Who would walk in: the players on the circle and the bots they bring.
@@ -183,12 +224,14 @@ export class DelveScreen {
     for (let i = 0; i < MAX_PARTY; i++) {
       const m = seats[i];
       let status = online ? 'For a player' : 'For a friend';
-      if (m?.ready !== undefined) status = `${m.you ? 'You · ' : ''}${m.ready ? 'Ready' : 'Not ready'}`;
+      if (m?.boss) status = `${m.you ? 'You are' : 'Is'} ${ALL[m.boss].name.replace(/^The /, 'the ')} · ${m.ready ? 'Ready' : 'Not ready'}`;
+      else if (m?.ready !== undefined) status = `${m.you ? 'You · ' : ''}${m.ready ? 'Ready' : 'Not ready'}`;
       else if (m?.bot) status = m.mine ? 'Your bot' : 'Bot';
       else if (m) status = m.you ? 'You' : 'Party member';
       host.append(partySlot(m, status));
     }
     const n = seats.length;
+    const foe = seats.find((m) => m.boss);
     const D = DUNGEON_BY_ID[this.party?.dungeon || this.prefs.dungeon];
     const core = $('#dv-go');
     $('#dv-seal').dataset.state = this.search ? 'searching' : 'idle';
@@ -208,6 +251,7 @@ export class DelveScreen {
     else if (this.search?.phase === 'matched') line.textContent = `${players.length} players matched for ${D.name}. Waiting for more players to join.`;
     else if (this.search?.phase === 'searching') line.textContent = `Searching for players in ${D.name}. A solo delve starts if nobody joins in time.`;
     else if (this.search) line.textContent = 'Connecting to Delve…';
+    else if (foe && !this.party.ready) line.textContent = foe.you ? 'You fight for the dungeon. The others go straight to the boss room, and you are waiting in it.' : `${foe.owner || foe.name} is the boss. The party goes straight to the boss room.`;
     else if (this.party?.ready) line.textContent = 'Waiting for everyone to be ready. Press Ready again to unready.';
     else if (this.party) line.textContent = 'Press Ready when you’re set. The delve starts when everyone is ready.';
     else if (online) line.textContent = 'Find players in your chosen dungeon, or descend alone after 60 seconds.';
@@ -220,6 +264,25 @@ export class DelveScreen {
       onCreate: () => this.sendInvite({ t: 'dpCreate', dungeon: this.prefs.dungeon }),
       onJoin: (code) => this.sendInvite({ t: 'dpJoin', code }),
       onLeave: () => this.send({ t: 'dpLeave' }),
+    }));
+    this.renderBossPick(seats, D);
+  }
+
+  // In a circle of friends, one of them can be the boss instead.
+  renderBossPick(seats, D) {
+    const host = $('#dv-be-boss');
+    host.hidden = !this.party;
+    if (!this.party) return;
+    const foe = seats.find((m) => m.boss), alone = seats.filter((m) => !m.bot).length < 2;
+    $('#dv-be-boss-line').textContent = foe && !foe.you ? `${foe.owner || foe.name} is the boss.`
+      : alone ? 'When a friend joins, one of you can play the boss.'
+        : `Fight your friends as one of this dungeon’s bosses. It is only the boss fight: the winning side gets ${fmt(Math.round(DELVE.bossFightWin * XP_MULT))} XP and the losing side ${fmt(Math.round(DELVE.bossFightLose * XP_MULT))}. It opens no dungeons and earns no hats.`;
+    $('#dv-be-boss-pick').replaceChildren(...[null, ...D.bosses].map((id) => {
+      const on = (foe?.you ? foe.boss : null) === id;
+      const b = el('button', { type: 'button', class: on ? 'on' : '', 'aria-pressed': String(on), text: id ? ALL[id].name : 'Join the party' });
+      b.disabled = alone || (!!foe && !foe.you);
+      b.addEventListener('click', () => { this.send({ t: 'dpBoss', boss: id }); play('pick'); });
+      return b;
     }));
   }
 
@@ -257,7 +320,7 @@ export class DelveScreen {
     const D = DUNGEON_BY_ID[cur];
     const rw = delveRewards(D.id), xp = (v) => fmt(Math.round(v * XP_MULT));
     const hard = D.hard, first = DUNGEONS[0].hard;
-    $('#dv-door-line').textContent = `${D.line} Eight to ten rooms, then one of its two bosses. The party heals fully before the boss.`;
+    $('#dv-door-line').textContent = `${D.line} Eight to ten rooms, then one of its two bosses. After each room you pick between a safer door and a riskier one that pays double. The party heals fully before the boss.`;
     $('#dv-rewards').replaceChildren(
       el('dt', { text: 'XP multiplier' }), el('dd', { text: `${rw.mul}×` }),
       el('dt', { text: 'XP for each room' }), el('dd', { text: `${[1, 2, 3].map((n) => xp(rw.room * n)).join(', ')} and rising` }),
@@ -306,7 +369,7 @@ export class DelveScreen {
     if (this.ws && this.ws.readyState <= 1) return;
     clearTimeout(this.retry);
     try { this.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`); } catch { return; }
-    this.ws.onopen = () => this.hello();
+    this.ws.onopen = () => { this.hello(); this.send({ t: 'dday' }); };
     this.ws.onmessage = (e) => this.onNet(JSON.parse(e.data));
     // Render's free tier sleeps after 15 minutes without a message from a player, and a delve can play itself for longer.
     clearInterval(this.keepAwake);
@@ -354,6 +417,7 @@ export class DelveScreen {
     this.renderCoven();
     this.renderBots();
     this.renderDoors();
+    this.renderDaily();
     this.preview();
   }
 
@@ -389,13 +453,18 @@ export class DelveScreen {
 
   onNet(m) {
     switch (m.t) {
+      case 'dday':
+        this.today = m;
+        if (!this.run) this.renderDaily();
+        else if (this.resultShown && this.daily) this.paintDailyResult();
+        break;
       case 'dparty':
         this.party = m.code ? m : null;
         if (this.party) {
           this.lobbyMode = 'solo';
           this.prefs.dungeon = m.dungeon;
         }
-        if (this.app.active === 'delve' && !this.run) { this.renderCoven(); this.renderDoors(); this.preview(); }
+        if (this.app.active === 'delve' && !this.run) { this.renderCoven(); this.renderDoors(); this.renderDaily(); this.preview(); }
         break;
       case 'dqState':
         if (m.phase === 'idle') this.updateSearch(null);
@@ -456,6 +525,8 @@ export class DelveScreen {
     this.side = 0;
     this.mode = 'local';
     this.dungeonId = run.plan.dungeon;
+    this.tier = run.tier;
+    this.daily = this.asBoss = false;
     this.seed = run.seed;
     this.combatContext = context;
     this.run = run;
@@ -502,7 +573,9 @@ export class DelveScreen {
     if (m.resumed && this.mode === 'local') return;
     if (m.completed && this.result && this.onlineActivity?.id === m.activity) return;
     this.search = null;
-    if (!this.party) this.lobbyMode = 'online';
+    this.daily = !!m.daily;
+    this.asBoss = !!m.asBoss;
+    if (!this.party && !this.daily) this.lobbyMode = 'online';
     if (m.resumed) {
       if (this.onlineActivity?.id !== m.activity) this.combatContext = null;
       else if (this.mode !== 'online') this.combatContext = restoreCombatContext(this.s, this.onlineActivity.study);
@@ -512,6 +585,7 @@ export class DelveScreen {
     this.mode = 'online';
     this.side = m.side;
     this.dungeonId = m.dungeon;
+    this.tier = m.tier;
     this.seed = m.seed;
     this.lastK = m.snap.k;
     this.replayingResult = !!m.completed;
@@ -522,10 +596,16 @@ export class DelveScreen {
     this.run = { online: true, phase: m.snap.ph, roomIndex: m.snap.ri, roomCount: this.layoutNow.n };
     this.beginRunView();
     this.enterRoomView(this.view, this.layoutNow);
+    // Coming back during a boss fight, after its introduction has gone by.
+    const boss = this.view.fighters.find((f) => f.mon?.boss);
+    if (boss) this.bossIntro({ who: boss.side, boss: boss.mon.type }, false);
     this.app.checkpoint('delve');
     if (m.resumed && !location.hash) location.hash = '#delve';
     if (m.completed) return;
-    if (m.resumed && this.app.active === 'delve') {
+    if (this.asBoss) {
+      const walk = usesTouch() ? 'Drag on the room to walk, and tap an attack to use it on the nearest vessel.' : 'Walk with WASD or the arrow keys, aim with the pointer, and attack with the number keys.';
+      toast(`${walk} If you stop for ${PILOT_IDLE} seconds, the boss fights on its own.`, 9000);
+    } else if (m.resumed && this.app.active === 'delve') {
       toast('Back in the dungeon. Your vessel kept fighting while you were away.', 4000);
     } else if (this.app.active !== 'delve') toast('Your party has entered the dungeon. Open Delve to watch and call cards.', 5000);
   }
@@ -545,6 +625,8 @@ export class DelveScreen {
     this.arena.opts.mine = this.side;
     this.arena.resize();
     this.buildParty();
+    $('#dv-run').classList.toggle('as-boss', this.asBoss);
+    this.arena.opts.aimSide = -1;
     this.buildCommands();
     this.syncAutoPlay();
     this.arena.opts.cardNames = this.vessels.map((v) => (v.cards || []).map((c) => c.name));
@@ -561,6 +643,8 @@ export class DelveScreen {
     this.arena.fadeTo = 0;
     this.buildRosary();
     this.stopTargeting();
+    this.doorsShown = null;
+    $('#dv-choose').hidden = true;
     this.showModifiers(layout, this.run.phase === 'reveal');
     $('#dv-boss').hidden = true;
     this.bossSide = -1;
@@ -602,6 +686,7 @@ export class DelveScreen {
 
   onOver(m) {
     if (this.mode !== 'online' || !this.run || this.result || m.activity !== this.onlineActivity?.id) return;
+    this.score = m.score;
     this.finishRun(m.result, m.lessons, this.run.phase === 'end' && !this.replayingResult && this.app.active === 'delve' ? 1600 : 0);
     if (this.app.active !== 'delve') {
       toast(m.result.won ? `Your party cleared ${DUNGEON_BY_ID[m.result.dungeon].name}.` : `Your party fell in room ${m.result.rooms + 1}.`, 5000);
@@ -613,16 +698,21 @@ export class DelveScreen {
     this.result = result;
     if (this.leaveDialog?.open) this.leaveDialog.close('');
     this.app.refreshCombat();
-    const repeat = result.won && this.beaten(DUNGEON_BY_ID[result.dungeon]);
+    // The daily delve has its own difficulty, so a win there opens nothing and
+    // never uses up the full XP for beating the dungeon itself.
+    const { asBoss } = this, bossFight = !!result.bossFight;
+    const repeat = result.won && (this.daily || this.beaten(DUNGEON_BY_ID[result.dungeon]));
     const award = () => ({
-      learned: this.app.learnCombat(this.combatContext, lessons),
-      xp: this.app.gainXp(runXp(result, repeat), 'delve'),
-      opened: result.won ? beatDungeon(this.s.progress.delve, result.dungeon) : null,
+      learned: asBoss ? false : this.app.learnCombat(this.combatContext, lessons),
+      xp: this.app.gainXp(runXp(result, repeat, asBoss), 'delve'),
+      opened: result.won && !this.daily && !bossFight ? beatDungeon(this.s.progress.delve, result.dungeon) : null,
+      hat: result.won && !bossFight ? earnHat(this.s.progress, result.boss) : null,
     });
     const receipt = this.app.settleBattle(this.mode === 'local' ? this.battleId : this.onlineActivity.id, award);
     this.combatLearned = receipt.learned;
     this.lastXp = receipt.xp;
     this.opened = DUNGEON_BY_ID[receipt.opened] || null;
+    this.newHat = ALL[receipt.hat] ? receipt.hat : null;
     if (delay) setTimeout(() => { if (this.run === run) this.showResult(result); }, delay);
     else this.showResult(result);
     this.app.checkpoint('delve');
@@ -699,7 +789,7 @@ export class DelveScreen {
     host.hidden = true;
     if (!layout.modifiers) return;
 
-    $('#dv-mod-room').textContent = layout.kind === 'boss' ? 'Boss room' : `Room ${layout.i + 1}`;
+    $('#dv-mod-room').textContent = layout.kind === 'boss' ? 'Boss room' : `Room ${layout.i + 1}${this.doorLabel(layout)}`;
     for (const [side, label, accent] of [['party', 'Party boon', CANDLE], ['enemy', 'Enemy boon', '#ef8a99']]) {
       const modifier = MODIFIERS_BY_ID[layout.modifiers[side]];
       if (!modifier) continue;
@@ -733,6 +823,61 @@ export class DelveScreen {
     }
     host.classList.toggle('revealing', revealing);
     host.hidden = !cards.childElementCount;
+  }
+
+  // What the party walked into, such as ": Full Nest, double XP".
+  doorLabel({ door, picked }) {
+    if (!DOORS[door]) return '';
+    return `: ${DOORS[door].name}${doorXp(picked) > 1 ? ', double XP' : ''}`;
+  }
+
+  // ---------------------------------------------------------------- picking a door
+
+  get choice() { return (this.mode === 'local' ? this.run?.choice : this.view?.choice) || null; }
+
+  syncDoors(phase) {
+    const choice = this.choice;
+    const host = $('#dv-choose');
+    if (!choice) return;
+    this.arena.opts.doorIds = choice.doors;
+    this.arena.opts.doorPick = choice.pick;
+    if (phase !== 'choose' || this.result) { host.hidden = true; return; }
+    if (this.doorsShown !== this.layoutNow.i) this.showDoors(choice);
+    const left = this.mode === 'local' ? this.run.chooseLeft : choice.left;
+    $('#dv-choose-bar').style.width = `${(left / DELVE.choose) * 100}%`;
+    const mine = choice.votes[this.side];
+    for (const [k, b] of [...$('#dv-choose-doors').children].entries()) {
+      b.setAttribute('aria-pressed', String(mine === k));
+      const names = this.vessels.filter((v, i) => choice.votes[i] === k).map((v) => v.name).join(', ');
+      const votes = b.querySelector('.dv-door-votes');
+      if (votes.textContent !== names) votes.textContent = names;
+    }
+    const note = mine === null ? 'The party takes the safer door if time runs out.' : 'Waiting for the others to pick. The door with the most votes wins, and a tie goes to the safer one.';
+    if ($('#dv-choose-note').textContent !== note) $('#dv-choose-note').textContent = note;
+  }
+
+  showDoors(choice) {
+    this.doorsShown = this.layoutNow.i;
+    const room = delveRewards(this.tier).room * (this.layoutNow.i + 2);
+    $('#dv-choose-doors').replaceChildren(...choice.doors.map((id, k) => {
+      const D = DOORS[id];
+      const accent = D.risky ? '#ef8a99' : CANDLE;
+      const face = tarotCanvas(72, 90, accent, true, (ctx, size) => drawDelveGlyph(ctx, size, D.glyph, accent));
+      face.setAttribute('aria-hidden', 'true');
+      const xp = fmt(Math.round(room * doorXp(id) * XP_MULT));
+      return el('button', { type: 'button', class: `dv-door${D.risky ? ' risky' : ''}`, 'aria-pressed': 'false', onclick: () => this.pickDoor(k) },
+        face, el('span', {},
+          el('small', { text: D.risky ? 'Riskier' : 'Safer' }), el('strong', { text: D.name }),
+          el('span', { text: D.text }), el('b', { text: `${xp} XP${D.risky ? ` (${RISK_XP}×)` : ''}` }), el('em', { class: 'dv-door-votes' })));
+    }));
+    $('#dv-choose').hidden = false;
+  }
+
+  pickDoor(k) {
+    if (!this.choice || this.result) return;
+    if (this.mode === 'local') this.run.voteDoor(this.side, k);
+    else this.send({ t: 'ddoor', door: k });
+    play('pick');
   }
 
   syncModifiers(phase) {
@@ -822,10 +967,11 @@ export class DelveScreen {
     }
     const phase = this.mode === 'local' ? this.run.phase : this.view.phase;
     this.syncModifiers(phase);
+    this.syncDoors(phase);
     const left = this.mode === 'local' ? this.run.timeLeft : this.view.timeLeft;
     const t = $('#dv-timer');
     const dark = w.borderR < 5000;
-    const cleared = phase === 'clear' || phase === 'travel';
+    const cleared = phase === 'clear' || phase === 'choose' || phase === 'travel';
     const clock = $('#dv-clock');
     clock.hidden = phase === 'reveal';
     clock.classList.toggle('stopped', cleared);
@@ -838,13 +984,15 @@ export class DelveScreen {
       if (b) $('#dv-boss .bar > i').style.width = `${Math.max(0, b.hp / b.maxHp) * 100}%`;
       if (b && b.st === 'dead') $('#dv-boss').hidden = true;
     }
-    this.arena.opts.doorOpen = phase === 'clear' || phase === 'travel' || phase === 'end';
+    this.arena.opts.doorOpen = cleared || phase === 'end';
     this.paintCommands();
   }
 
   // ---------------------------------------------------------------- cards
 
   buildCommands() {
+    if (this.asBoss) { this.bossControls.start(ALL[this.layoutNow.boss]); return; }
+    this.bossControls.stop();
     renderCommandCards($('#dv-commands'), this.vessels[this.side].cards || [], (i) => this.pick(i, false));
   }
 
@@ -893,6 +1041,7 @@ export class DelveScreen {
   }
 
   paintCommands() {
+    if (this.asBoss) return;
     const cur = this.activeCard();
     for (const b of $('#dv-commands').children) {
       const on = +b.dataset.card === cur;
@@ -916,7 +1065,7 @@ export class DelveScreen {
 
   // Auto cards (yours, if on) and the house rivals' cards in a local run.
   autoTick(dt, now = performance.now()) {
-    if (!this.run || this.result) return;
+    if (!this.run || this.result || this.asBoss) return;
     if (this.manualUntil && now >= this.manualUntil) {
       this.manualUntil = 0;
       this.paintAuto();
@@ -949,14 +1098,20 @@ export class DelveScreen {
   onPointer(e) {
     if (!this.run || $('#dv-run').hidden) return;
     this.pointer = this.groundAt(e);
+    if (this.asBoss) { if (e.pointerType === 'mouse') this.bossControls.pointer = this.pointer; return; }
     if (this.targeting) {
       const c = this.vessels[this.side].cards[this.targeting.card];
       this.arena.opts.ghostMark = { ...this.pointer, side: this.side, sigil: c.sigil, name: c.name };
     }
   }
   onGroundClick(e) {
-    if (!this.run || this.result || $('#dv-run').hidden) return;
+    if (!this.run || this.result || this.asBoss || $('#dv-run').hidden) return;
     const at = this.groundAt(e);
+    if (!$('#dv-choose').hidden) {
+      const k = DOOR_X.findIndex((x) => Math.abs(at.x - x) < 80);
+      if (k >= 0 && at.y < -this.layoutNow.hh + 40) this.pickDoor(k);
+      return;
+    }
     const card = this.targeting?.card ?? this.activeCard();
     if (card < 0 || !needsSpot(this.vessels[this.side].cards[card])) return;
     this.stopTargeting();
@@ -966,6 +1121,8 @@ export class DelveScreen {
   }
   onKey(e) {
     if (this.app.active !== 'delve' || !this.run || $('#dv-run').hidden || e.target.tagName === 'INPUT') return;
+    if (this.asBoss) { if (!this.result) this.bossControls.key(e); return; }
+    if (!$('#dv-choose').hidden) { if (e.key === '1' || e.key === '2') this.pickDoor(+e.key - 1); return; }
     if (e.key === 'Escape' && this.targeting) { this.stopTargeting(); return; }
     if (e.key >= '1' && e.key <= '4') { const i = +e.key - 1; if (i < (this.vessels[this.side].cards?.length || 0)) this.pick(i, true); }
     else if (e.key === '0' || e.key === '`') this.pick(-1, true);
@@ -976,21 +1133,24 @@ export class DelveScreen {
   showResult(r) {
     if (this.resultShown || !this.run) return;
     this.resultShown = true;
-    const D = DUNGEON_BY_ID[r.dungeon];
+    const D = DUNGEON_BY_ID[r.dungeon], mul = delveRewards(r.tier || r.dungeon).mul;
     const boss = ALL[r.boss];
-    if (this.app.active === 'delve') play(r.won ? 'win' : 'lose');
-    const why = r.won
+    const won = r.won !== !!this.asBoss;
+    if (this.app.active === 'delve') play(won ? 'win' : 'lose');
+    const why = r.bossFight ? this.bossFightLine(r, boss) : r.won
       ? `The party cleared all ${r.total - 1} rooms of ${D.name} and felled ${boss.name}.`
       : r.reachedBoss ? `${boss.name} broke the party in the final room${r.bossLeft == null ? '' : ` with ${Math.max(1, Math.round(r.bossLeft * 100))}% of its health left`}.` : `The party fell in room ${r.rooms + 1} of ${r.total - 1}.`;
     const order = this.vessels.map((_, i) => i);
     const row = (label, f) => [el('span', { text: label }), ...order.map((i) => el('b', { text: String(f(r.stats[i])) }))];
     const box = el('div', { class: 'result-box frame' },
-      el('h2', { class: r.won ? 'win' : 'lose', text: r.won ? 'Cleansed' : 'Fallen' }),
+      el('h2', { class: won ? 'win' : 'lose', text: this.asBoss ? (won ? 'Unbeaten' : 'Slain') : r.won ? 'Cleansed' : 'Fallen' }),
       el('p', { class: 'why', text: why }),
-      el('p', { class: 'xp-gain', html: `<b>+${this.lastXp} XP</b>${(D.reward || 1) > 1 ? ` (${D.reward}x dungeon)` : ''}, ${r.rooms} ${r.rooms === 1 ? 'room' : 'rooms'} cleared in ${mmss(r.time)}` }),
+      el('p', { class: 'xp-gain', html: `<b>+${this.lastXp} XP</b>${r.bossFight ? `, in a fight of ${mmss(r.time)}` : `${mul > 1 ? ` (${mul}x dungeon)` : ''}, ${r.rooms} ${r.rooms === 1 ? 'room' : 'rooms'} cleared in ${mmss(r.time)}`}` }),
       this.combatLearned ? el('p', { class: 'xp-gain', text: 'Your vessel learned from this delve.' }) : null,
       this.opened ? el('p', { class: 'xp-gain', text: `${this.opened.name} is now open.` }) : null,
-      r.won && !this.unlocked(D) ? el('p', { class: 'xp-gain', text: `You came as a guest. Beat ${inText(dungeonBefore(D.id))} to open ${inText(D)} for yourself.` }) : null,
+      this.newHat ? this.hatPrize(this.newHat) : null,
+      this.daily ? el('p', { class: 'xp-gain', id: 'dv-daily-result' }) : null,
+      r.won && !this.daily && !r.bossFight && !this.unlocked(D) ? el('p', { class: 'xp-gain', text: `You came as a guest. Beat ${inText(dungeonBefore(D.id))} to open ${inText(D)} for yourself.` }) : null,
       el('div', { class: 'result-table', style: `grid-template-columns: 1fr repeat(${order.length}, auto)` },
         el('span', { class: 'h' }), ...order.map((i) => el('b', { class: `h ally${i === this.side ? ' me' : ''}`, text: this.vessels[i].name })),
         ...row('Damage dealt', (x) => Math.round(x.dealt)),
@@ -1010,26 +1170,60 @@ export class DelveScreen {
     again.addEventListener('click', () => { this.endRunView(); this.descend(); });
     const back = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Back to the circle' });
     back.addEventListener('click', () => this.endRunView());
-    if (!this.party) buttons.append(again);
+    if (this.daily) {
+      const retry = el('button', { type: 'button', class: 'btn btn-primary', id: 'dv-daily-again', text: 'Try again' });
+      retry.addEventListener('click', () => { this.endRunView(); this.startDaily(); });
+      buttons.append(retry);
+    } else if (!this.party) buttons.append(again);
     buttons.append(back);
     box.append(buttons);
     const host = $('#dv-result');
     host.innerHTML = '';
     host.append(box);
     host.hidden = false;
+    if (this.daily) this.paintDailyResult();
+  }
+
+  bossFightLine(r, boss) {
+    const left = r.bossLeft == null ? '' : ` with ${Math.max(1, Math.round(r.bossLeft * 100))}% of its health left`;
+    const you = `You were ${boss.name.replace(/^The /, 'the ')}.`;
+    if (this.asBoss) return r.won ? `The party brought you down. ${you}` : `You broke the party${left}. ${you}`;
+    return r.won ? `The party felled ${boss.name}, with a player behind it.` : `${boss.name} broke the party${left}. A player was behind it.`;
+  }
+
+  paintDailyResult() {
+    $('#dv-daily-result').textContent = `Daily delve score: ${fmt(this.score)}. ${this.today?.best == null ? '' : this.dailyStanding()}`;
+    $('#dv-daily-again').textContent = `Try again (${this.dailyLeft} left)`;
+    $('#dv-daily-again').disabled = !this.dailyLeft;
+  }
+
+  // A hat won just now, with a button to put it on right away.
+  hatPrize(id) {
+    const { look, loadout, name } = this.c.vessel;
+    const wear = el('button', { type: 'button', class: 'btn btn-quiet', text: 'Wear it' });
+    wear.addEventListener('click', () => {
+      look.hat = id;
+      wear.disabled = true;
+      wear.textContent = 'Wearing it';
+      play('pick');
+      this.app.lookChanged();
+    });
+    return el('div', { class: 'hat-prize' },
+      portrait({ ...look, hat: id }, loadout, 84, 96, { scale: 1, feet: 4, weapon: false }),
+      el('p', { text: `New boss hat: ${ALL[id].name}. ${name} can wear it, and it is in Draft under Look.` }), wear);
   }
 
   // Leaving pays nothing, so ask once there is something to lose.
   askToLeave() {
     const cleared = this.roomsCleared;
-    if (this.result || !cleared) { this.endRunView(); return; }
+    if (this.result || !cleared || this.asBoss) { this.endRunView(); return; }
     $('#leave-delve-help').textContent = `You have cleared ${cleared} ${cleared === 1 ? 'room' : 'rooms'}. If you leave now, the run ends for you and you get no XP for ${cleared === 1 ? 'it' : 'them'}.`;
     this.leaveDialog.showModal();
   }
 
   get roomsCleared() {
     const phase = this.mode === 'local' ? this.run.phase : this.view.phase;
-    return this.layoutNow.i + (phase === 'clear' || phase === 'travel' ? 1 : 0);
+    return this.layoutNow.i + (phase === 'clear' || phase === 'choose' || phase === 'travel' ? 1 : 0);
   }
 
   endRunView() {
@@ -1038,6 +1232,7 @@ export class DelveScreen {
       this.send({ t: 'dleave', activity: this.dismissedActivity });
       this.onlineActivity = null;
     }
+    this.bossControls.stop();
     this.run = null;
     this.view = null;
     this.mode = null;
@@ -1046,6 +1241,7 @@ export class DelveScreen {
     $('#dv-run').hidden = true;
     $('#dv-result').hidden = true;
     $('#dv-modifiers').hidden = true;
+    $('#dv-choose').hidden = true;
     $('#dv-run .dv-mod-flight')?.remove();
     this.renderLobby();
     this.app.checkpoint('delve', true);
@@ -1086,6 +1282,7 @@ export class DelveScreen {
       }
     }
     this.updateHud();
+    if (this.asBoss && this.view && !this.result && this.bossSide >= 0) this.bossControls.frame(this.view, this.bossSide);
     this.arena.frame(dt);
   }
 

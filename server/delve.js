@@ -9,14 +9,15 @@ export const MAX_DELVE_BOTS = 2;
 const SEARCH_MS = 60_000;
 const JOIN_MS = 10_000;
 
-export function createDelve({ send, makeCode, cleanVessel, blocked = () => false, onClear = () => {} }) {
+export function createDelve({ send, makeCode, cleanVessel, blocked = () => false, onClear = () => {}, daily = null }) {
   const parties = new Map(); // code -> party
   const searches = new Set();
   const runs = new Set();
   const results = new Map();
   const hasRun = (c) => [...runs].some((run) => !run.dungeon.result && run.watchers.some((p) => p.drun === run && (p === c || (c.account && p.account === c.account))));
 
-  const botsOf = (c) => c.dbots || [];
+  // A player who is the boss brings no bots.
+  const botsOf = (c) => (c.dparty?.boss?.client === c ? [] : c.dbots || []);
   const seatCount = (p) => p.members.reduce((n, m) => n + 1 + botsOf(m).length, 0);
   const rosterOf = (client) => ({ client, vessel: client.vessel, bots: botsOf(client) });
   const samePlayer = (a, b) => a === b || (a.profile && a.profile.id === b.profile?.id);
@@ -38,11 +39,11 @@ export function createDelve({ send, makeCode, cleanVessel, blocked = () => false
     }
   }
 
-  function circleMembers(roster, viewer, ready) {
+  function circleMembers(roster, viewer, ready, boss) {
     return roster.flatMap(({ client, vessel, bots }) => {
       const you = client === viewer;
       return [
-        { name: vessel.name, owner: vessel.owner, look: vessel.look, loadout: vessel.loadout, you, ready: ready?.has(client) },
+        { name: vessel.name, owner: vessel.owner, look: vessel.look, loadout: vessel.loadout, you, ready: ready?.has(client), ...(boss?.client === client && { boss: boss.id }) },
         ...bots.map((b) => ({ name: b.name, owner: vessel.owner || vessel.name, look: b.look, loadout: b.loadout, bot: true, mine: you })),
       ];
     });
@@ -52,7 +53,7 @@ export function createDelve({ send, makeCode, cleanVessel, blocked = () => false
     const roster = p.members.map(rosterOf);
     for (const c of p.members) send(c, {
       t: 'dparty', code: p.code, leader: p.members[0] === c, dungeon: p.dungeon,
-      members: circleMembers(roster, c, p.ready), ready: p.ready.has(c), revision: p.revision,
+      members: circleMembers(roster, c, p.ready, p.boss), ready: p.ready.has(c), revision: p.revision,
     });
   }
 
@@ -60,6 +61,7 @@ export function createDelve({ send, makeCode, cleanVessel, blocked = () => false
     const p = c.dparty;
     if (!p) return;
     p.members = p.members.filter((m) => m !== c);
+    if (p.boss?.client === c || p.members.length < 2) p.boss = null;
     resetReadiness(p);
     c.dparty = null;
     send(c, { t: 'dparty', code: null });
@@ -67,9 +69,17 @@ export function createDelve({ send, makeCode, cleanVessel, blocked = () => false
     else { for (const m of p.members) send(m, { t: 'note', text: `${c.vessel?.name || 'A party member'} left the circle.` }); partyState(p); }
   }
 
-  function start(dungeonId, roster) {
+  function sendDaily(c) {
+    const view = daily?.view(c);
+    if (view) send(c, { t: 'dday', ...view });
+  }
+
+  // `today` is the daily delve this run plays, if any. `boss` is { client, id }
+  // when a player is the boss: the rest of the circle goes straight to its room.
+  function start(dungeonId, everyone, today = null, boss = null) {
     const D = DUNGEON_BY_ID[dungeonId];
-    const humans = roster.map(({ client }) => client);
+    const roster = everyone.filter(({ client }) => client !== boss?.client);
+    const humans = everyone.map(({ client }) => client);
     if (humans.some((c) => blocked(c, 'delve', false))) {
       for (const c of humans) {
         send(c, { t: 'dqState', phase: 'idle' });
@@ -80,12 +90,12 @@ export function createDelve({ send, makeCode, cleanVessel, blocked = () => false
     const vessels = roster.map(({ vessel }) => vessel);
     // Bots sit after every player, so the players keep the first seats.
     for (const { vessel, bots } of roster) for (const b of bots) vessels.push({ ...b, bot: true, study: null, owner: vessel.owner || vessel.name });
-    const seed = Math.floor(Math.random() * 2 ** 31);
+    const seed = today?.seed ?? Math.floor(Math.random() * 2 ** 31);
     const learn = vessels.flatMap((v, i) => v.study !== null && !v.bot ? [i] : []);
-    const dungeon = new Dungeon({ vessels, dungeon: D.id, seed, learn });
+    const dungeon = new Dungeon({ vessels, dungeon: D.id, seed, tier: today?.tier, learn, ...(boss && { rooms: 0, boss: boss.id, pilot: true }) });
     const publicVessels = vessels.map((v) => ({ name: v.name, owner: v.owner, look: v.look, loadout: v.loadout, cards: (v.cards || []).map((x) => ({ name: x.name, sigil: x.sigil, target: x.target })), bot: !!v.bot }));
-    const run = { activity: randomUUID(), dungeonId: D.id, seed, dungeon, watchers: humans.slice(), sides: new Map(), last: performance.now(), sendAcc: 0, events: [], lastRoom: -1, botT: vessels.map(() => Math.random() * 1.5), doneAt: 0, vessels, publicVessels };
-    humans.forEach((c, i) => { run.sides.set(c, i); c.drun = run; });
+    const run = { activity: randomUUID(), today, dungeonId: D.id, seed, dungeon, watchers: humans.slice(), sides: new Map(), last: performance.now(), sendAcc: 0, events: [], lastRoom: -1, botT: vessels.map(() => Math.random() * 1.5), doneAt: 0, vessels, publicVessels };
+    for (const c of humans) { run.sides.set(c, roster.findIndex(({ client }) => client === c)); c.drun = run; } // the boss has side -1
     runs.add(run);
     const snap = dungeon.snapshot(true);
     run.lastRoom = dungeon.roomIndex;
@@ -167,7 +177,7 @@ export function createDelve({ send, makeCode, cleanVessel, blocked = () => false
 
   function runStart(run, c, snap, resumed = false) {
     const side = run.sides.get(c);
-    return { t: 'dstart', activity: run.activity, resumed, side, study: run.vessels[side].study, dungeon: run.dungeonId, seed: run.seed, vessels: run.publicVessels, snap };
+    return { t: 'dstart', activity: run.activity, resumed, side, study: run.vessels[side]?.study ?? null, asBoss: side < 0, dungeon: run.dungeonId, tier: run.dungeon.tier, daily: !!run.today, seed: run.seed, vessels: run.publicVessels, snap };
   }
 
   function endRun(run) {
@@ -175,11 +185,13 @@ export function createDelve({ send, makeCode, cleanVessel, blocked = () => false
     const snap = run.dungeon.snapshot(true);
     for (const c of run.watchers) {
       if (c.drun === run) {
+        const score = run.today ? daily.finish(c, run.today.day, run.dungeon.result) : undefined;
         const side = run.sides.get(c);
-        const end = { t: 'dover', activity: run.activity, result: run.dungeon.result, side, lessons: run.dungeon.experience?.lessonsFor(side) };
+        const end = { t: 'dover', activity: run.activity, result: run.dungeon.result, score, side, lessons: side < 0 ? null : run.dungeon.experience?.lessonsFor(side) };
         if (c.account) results.set(c.account, { start: { ...runStart(run, c, snap, true), completed: true }, end });
         send(c, end);
         c.drun = null;
+        if (run.today) sendDaily(c);
         if (!c.ws.open) leave(c);
       }
     }
@@ -205,7 +217,7 @@ export function createDelve({ send, makeCode, cleanVessel, blocked = () => false
       }
       const seen = run.events.length;
       d.update(dt, run.events);
-      if (run.events.slice(seen).some((e) => e.type === 'clear')) for (const c of run.watchers) if (c.drun === run) onClear(c);
+      if (run.events.slice(seen).some((e) => e.type === 'clear')) for (const c of run.watchers) if (c.drun === run && run.sides.get(c) >= 0) onClear(c);
       run.sendAcc += dt;
       if (run.sendAcc >= 1 / 30 || run.events.length) {
         run.sendAcc = 0;
@@ -267,6 +279,19 @@ export function createDelve({ send, makeCode, cleanVessel, blocked = () => false
         const p = c.dparty;
         if (!p || p.members[0] !== c || !validDungeon(msg.dungeon) || p.dungeon === msg.dungeon) return true;
         p.dungeon = msg.dungeon;
+        if (p.boss) [p.boss.id] = DUNGEON_BY_ID[p.dungeon].bosses;
+        resetReadiness(p);
+        partyState(p);
+        return true;
+      }
+      case 'dpBoss': {
+        const p = c.dparty;
+        if (!p || (p.boss && p.boss.client !== c)) return true;
+        if (msg.boss && p.members.length < 2) { send(c, { t: 'error', text: 'Invite a friend first. The boss needs someone to fight.' }); return true; }
+        const id = DUNGEON_BY_ID[p.dungeon].bosses.find((b) => b === msg.boss) || null;
+        if (id === (p.boss?.id || null)) return true;
+        p.boss = id && { client: c, id };
+        fit(p); // the bots come back when the boss steps down
         resetReadiness(p);
         partyState(p);
         return true;
@@ -283,7 +308,7 @@ export function createDelve({ send, makeCode, cleanVessel, blocked = () => false
         else p.ready.delete(c);
         if (p.ready.size === p.members.length) {
           resetReadiness(p);
-          start(p.dungeon, p.members.map(rosterOf));
+          start(p.dungeon, p.members.map(rosterOf), null, p.boss);
         }
         partyState(p);
         return true;
@@ -296,9 +321,28 @@ export function createDelve({ send, makeCode, cleanVessel, blocked = () => false
         leaveSearch(c);
         send(c, { t: 'dqState', phase: 'idle' });
         return true;
+      case 'dday': sendDaily(c); return true;
+      case 'ddayStart': {
+        if (!c.vessel || c.drun || c.dsearch || c.dparty || blocked(c, 'delve')) return true;
+        const today = daily?.start(c);
+        if (today) start(today.dungeon, [{ client: c, vessel: c.vessel, bots: [] }], today);
+        else send(c, { t: 'error', text: 'You have no tries left at today’s delve.' });
+        sendDaily(c);
+        return true;
+      }
       case 'dcmd': {
         const run = c.drun;
         if (run) run.dungeon.setCommand(run.sides.get(c), Number(msg.card), Number(msg.x), Number(msg.y));
+        return true;
+      }
+      case 'dboss': {
+        const run = c.drun;
+        if (run && run.sides.get(c) < 0) run.dungeon.steerBoss(msg);
+        return true;
+      }
+      case 'ddoor': {
+        const run = c.drun;
+        if (run) run.dungeon.voteDoor(run.sides.get(c), msg.door);
         return true;
       }
       case 'dleave': {
@@ -333,13 +377,14 @@ export function createDelve({ send, makeCode, cleanVessel, blocked = () => false
       if (p) {
         if (c.dparty && c.dparty !== p) leave(c);
         p.members[p.members.indexOf(old)] = c;
+        if (p.boss?.client === old) p.boss.client = c;
         c.dparty = p;
         c.dbots = old.dbots;
         old.dparty = null;
       }
       send(c, runStart(run, c, run.dungeon.snapshot(true), true));
       if (p) partyState(p);
-      console.log(`[delve] ${run.vessels[side].name} rejoined`);
+      console.log(`[delve] ${run.vessels[side]?.name ?? 'The boss'} rejoined`);
       return true;
     }
     const completed = results.get(c.account);

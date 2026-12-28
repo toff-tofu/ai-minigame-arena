@@ -6,6 +6,7 @@ import { battleReceipt, freshVessel, learnFromCombat, loadState, MAX_VESSELS, sa
 import { loadActivity, openActivityStore, saveActivity } from './activity-checkpoint.js';
 import { initAudio, setSound } from './audio.js';
 import { portrait } from './render/art.js';
+import './render/hats.js';
 import { Trainer } from './train/trainer.js';
 import { startScreenLoop } from './screen-loop.js';
 import { XP, XP_MULT, UNLOCKS, MAX_LEVEL, levelFor, levelXp, randomLook, unlockLevel } from './sim/constants.js';
@@ -108,6 +109,7 @@ const app = {
   get level() { return levelFor(state.progress.xp); },
   unlocked(kind, id) {
     if (SEASON_DYES.includes(id)) return !!state.progress.dyes?.includes(id);
+    if (kind === 'hat') return id === 'none' || !!state.progress.hats?.includes(id);
     return unlockLevel(kind, id) <= levelFor(state.progress.xp);
   },
   learnCombat(context, lessons) {
@@ -124,6 +126,15 @@ const app = {
       screens.fight?.characterChanged();
       screens.delve?.characterChanged();
     }
+  },
+  // A look changed outside Draft.
+  lookChanged() {
+    app.refreshChip();
+    screens.draft.buildSlots();
+    screens.draft.build();
+    screens.fight?.characterChanged();
+    screens.delve?.characterChanged();
+    app.save(true);
   },
   // Adds XP and announces anything a new level unlocks.
   gainXp(amount, source) {

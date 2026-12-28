@@ -1054,6 +1054,11 @@ const delve = createDelve({
     saveLadder(c.profile.id);
     journal.sendToday(c);
   },
+  daily: {
+    view: (c) => (c.profile ? journal.delveView(c.profile) : null),
+    start: (c) => (c.profile ? journal.startDelve(c.profile) : null),
+    finish: (c, day, result) => journal.finishDelve(c.profile, day, result),
+  },
 });
 // Quest journals use the existing profile storage and write queue under their own ids.
 const quest = createQuest({
