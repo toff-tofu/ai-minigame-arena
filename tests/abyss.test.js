@@ -98,6 +98,20 @@ test('a sanctuary holds hurt back, and half of it comes due after leaving', () =
   assert.ok(Math.abs(f.hp - (2000 - 40 * SPELLS.sanctuary.keep)) < 0.5, `half comes due (${f.hp})`);
 });
 
+test('nobody can stay sheltered by chaining sanctuaries', () => {
+  // The caster has endless spirit and recasts at every chance, and so does an ally beside it.
+  const w = world([{ x: 0, y: 0, team: 0, loadout: { spell: 'sanctuary', cloak: 'echo' } }, { x: 30, y: 0, team: 0, loadout: { spell: 'sanctuary', cloak: 'echo' } }, { x: 400, y: 0, team: 1 }]);
+  const f = w.fighters[0];
+  let run = 0, longest = 0, safe = 0;
+  for (let t = 0; t < 60 * 60; t++) {
+    for (const x of w.fighters) x.spirit = 100;
+    step(w, w.fighters.map((x) => ({ cast: x.team === 0 })));
+    if (f.sanctT > 0) { run += 1; safe += 1; longest = Math.max(longest, run); } else run = 0;
+  }
+  assert.ok(longest > 60 && longest <= SPELLS.sanctuary.life * 60 + 2, `sheltered for ${longest} steps in a row`);
+  assert.ok(safe < 60 * 60 * 0.4, `sheltered for ${safe} of 3600 steps`);
+});
+
 test('a blood tie pulls health from the healthier foe until they are even', () => {
   const w = world([{ x: 0, y: 0, hp: 400, loadout: { spell: 'bloodtie' } }, { x: 150, y: 0, hp: 400 }]);
   w.fighters[0].hp = 100;
@@ -154,4 +168,14 @@ test('abyss conditions ride the network status', () => {
   const g = { ...freshStatus() };
   unpackStatus(g, packStatus(f));
   assert.equal(g.emberN, 3); assert.equal(g.hexN, 2); assert.equal(g.coins, 4); assert.equal(g.fadeK, 1); assert.equal(g.rodOut, true);
+});
+
+test('a thrown weapon staggers up close, but cannot pin a vessel from afar', () => {
+  const stunAt = (x) => {
+    const w = world([{ x: 0, y: 0, loadout: { weapon: 'bow' } }, { x, y: 0 }]);
+    let most = 0;
+    for (let t = 0; t < 90; t++) { step(w, [{ attack: true }, {}]); most = Math.max(most, w.fighters[1].stun); }
+    return most;
+  };
+  assert.ok(stunAt(300) > 0 && stunAt(300) < stunAt(90) * 0.6, `${stunAt(300)} from afar, ${stunAt(90)} up close`);
 });

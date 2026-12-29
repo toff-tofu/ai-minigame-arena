@@ -6,7 +6,7 @@
 // It is plain data in world.arcana plus a few numbers on each fighter, so the
 // world stays structured-clone friendly and the network snapshot can carry it.
 
-import { DT, BODY_R, EDGE_R, SPIRIT_MAX, SPIRIT_PER_DMG, KNOCK_DECAY, SPELLS } from './constants.js';
+import { DT, BODY_R, EDGE_R, SPIRIT_MAX, SPIRIT_PER_DMG, KNOCK_DECAY, SPELLS, THROWN } from './constants.js';
 import {
   tryHit, enemies, foeOf, wallCut, closestOnSegment, clampToBounds, outOfBounds, rad, angleDiff, wrapAngle, swingReaches,
 } from './sim.js';
@@ -76,6 +76,9 @@ function drag(t, x, y, amount) {
 // a plain swing on a special weapon. Applies the pact, gives spirit back.
 export function weaponHit(world, f, t, dmg, dx, dy, kb, stun, kind) {
   if (f.pactN > 0 && kind !== 'flame' && kind !== 'bleed') dmg *= f.spell?.mul ?? SPELLS.pact.mul;
+  // A thrown weapon that hits from afar barely shoves or staggers a vessel.
+  // Otherwise a steady thrower could pin it at range and never be reached.
+  if (f.weapon.ranged && !t.mon && Math.hypot(t.x - f.x, t.y - f.y) > THROWN.from) { kb *= THROWN.shove; stun *= THROWN.stagger; }
   if (!tryHit(world, f, t, dmg, dx, dy, kb, stun, kind)) return false;
   f.spirit = Math.min(SPIRIT_MAX, f.spirit + dmg * SPIRIT_PER_DMG * (f.cloak.spiritOnHit ?? 1) * (f.delve?.spiritOnHit ?? 1) * (kind === 'flame' || kind === 'bleed' ? 0.4 : 1));
   if (f.pactN > 0 && kind !== 'flame' && kind !== 'bleed') {

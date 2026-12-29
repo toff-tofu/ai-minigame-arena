@@ -110,6 +110,7 @@ const app = {
   unlocked(kind, id) {
     if (SEASON_DYES.includes(id)) return !!state.progress.dyes?.includes(id);
     if (kind === 'hat') return id === 'none' || !!state.progress.hats?.includes(id);
+    if (kind === 'spell' && state.progress.kept?.includes(id)) return true;
     return unlockLevel(kind, id) <= levelFor(state.progress.xp);
   },
   learnCombat(context, lessons) {

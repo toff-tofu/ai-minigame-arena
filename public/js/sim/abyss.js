@@ -115,7 +115,7 @@ export function freshAbyssState() {
     drumN: 0, drumLast: -9, rodOut: false, starRot: 0, hexN: 0, hexExp: 0, hexSeen: 0, hexCd: 0, hexBy: -1, hexFlare: 0,
     twinT: 0, twinBy: -1, twinSign: 0, webT: 0, parryT: 0, riposteT: 0, riposteTo: -1, momN: 0, momLast: -9,
     moonTo: -1, moonT: 0, moonLen: 0, air: false, zipT: 0,
-    iceT: 0, sanctT: 0, debt: 0, debtTick: 0, airT: 0, fearT: 0, fearX: 0, fearY: 0, spinT: 0, spinBy: -1, spinA: 0, spinCd: 0,
+    iceT: 0, sanctT: 0, sanctFor: 0, sanctRest: 0, debt: 0, debtTick: 0, airT: 0, fearT: 0, fearX: 0, fearY: 0, spinT: 0, spinBy: -1, spinA: 0, spinCd: 0,
     trailT: 0, trailX: 0, trailY: 0, oathTo: -1, oathT: 0, oathN: 0, phaseT: 0, phaseX: 0, phaseY: 0, phaseHit: [], echoQ: null, echoing: false,
     abyInit: 0, abySpeed: 1, laneT: 0, auroraD: 0, auroraX: 0, auroraY: 0, staticN: 0, staticD: 0, staticX: 0, staticY: 0, cryptUsed: 0, foreT: 0,
     shield: 0, fadeT: 0, fadeK: 0, fadeX: 0, fadeY: 0, coins: 0, bark: 0, barkT: 0, iceHp: 0, iceBroken: 0, flareT: 0, saintCd: 0,
@@ -1085,7 +1085,7 @@ export const ABYSS_ARC = {
   },
   sanct(world, a, src, done) {
     for (const o of world.fighters) {
-      if (o.team !== a.team || !alive(o) || o.mon || hyp(o.x - a.x, o.y - a.y) > a.r) continue;
+      if (o.team !== a.team || !alive(o) || o.mon || o.sanctRest > 0 || hyp(o.x - a.x, o.y - a.y) > a.r) continue;
       o.sanctT = 0.1;
     }
     return done;
@@ -1423,9 +1423,10 @@ export function abyssIntercept(world, t, src, dmg, kind) {
   }
   if (t.sanctT > 0 && kind !== 'sanct' && kind !== 'burn') {
     const sp = SPELLS.sanctuary;
-    t.debt += dmg * sp.keep;
+    const held = dmg * sp.hold;
+    t.debt += held * sp.keep;
+    dmg -= held;
     emit(world, { type: 'sanctHold', who: t.side, x: t.x, y: t.y });
-    return 0;
   }
   if (c.rimeglass && t.iceHp > 0 && kind !== 'burn') {
     const soak = Math.min(t.iceHp, dmg);
@@ -1811,7 +1812,14 @@ export function abyssStatuses(world) {
         applyDamage(world, f, null, amt, 0, 0, 0, 0, 'sanct');
       }
     }
-    if (f.sanctT > 0) f.sanctT -= DT;
+    // Nobody can be sheltered back to back, by this ring or by an ally's: after
+    // one ring's worth of shelter, or on leaving it, a vessel has to go without.
+    if (f.sanctRest > 0) f.sanctRest -= DT;
+    if (f.sanctT > 0) {
+      f.sanctT -= DT;
+      f.sanctFor += DT;
+      if (f.sanctT <= 0 || f.sanctFor >= SPELLS.sanctuary.life) { f.sanctT = 0; f.sanctFor = 0; f.sanctRest = SPELLS.sanctuary.rest; }
+    }
     // A bramble trail drops a bush every few steps.
     if (f.trailT > 0) {
       f.trailT -= DT;

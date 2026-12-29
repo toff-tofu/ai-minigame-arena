@@ -69,7 +69,7 @@ export const RIVALS = {
 
 // From easiest to hardest, by how often each beats the others. The game lists them
 // in this order, so check it again after training them.
-const ORDER = ['sorrel', 'nettle', 'gloam', 'bramble', 'hollow', 'pip'];
+const ORDER = ['sorrel', 'gloam', 'bramble', 'nettle', 'pip', 'hollow'];
 
 // A curriculum: learn to move and swing, then face moving and fighting partners.
 function partnersFor(round) {

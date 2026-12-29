@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { freshVessel, loadState, removeCard, resetMind, saveState, SAVE_KEY, setAccountSave, vesselForFight } from '../public/js/store.js';
 import { encodeParams } from '../public/js/sim/brain.js';
-import { LOOK, STARTER, levelFor } from '../public/js/sim/constants.js';
+import { LOOK, STARTER, levelFor, levelXp, unlockLevel } from '../public/js/sim/constants.js';
 
 function browserSave(t, initial = null) {
   const items = new Map(initial ? [[SAVE_KEY, JSON.stringify(initial)]] : []);
@@ -205,4 +205,15 @@ test('a foe kept from a fight round-trips and spars as its own mind', async (t) 
   assert.ok(!back.slots[0].training.partners.includes(id), 'evicting a rival drops it from training');
   removeSparring(back, back.sparring[0].id);
   assert.equal(back.sparring.length, MAX_SPARRING - 1);
+});
+
+test('players who had Seekers keep them now that they unlock later', () => {
+  const late = unlockLevel('spell', 'seeker');
+  assert.ok(late > 6);
+  const kept = (xp, extra = {}) => loadState({ progress: { xp, ...extra } }).progress.kept;
+  assert.deepEqual(kept(levelXp(10)), ['seeker'], 'an older save that had reached them');
+  assert.deepEqual(kept(levelXp(3)), [], 'an older save that had not');
+  assert.deepEqual(kept(levelXp(late)), [], 'a level that opens them anyway');
+  assert.deepEqual(kept(levelXp(10), { kept: [] }), [], 'a newer save has to earn them');
+  assert.deepEqual(loadState(null).progress.kept, [], 'a new player');
 });

@@ -1,6 +1,6 @@
 // Saves the vessel slots and the progress shared by all of them.
 
-import { DEFAULT_LOOK, DEFAULT_LOADOUT, DEFAULT_PRAISE, CARD_TEMPLATES, MAX_CARDS, LOOK, WEAPONS, SPELLS, CLOAKS, ARENAS, STARTER, cappedXp, cardTarget, cleanRules, randomLook } from './sim/constants.js';
+import { DEFAULT_LOOK, DEFAULT_LOADOUT, DEFAULT_PRAISE, CARD_TEMPLATES, MAX_CARDS, LOOK, WEAPONS, SPELLS, CLOAKS, ARENAS, STARTER, cappedXp, cardTarget, cleanRules, randomLook, levelFor, unlockLevel } from './sim/constants.js';
 import { createMind, encodeParams, decodeParams, growMoments, copyHead, encodeHalf, decodeHalf, archOf, isLegacyLength, DEFAULT_SHAPE, DEFAULT_SIZE } from './sim/brain.js';
 import { DEFAULT_SETTINGS, makeOptimizer } from './sim/es.js';
 import { PARTNER_ORDER } from './sim/partners.js';
@@ -223,6 +223,16 @@ export function readSave() {
   } catch { return null; }
 }
 
+// Seekers used to unlock at level 6. Saves from then that had reached it keep
+// the spell. `kept` is written with every save, so newer saves never qualify.
+const OLD_UNLOCKS = [['seeker', 6]];
+function keptUnlocks(progress) {
+  if (!progress) return [];
+  if (Array.isArray(progress.kept)) return progress.kept.filter((id) => typeof id === 'string').slice(0, 20);
+  const level = levelFor(cappedXp(progress.xp));
+  return OLD_UNLOCKS.filter(([id, was]) => level >= was && level < unlockLevel('spell', id)).map(([id]) => id);
+}
+
 export function loadState(raw = readSave()) {
   const { arena, ...settings } = raw?.settings || {};
   let activeSlot = 0;
@@ -251,7 +261,7 @@ export function loadState(raw = readSave()) {
     slots: slots.length ? slots : [freshVessel()],
     activeSlot,
     record: { wins: 0, losses: 0, draws: 0, ...raw?.record },
-    progress: { ...raw?.progress, xp: cappedXp(raw?.progress?.xp), delve: readDelveProgress(raw?.progress?.delve, settings.delve?.dungeon) },
+    progress: { ...raw?.progress, xp: cappedXp(raw?.progress?.xp), kept: keptUnlocks(raw?.progress), delve: readDelveProgress(raw?.progress?.delve, settings.delve?.dungeon) },
     settings: { sound: true, shake: 1, autoPlay: true, queueMode: 'duel', ...settings },
     seenIntro: !!raw?.seenIntro,
     sparring: (Array.isArray(raw?.sparring) ? raw.sparring : []).map(readSparring).filter(Boolean).slice(-MAX_SPARRING),
