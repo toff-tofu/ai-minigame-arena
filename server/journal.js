@@ -23,7 +23,7 @@ const SOLO_ROOMS = 20;
 const SOLO_ROOM = /^[\w-]{1,64}:\d{1,2}$/;
 const LINK = /^[a-f0-9]{16}$/;
 
-export function createJournal({ ladder, hall, store, replays, send, saveLadder, writeLadder, clients, rivals, cleanVessel, profileName, hallKey, hallVessel }) {
+export function createJournal({ ladder, hall, store, replays, send, saveLadder, writeLadder, clients, rivals, cleanVessel, profileName, hallKey, hallVessel, sendStanding }) {
   const newId = () => randomBytes(8).toString('hex');
   const isPlayer = (p) => Number.isFinite(p.rating);
 
@@ -379,41 +379,63 @@ export function createJournal({ ladder, hall, store, replays, send, saveLadder, 
   // ---------------------------------------------------------------- seasons
 
   // Closes a finished season for everyone at once: rewards, then a soft reset.
-  // Runs in the ladder's write queue so no fight is being saved meanwhile.
+  // Must run in the ladder's write queue so no fight is being saved meanwhile.
+  // Profiles change only once the save has worked, so a failed one can be retried.
+  async function closeSeason() {
+    const now = seasonOf();
+    const due = Object.values(ladder).filter((p) => isPlayer(p) && p.season !== now.id);
+    if (!due.length) return;
+    const results = new Map();
+    const standings = new Map();
+    for (const p of due) if (seasonById(p.season) && p.seasonFights) standings.set(p.season, [...(standings.get(p.season) || []), p]);
+    for (const list of standings.values()) list.sort((a, b) => b.rating - a.rating);
+    for (const p of due) {
+      const ended = seasonById(p.season), list = standings.get(ended?.id) || [], place = list.indexOf(p) + 1;
+      if (!place) continue;
+      const enough = p.seasonFights >= SEASON_FIGHTS, crown = place <= 3 && enough;
+      results.set(p, {
+        ended, crown, dye: enough && !p.journal?.dyes?.includes(ended.dye),
+        item: { id: newId(), at: Date.now(), kind: 'season', season: ended.name, place, of: list.length, rating: p.rating, crown },
+        award: { id: newId(), xp: 300 + (crown ? 300 : 0), text: `You finished ${ended.name} in place ${place}.` },
+      });
+    }
+    // Changes the profile it is given: a copy to save first, then the real one.
+    const close = (target, p) => {
+      const won = results.get(p);
+      if (won) {
+        const j = of(target);
+        if (won.dye) j.dyes.push(won.ended.dye);
+        if (won.crown && !j.crowns.includes(won.ended.name)) j.crowns.push(won.ended.name);
+        j.inbox = [{ ...won.item, dye: won.dye }, ...j.inbox].slice(0, INBOX);
+        j.awards = [...j.awards, won.award].slice(-30);
+      }
+      if (seasonById(target.season)) {
+        target.rating = softReset(target.rating);
+        for (const b of Object.values(target.bots || {})) b.rating = softReset(b.rating);
+      }
+      target.season = now.id;
+      target.seasonFights = 0;
+      return target;
+    };
+    await store.saveProfiles(due.map((p) => close(structuredClone(p), p)));
+    for (const p of due) close(p, p);
+    // Whoever is playing right now sees the new season, their reset rating and their rewards.
+    for (const c of clients.values()) {
+      if (!c.keeper || !c.profile || !c.ws.open) continue;
+      const won = results.get(c.profile);
+      if (won) send(c, { t: 'award', ...won.award });
+      sendStanding(c);
+      sendToday(c);
+      if (won) sendAway(c);
+    }
+  }
+
+  let rolling = null;
   function rollSeasons() {
-    return writeLadder(async () => {
-      const now = seasonOf();
-      const due = Object.values(ladder).filter((p) => isPlayer(p) && p.season !== now.id);
-      if (!due.length) return;
-      const undo = due.map((p) => [p, structuredClone(p)]);
-      const standings = new Map();
-      for (const p of due) if (seasonById(p.season) && p.seasonFights) standings.set(p.season, [...(standings.get(p.season) || []), p]);
-      for (const list of standings.values()) list.sort((a, b) => b.rating - a.rating);
-      for (const p of due) {
-        const ended = seasonById(p.season);
-        if (ended) {
-          const list = standings.get(ended.id) || [], place = list.indexOf(p) + 1;
-          if (place) {
-            const j = of(p);
-            const dye = p.seasonFights >= SEASON_FIGHTS && !j.dyes.includes(ended.dye) ? ended.dye : null;
-            const crown = place <= 3 && p.seasonFights >= SEASON_FIGHTS;
-            if (dye) j.dyes.push(dye);
-            if (crown && !j.crowns.includes(ended.name)) j.crowns.push(ended.name);
-            put(p, { kind: 'season', season: ended.name, place, of: list.length, rating: p.rating, dye: !!dye, crown });
-            j.awards = [...j.awards, { id: newId(), xp: 300 + (crown ? 300 : 0), text: `You finished ${ended.name} in place ${place}.` }].slice(-30);
-          }
-          p.rating = softReset(p.rating);
-          for (const b of Object.values(p.bots || {})) b.rating = softReset(b.rating);
-        }
-        p.season = now.id;
-        p.seasonFights = 0;
-      }
-      try { await store.saveProfiles(due); }
-      catch (err) {
-        for (const [p, before] of undo) Object.assign(p, before);
-        console.warn('Could not start the new season yet:', err.code ?? err.name);
-      }
-    });
+    rolling ||= writeLadder(closeSeason)
+      .catch((err) => console.warn('Could not start the new season yet:', err.code ?? err.name))
+      .finally(() => { rolling = null; });
+    return rolling;
   }
 
   // ---------------------------------------------------------------- the Today page
@@ -433,7 +455,7 @@ export function createJournal({ ladder, hall, store, replays, send, saveLadder, 
       quests: questsFor(d.day, p.id).map((id) => ({ text: QUESTS[id].text, goal: QUESTS[id].goal, xp: QUESTS[id].xp, n: j.quests.counts[id] || 0, done: j.quests.done.includes(id) })),
       allXp: ALL_QUESTS_XP,
       flame: { n: flameOn(j.flame, d.day), best: j.flame?.best || 0, fed: j.flame?.last === d.day },
-      season: { ...season, fights: p.seasonFights || 0, need: SEASON_FIGHTS },
+      season: { ...season, fights: (p.season === season.id && p.seasonFights) || 0, need: SEASON_FIGHTS },
       dyes: j.dyes, rivals: rivalry(p), recent: j.inbox.slice(0, 8).map(itemView),
     };
   }
@@ -468,5 +490,5 @@ export function createJournal({ ladder, hall, store, replays, send, saveLadder, 
     return false;
   }
 
-  return { of, count, played, finished, startDaily, delveView, startDelve, finishDelve, hello, left, takeRevenge, onMessage, sendToday, rollSeasons, serveLink, titleFor: (p, bot) => titleOf(bot, p?.journal?.crowns) };
+  return { of, count, played, finished, startDaily, delveView, startDelve, finishDelve, hello, left, takeRevenge, onMessage, sendToday, rollSeasons, closeSeason, serveLink, titleFor: (p, bot) => titleOf(bot, p?.journal?.crowns) };
 }

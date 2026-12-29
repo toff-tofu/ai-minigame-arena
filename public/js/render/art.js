@@ -12,7 +12,7 @@ export const MOSS = '#34483f';
 export const SIDE = [CANDLE, BLOOD];
 export const TILT = 0.62; // how flat the ground looks; 1 = straight down
 
-import { spellKind, weaponArt, cloakArt } from '../sim/constants.js';
+import { DEFAULT_LOOK, spellKind, weaponArt, cloakArt } from '../sim/constants.js';
 import { DEEP_WEAPONS, DEEP_FIT, DEEP_SPELL_ICONS, DEEP_HEMS, DEEP_SIGILS, DEEP_AURAS, DEEP_MATERIALS } from './deep-art.js';
 import { ABYSS_WEAPONS, ABYSS_FIT, ABYSS_SPELL_ICONS, ABYSS_HEMS, ABYSS_SIGILS, ABYSS_AURAS, ABYSS_MATERIALS } from './abyss-art.js';
 
@@ -1121,6 +1121,43 @@ export function idlePose(look, loadout, t = 0, facing = 1) {
 }
 
 // ---------------------------------------------------------------- tarot art
+
+// The cloth on each cloak's card. The vessel's own dye would make them all alike.
+const CLOAK_CLOTH = {
+  moth: '#c9b48a', thorn: '#4a6b39', ember: '#c2491d', bell: '#b8862f', raven: '#3a4358', bone: '#d8cdb4', tide: '#2a7f8f', star: '#3a3f8f', ash: '#6f686c',
+  mirror: '#7f93b0', hourglass: '#b98a4a', wisp: '#4f9c86', plague: '#5f6b33', glass: '#b7d3e0', phoenix: '#e0702a', vampire: '#8e1730', wolf: '#8b8794', shell: '#a8764a',
+  dice: '#8f2f5c', storm: '#4b5a86', ghost: '#cfd6e6', echo: '#7a4fa0', lodestone: '#565a66', hoarfrost: '#a9d4ea', banner: '#b3263a', oak: '#6b4a2c', candle: '#e0b566', martyr: '#e6ded0', void: '#241d4a',
+  aurora: '#3fa58c', lich: '#46604f', bloodmoon: '#a01c2c', tempestc: '#2f6fa8', crypt: '#5d5a52', sphinx: '#d0a24a', tortoise: '#5c7f3c', seraph: '#f1e6c4',
+  shard: '#8f7fc4', magnet: '#b03a3a', wraith: '#39404f', gilded: '#d9a627', ironbark: '#54483a', beacon: '#e08b2c', saint: '#efe6d8', rimeglass: '#86bcd8', echoveil: '#5b8fa0', warlord: '#6e1f24', nocturne: '#2c2a5c', eclipse: '#2a2230',
+};
+
+// A hanging cloak: its hem, cloth and a large sigil, with whatever floats around it.
+export function drawCloakIcon(ctx, id, size) {
+  const cloak = cloakArt(id);
+  const pal = palette({ ...DEFAULT_LOOK, cloak: CLOAK_CLOTH[cloak] || DEFAULT_LOOK.cloak });
+  const pose = idlePose(DEFAULT_LOOK, { cloak: id }, 0.5, 1);
+  const aura = DEEP_AURAS[cloak] || ABYSS_AURAS[cloak];
+  const robe = robePath(cloak), mantle = mantlePath();
+  const around = (draw) => { if (draw) { ctx.save(); ctx.translate(0, -6); draw(ctx, pose); ctx.restore(); } };
+  ctx.save();
+  ctx.translate(0, size * 0.46);
+  ctx.scale(size / 38, size / 38);
+  around(aura?.back);
+  for (const p of [robe, mantle]) inkStroke(ctx, p, 3);
+  shade3(ctx, robe, pal.cloak, pal.cloakShade, pal.cloakLight, 4.5, 1.8);
+  ctx.save(); ctx.clip(robe);
+  (DEEP_MATERIALS[cloak] || ABYSS_MATERIALS[cloak])?.(ctx, pal, pose.t);
+  ctx.restore();
+  shade3(ctx, mantle, pal.cloakShade, pal.cloakDeep, pal.cloak, 2.2, 1.3);
+  ctx.save();
+  ctx.translate(0, -12);
+  ctx.scale(1.35, 1.35);
+  ctx.translate(0, 12);
+  drawCloakSigil(ctx, cloak, pal, pose.t);
+  ctx.restore();
+  around(aura?.front);
+  ctx.restore();
+}
 
 // The card frame: dark stock, double bone border, an arched window with rays,
 // stars in the corners and a moon at the crown.

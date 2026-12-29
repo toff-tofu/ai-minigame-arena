@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { QuestAtlasCamera } from '../public/js/ui/quest-atlas-camera.js';
+import { spreadNames } from '../public/js/ui/quest-atlas-names.js';
 
 const world = { left: -1000, top: -1200, right: 1000, bottom: 400 };
 const point = ({ left, right, top, bottom }, cursor) => ({
@@ -42,4 +43,27 @@ test('Quest atlas can locate a squad, stops at the map edges, and resets', () =>
   assert.ok(camera.fit(world));
   assert.deepEqual(camera.bounds, world);
   assert.equal(camera.zoomsBy(0.5), false);
+});
+
+test('Names on the Quest atlas never print over each other', () => {
+  const box = (left, top, width = 100, height = 20) => ({ left, top, right: left + width, bottom: top + height, height });
+  const thing = (rect, hidden = false) => ({ hidden, style: {}, getBoundingClientRect: () => rect });
+  const names = [];
+  const region = (rect, hidden) => { const node = thing(rect, hidden); names.push({ node, text: node }); return node; };
+  const first = region(box(100, 100)), second = region(box(150, 95)), third = region(box(120, 110)), fourth = region(box(130, 102));
+  const away = region(box(100, 100), true);
+  const caption = thing(box(400, 200));
+  names.push({ node: thing(box(440, 180, 20, 16)), text: caption });
+  const nearPin = region(box(420, 170));
+  spreadNames(names, thing(box(0, 0, 800, 600)));
+  assert.equal(first.style.marginTop, '');
+  assert.equal(second.style.marginTop, '-20px');
+  assert.equal(third.style.marginTop, '20px');
+  assert.equal(fourth.style.visibility, 'hidden', 'no room above or below');
+  assert.equal(away.style.marginTop, undefined, 'a name off the map is left alone');
+  assert.equal(caption.style.visibility, '');
+  assert.equal(nearPin.style.marginTop, '-20px', 'a place name steps off a pin');
+  first.hidden = second.hidden = true;
+  spreadNames(names, thing(box(0, 0, 800, 600)));
+  assert.equal(fourth.style.visibility, '', 'hidden names come back when there is room');
 });

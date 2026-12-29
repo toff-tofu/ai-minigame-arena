@@ -3,8 +3,8 @@
 
 import { dyeSeason } from '../sim/today.js';
 import { WEAPONS, SPELLS, CLOAKS, LOOK, MAX_HP, KIND_NAMES, UNLOCKS, MAX_LEVEL, levelXp, randomLook, unlockLevel } from '../sim/constants.js';
-import { HORN_NAMES, unlockName } from './names.js';
-import { drawVessel, idlePose, drawWeaponIcon, drawSpellIcon, portrait, INK, BONE, CANDLE, WISP, BLOOD, TILT, alpha } from '../render/art.js';
+import { COLOR_NAMES, HORN_NAMES, unlockName } from './names.js';
+import { drawVessel, idlePose, drawWeaponIcon, drawSpellIcon, drawCloakIcon, portrait, INK, BONE, CANDLE, WISP, BLOOD, TILT, alpha } from '../render/art.js';
 import { DUNGEON_BY_ID, ALL } from '../sim/bestiary.js';
 import { $, $$, el, tarotButton, heartsHTML, toast, fmt } from './widgets.js';
 import { play } from '../audio.js';
@@ -132,16 +132,7 @@ export class DraftScreen {
     };
     wrap($('#pick-weapon'), Object.entries(WEAPONS), 'weapon', (ctx, id, size) => drawWeaponIcon(ctx, id, size), CANDLE);
     wrap($('#pick-spell'), Object.entries(SPELLS), 'spell', (ctx, id, size) => drawSpellIcon(ctx, id, size), WISP);
-    wrap($('#pick-cloak'), Object.entries(CLOAKS).filter(([, c]) => !c.hidden), 'cloak', (ctx, id, size) => {
-      const p = idlePose(this.s.vessel.look, { ...this.s.vessel.loadout, cloak: id }, 0.5, 1);
-      p.showWeapon = false;
-      p.blink = false;
-      const k = size / 74;
-      ctx.translate(0, size * 0.52);
-      ctx.scale(k, k);
-      drawVessel(ctx, p, 1.7);
-    }, BLOOD);
-    this.cloakButtons = [...$('#pick-cloak').children];
+    wrap($('#pick-cloak'), Object.entries(CLOAKS).filter(([, c]) => !c.hidden), 'cloak', (ctx, id, size) => drawCloakIcon(ctx, id, size), BLOOD);
     $('#vessel-name').value = s.vessel.name;
     this.buildLook();
     $('#stage-hearts').innerHTML = heartsHTML(MAX_HP);
@@ -204,9 +195,11 @@ export class DraftScreen {
         const open = this.app.unlocked(lk, c);
         const season = dyeSeason(c);
         if (season && !open) continue; // season dyes appear once earned
-        const b = el('button', { type: 'button', role: 'radio', class: open ? '' : 'locked', 'aria-checked': String(s.vessel.look[key] === c), style: `background:${c}`, 'aria-label': `${key === 'wool' ? 'Fur' : 'Cloak'} color ${c}${open ? '' : `, unlocks at level ${unlockLevel(lk, c)}`}`, title: season ? `Earned in ${season}` : open ? '' : `Unlocks at level ${unlockLevel(lk, c)}` });
+        const name = COLOR_NAMES[c] || 'Unnamed color';
+        const label = `${name}${season ? `, earned in ${season}` : open ? '' : `, unlocks at level ${unlockLevel(lk, c)}`}`;
+        const b = el('button', { type: 'button', role: 'radio', class: open ? '' : 'locked', 'aria-checked': String(s.vessel.look[key] === c), style: `background:${c}`, 'aria-label': label, title: label });
         b.addEventListener('click', () => {
-          if (!open) { toast(`This color unlocks at level ${unlockLevel(lk, c)}.`); return; }
+          if (!open) { toast(`${name} unlocks at level ${unlockLevel(lk, c)}.`); return; }
           s.vessel.look[key] = c;
           play('pick');
           this.buildLook();
@@ -215,8 +208,6 @@ export class DraftScreen {
         host.append(b);
       }
     }
-    // Cloak cards show the vessel wearing them, so redraw with the new look.
-    this.cloakButtons?.forEach((b) => b.redraw());
   }
 
   // Hats come from beating bosses in Delve, never from levels.

@@ -992,6 +992,9 @@ export class TrainScreen {
     const order = SENSES.map((sn, i) => i).sort((a, b) => groupOrder.indexOf(SENSES[a].group) - groupOrder.indexOf(SENSES[b].group) || a - b);
     const slotOf = new Int32Array(N_IN);
     order.forEach((i, k) => { slotOf[i] = k; });
+    // The old roll output does nothing now, so it gets no dot, no lines and no gap.
+    const lastCol = cols.length - 1, live = ACTIONS.filter((a) => a.key !== 'roll');
+    pos[lastCol] = ACTIONS.map((a) => (a.key === 'roll' ? null : [cols[lastCol].x, 14 + ((live.indexOf(a) + 0.5) / live.length) * (H - 28)]));
     pos[0] = SENSES.map((_, i) => [cols[0].x, 14 + ((slotOf[i] + 0.5) / N_IN) * (H - 28)]);
     // Connections: brighter for stronger weights; for big tiers, only the strongest.
     ctx.lineWidth = 1;
@@ -1001,6 +1004,7 @@ export class TrainScreen {
       const B = L.blk, min = cut(L);
       for (let j = 0; j < B.nOut; j++) {
         const b = pos[L.to][nodeOf(L.to, L.toOff + j)];
+        if (!b) continue;
         for (let k = 0; k < L.inCount; k++) {
           const i = L.inStart + k;
           const w = p[B.w + j * B.nIn + i];
@@ -1016,7 +1020,9 @@ export class TrainScreen {
     // Node dots light up with live activity.
     let hover = null;
     const last = cols.length - 1;
-    pos.forEach((col, l) => col.forEach(([x, y], i) => {
+    pos.forEach((col, l) => col.forEach((at, i) => {
+      if (!at) return;
+      const [x, y] = at;
       const v = l === 0 ? acts[0][i] : acts[l][cols[l].shown === cols[l].n ? i : Math.floor(i * cols[l].n / cols[l].shown)];
       const r = l === 0 || l === last ? 3.4 : 3;
       ctx.fillStyle = v >= 0 ? mix('#3a2a44', WISP, Math.min(1, Math.abs(v))) : mix('#3a2a44', BLOOD, Math.min(1, Math.abs(v)));

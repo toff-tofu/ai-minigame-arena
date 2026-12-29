@@ -266,6 +266,9 @@ h3 { font: 700 15px/1.2 var(--body); color: var(--bone); }
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+/* Draft keeps its next step, Train its mind, at the bottom. Messages come in from the top there. */
+body:has(#screen-draft:not([hidden])) .toast { top: calc(var(--top) + 14px); bottom: auto; transform: translate(-50%, -20px); }
+body:has(#screen-draft:not([hidden])) .toast.show { transform: translate(-50%, 0); }
 
 /* ------------------------------------------------------------ controls */
 
@@ -532,10 +535,10 @@ details > * + * { margin-top: 10px; }
 .shape-info { display: grid; gap: 6px; margin-bottom: 10px; font-size: 14.5px; }
 .shape-info p { margin: 0; }
 .shape-info b { color: var(--bone); }
-.slider { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 118px) 34px; align-items: center; gap: 10px; font-size: 14px; }
+.slider { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 112px) 42px; align-items: center; gap: 10px; font-size: 14px; }
 .slider input { min-width: 0; margin: 0; }
 .slider label { color: var(--bone-dim); }
-.slider output { text-align: right; font: 700 16px/1 var(--display); font-variant-numeric: tabular-nums; color: var(--bone); }
+.slider output { text-align: right; white-space: nowrap; font: 700 16px/1 var(--display); font-variant-numeric: tabular-nums; color: var(--bone); }
 
 .playbook { display: grid; gap: 10px; }
 .card-delete {
@@ -550,6 +553,7 @@ details > * + * { margin-top: 10px; }
 .card-delete::backdrop { background: rgba(15, 9, 20, 0.82); }
 .card-delete h2 { font-size: clamp(25px, 5vw, 34px); line-height: 1.05; margin-bottom: 12px; }
 .card-delete p { color: var(--bone-dim); }
+.card-delete .field { margin-top: 16px; }
 .card-delete-actions { justify-content: flex-end; margin-top: 20px; }
 .pcard {
   display: grid; grid-template-columns: auto 1fr auto; gap: 4px 10px; align-items: center; padding: 10px 12px;
@@ -716,6 +720,7 @@ details > * + * { margin-top: 10px; }
 .party-slot .plus::before, .party-slot .plus::after { content: ''; position: absolute; left: 50%; top: 50%; width: 12px; height: 1.5px; background: var(--bone-dim); transform: translate(-50%, -50%); }
 .party-slot .plus::after { transform: translate(-50%, -50%) rotate(90deg); }
 .party-actions { justify-content: space-between; }
+#party-share .btn { padding: 5px 12px; min-height: 0; font-size: 14px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
 .panel-head .party-code { color: var(--mode-accent); font: 700 15px/1 var(--body); letter-spacing: 0.12em; }
 
 .standing-top { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: center; }
@@ -768,7 +773,7 @@ details > * + * { margin-top: 10px; }
 .dungeon-details[open] summary::before { border-color: var(--mode-accent); background: var(--mode-accent); box-shadow: 0 0 8px var(--mode-accent); }
 .gate-invite { display: grid; gap: 8px; width: 100%; }
 .gate-invite .row { justify-content: center; gap: 8px; }
-.join input { width: 92px; text-transform: uppercase; letter-spacing: 0.16em; font-size: 18px; }
+.join input { width: 92px; text-transform: uppercase; letter-spacing: 0.16em; font: 800 18px/1 var(--body); }
 .status { min-height: 1.4em; color: var(--wisp); font-size: 14.5px; }
 .status.err { color: #ef8a99; }
 
@@ -787,6 +792,14 @@ details > * + * { margin-top: 10px; }
 .hud { position: absolute; left: var(--hud-inset); right: var(--hud-inset); top: var(--hud-top); display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 12px; }
 .hud-side { display: grid; gap: 10px; align-content: start; }
 .hud-unit { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; align-items: center; align-content: start; transition: opacity 300ms; }
+/* A dark plate behind each vessel's health, so a card's marker or a tree on the ground never runs into it. */
+.hud-unit { position: relative; isolation: isolate; justify-self: start; max-width: 100%; }
+.hud-foe .hud-unit { justify-self: end; }
+.hud-unit::before {
+  content: ''; position: absolute; inset: -5px -12px -5px 26px; z-index: -1; border-radius: 10px;
+  background: rgba(25, 18, 31, 0.8); box-shadow: inset 0 0 0 1px var(--line);
+}
+.hud-foe .hud-unit::before { inset: -5px 26px -5px -12px; }
 .hud-unit.down { opacity: 0.45; filter: grayscale(0.7); }
 .hud-foe .hud-unit { grid-template-columns: minmax(0, 1fr) auto; text-align: right; }
 .hud-foe .hud-portrait { grid-column: 2; grid-row: 1 / 5; }
@@ -1273,7 +1286,9 @@ details > * + * { margin-top: 10px; }
 .ffa-slots .party-slot { padding: 8px 6px; }
 .ffa-slots .party-slot b { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .ffa-slots .party-slot.empty { opacity: 0.55; min-height: 92px; }
-.ffa-room .code { font: 700 22px/1 var(--display); letter-spacing: 0.16em; color: var(--wisp); }
+/* Codes get read out loud, so they use the plain face. */
+.ffa-room .code { font: 800 25px/1 var(--body); letter-spacing: 0.16em; color: var(--wisp); }
+.seal.has-code .seal-big { font-family: var(--body); font-weight: 800; letter-spacing: 0.1em; margin-right: -0.1em; }
 @media (max-width: 520px) { .ffa-slots { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* Five foes at once: compact cards in two columns. */
@@ -1315,7 +1330,7 @@ details > * + * { margin-top: 10px; }
 .squad-switch kbd { font-size: 10px; color: var(--muted); }
 .hud-unit.commanded .hud-portrait { box-shadow: inset 0 0 0 3px #1b1321, 0 0 0 3px var(--candle), 0 0 14px rgba(240, 178, 58, 0.6); }
 
-.squad-pool button .owner, .party-slot .owner, .hud-owner { display: block; font-size: 11px; opacity: 0.65; font-weight: 400; }
+.squad-pool button .owner, .party-slot .owner, .hud-owner { display: block; font: 500 13px/1.2 var(--body); letter-spacing: 0; color: var(--bone-dim); }
 
 /* Hall of bots: each bot's own rating, and saved bots to challenge once a day. */
 .hall { grid-template-rows: auto auto auto minmax(0, 1fr); gap: 6px; }
@@ -1364,7 +1379,8 @@ details > * + * { margin-top: 10px; }
 
 /* Draft: tarot cards in a tight grid; the note about the pick sits on top. */
 .cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(60px, 1fr)); gap: 8px 4px; justify-items: center; align-items: start; }
-.cards-grid .tcard span { font-size: 13px; text-align: center; line-height: 1.05; max-width: 64px; }
+/* The card is 60px wide and a long name may reach into the gap beside it, but it never breaks inside a word. */
+.cards-grid .tcard span { font-size: 13px; text-align: center; line-height: 1.05; width: 68px; margin-inline: -4px; letter-spacing: 0; overflow-wrap: normal; }
 .draft-loadout .pick-note { min-height: 4.3em; max-width: none; }
 .draft-loadout, .draft-sidebar { background: linear-gradient(rgba(36, 27, 45, 0.92), rgba(28, 21, 35, 0.92)); }
 .draft-loadout { padding: 18px 18px 16px; gap: 0; }
@@ -1406,6 +1422,20 @@ details > * + * { margin-top: 10px; }
 
 @media (min-width: 1101px) and (max-height: 830px) {
   .lobby .seal { width: clamp(170px, 15vw, 210px); }
+  /* Laptops: the party is a short strip that stays in view while the gate scrolls above it. */
+  #lobby .gate { padding-block: 14px 12px; }
+  #lobby .gate-line { min-height: 1lh; max-width: none; }
+  #lobby .seal { width: clamp(138px, calc(52vh - 214px), 190px); margin: 0; }
+  #lobby .party { position: sticky; bottom: 0; z-index: 2; gap: 8px; padding-block: 13px; background: linear-gradient(#261c2f, #1c1523); }
+  #lobby .party .party-slot { grid-template-columns: 44px minmax(0, 1fr); column-gap: 8px; align-content: center; justify-items: start; min-height: 60px; padding: 6px 8px; text-align: left; }
+  #lobby .party .party-slot canvas { grid-row: 1 / 3; width: 44px !important; height: 44px !important; }
+  #lobby .party .party-slot .plus { grid-row: 1 / 3; justify-self: center; }
+  #lobby .party .party-slot :is(b, small, .owner) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  #lobby .party .party-slot b { font-size: 16px; }
+  #lobby .party .party-slot small { font-size: 12px; line-height: 1.2; }
+  #lobby .party-actions { gap: 6px; }
+  #lobby .party-actions .btn { padding-inline: 10px; font-size: 14px; }
+  #lobby .ffa-slots .party-slot { padding: 4px; min-height: 74px; }
   .draft-sidebar .options button { width: 40px; height: 40px; }
 }
 
@@ -1676,7 +1706,7 @@ button.quest-camp-pin:focus-visible { outline: 2px solid #faecc0; }
 .award-feed b { color: var(--candle); white-space: nowrap; }
 @keyframes award-in { from { opacity: 0; transform: translateY(8px); } }
 @media (prefers-reduced-motion: reduce) { .award-feed li { animation: none; } }
-.nm .title, .hud-owner.title { color: var(--candle); opacity: 1; }
+.nm .title, .hud-owner.title { color: var(--candle); }
 select.title { max-width: 100%; margin-top: 2px; padding: 1px 2px; border: 1px solid var(--line); background: var(--night); font-size: 12px; }
 
 body.play { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
@@ -1751,6 +1781,8 @@ body.in-opening > :is(.topbar, main:not(.opening)) { display: none; }
   .hud-side { gap: 4px; }
   .hud-unit, .hud-foe .hud-unit { gap: 3px 7px; }
   .hud .hud-portrait { grid-row: 1; width: 32px; height: 32px; }
+  .hud .hud-unit::before { inset: -4px -6px; }
+  .hud:has(.pair, .crowd) .clock-note { width: 56px; }
   .hud-name, .hud-side.pair .hud-name { font-size: 16px; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .hud-unit > :is(.hearts, .spirit, .hud-card, .hud-values, .hud-spell) { grid-column: 1 / -1; }
   .hud-card { font-size: 12px; }

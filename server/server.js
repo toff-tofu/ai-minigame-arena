@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { accountId, handleAccount, onlineAccount } from './accounts.js';
 import { fileProgressStore, handleProgress, openLevel40Grant, resetFileProgress } from './progress.js';
+import { defaultUsername } from './usernames.js';
 import { createAssets } from './assets.js';
 import { handleUpgrade } from './ws.js';
 import { createDelve } from './delve.js';
@@ -128,7 +129,7 @@ function createProfile(id, key) {
 }
 
 function accountUsername(id) {
-  return ladder[id]?.username ?? `Player-${id.slice(7, 15)}`;
+  return ladder[id]?.username ?? defaultUsername(id);
 }
 
 function profileName(p) {
@@ -215,6 +216,10 @@ function publicProfile(p) {
 function ladderTop(n = 25) {
   return Object.values(ladder).filter((p) => p.fights).sort((a, b) => b.rating - a.rating).slice(0, n)
     .map((p, i) => ({ rank: i + 1, id: p.id, name: profileName(p), look: p.look, rating: p.rating, wins: p.wins, losses: p.losses, draws: p.draws, fights: p.fights }));
+}
+
+function sendStanding(c) {
+  send(c, { t: 'ladder', top: ladderTop(), bots: botLadder(), me: c.profile ? publicProfile(c.profile) : null });
 }
 
 // ---------------------------------------------------------------- bots: ratings and the hall
@@ -771,7 +776,8 @@ function settle(m, tickTime) {
   }
   if (shuttingDown || m.saving || tickTime < (m.saveRetryAt ?? 0)) return false;
   m.saving = true;
-  writeLadder(() => saveMatchResult(m, r)).catch((err) => {
+  // A fight that ends after the month turns belongs to the new season.
+  writeLadder(async () => { await journal.closeSeason(); await saveMatchResult(m, r); }).catch((err) => {
     console.error(`Could not save ranked match ${m.id}:`, err.code ?? err.name);
     m.saveRetryAt = performance.now() + 1000;
   }).finally(() => { m.saving = false; });
@@ -1044,7 +1050,7 @@ function leaveLastMatches(...group) {
 
 // Party dungeons (Delve) live in their own module.
 const replays = createReplays(store);
-const journal = createJournal({ ladder, hall, store, replays, send, saveLadder, writeLadder, clients, rivals, cleanVessel, profileName, hallKey, hallVessel });
+const journal = createJournal({ ladder, hall, store, replays, send, saveLadder, writeLadder, clients, rivals, cleanVessel, profileName, hallKey, hallVessel, sendStanding });
 const delve = createDelve({
   send, makeCode, cleanVessel, blocked,
   onClear(c) {
@@ -1127,7 +1133,7 @@ function onMessage(c, raw) {
     }
     case 'queue': enqueue(c, msg.mode, msg.squad); break;
     case 'ladder':
-      send(c, { t: 'ladder', top: ladderTop(), bots: botLadder(), me: c.profile ? publicProfile(c.profile) : null });
+      sendStanding(c);
       break;
     case 'hall':
       if (c.profile) send(c, hallList(c.profile));
@@ -1308,7 +1314,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
 
 // Seasons turn over at midnight UTC on the first, or when the server next wakes.
 await journal.rollSeasons();
-setInterval(() => { if (!shuttingDown) void journal.rollSeasons(); }, 60_000).unref();
+setInterval(() => { if (!shuttingDown) void journal.rollSeasons(); }, 5_000).unref();
 void replays.prune();
 setInterval(() => void replays.prune(), 6 * 3600_000).unref();
 

@@ -4,6 +4,7 @@ import { QUEST_STRONGHOLDS, QUEST_TIDESTONES } from '../sim/quest-sites.js';
 import { ALL } from '../sim/bestiary.js';
 import { drawQuestChart } from '../render/quest.js';
 import { QuestAtlasCamera } from './quest-atlas-camera.js';
+import { spreadNames } from './quest-atlas-names.js';
 import { el } from './widgets.js';
 import { BARGE, QUEST_CLEARINGS } from '../sim/quest-adventures.js';
 
@@ -118,21 +119,28 @@ export function questAtlas({ canvas, markers, controls, summary, onCamp, onLocat
     pins.push({ node, x, y, layer });
     return node;
   };
-  const label = (text, x, y, layer) => place(el('span', { class: 'quest-region-name', text }), x, y, layer);
+  // Names that would print over each other: the wider places come first.
+  const names = [];
+  const label = (text, x, y, layer) => name(place(el('span', { class: 'quest-region-name', text }), x, y, layer));
+  const name = (node, text = node) => { names.push({ node, text }); return node; };
   label('Tidelands', 0, 1000, 'overview');
   for (const region of Object.values(QUEST_FRONTIER)) label(region.name, ...region.chart, 'overview');
-  for (const { areas } of Object.values(QUEST_SUBAREAS)) {
-    for (const { name, x, y } of areas) label(name, x, y, 'detail');
-  }
   for (const [id, region] of Object.entries(QUEST_REGIONS)) {
     if (!QUEST_FRONTIER[id]) label(region.name, ...region.chart, 'detail');
+  }
+  for (const { areas } of Object.values(QUEST_SUBAREAS)) {
+    for (const { name, x, y } of areas) label(name, x, y, 'detail');
   }
   for (const boss of QUEST_LANDMARKS) {
     const name = `${boss.name} · ${ALL[boss.type].name}`;
     place(el('span', { class: 'quest-landmark', role: 'img', 'aria-label': name, title: name }), boss.x, boss.y);
   }
-  const pin = (cls, site, name, caption) => [site.id, place(el('span',
-    { class: cls, title: name }, caption ? el('b', { text: name }) : null), site.x, site.y, 'detail')];
+  const pin = (cls, site, title, caption) => {
+    const text = caption ? el('b', { text: title }) : null;
+    const node = place(el('span', { class: cls, title }, text), site.x, site.y, 'detail');
+    if (text) name(node, text);
+    return [site.id, node];
+  };
   const holds = new Map(QUEST_STRONGHOLDS.map((hold) => pin('quest-hold-pin', hold, hold.name, true)));
   const stones = new Map(QUEST_TIDESTONES.map((stone) => pin('quest-stone-pin', stone, stone.name ?? 'Tidestone')));
   for (const clearing of QUEST_CLEARINGS) pin('quest-adventure-pin clearing', clearing, clearing.name, true);
@@ -168,6 +176,7 @@ export function questAtlas({ canvas, markers, controls, summary, onCamp, onLocat
         if (layer === 'always' || (overview ? layer === 'overview' : layer === 'detail')) positionMarker(node, x, y, bounds);
         else node.hidden = true;
       }
+      spreadNames(names, viewport);
       zoomIn.disabled = !camera.zoomsBy(zoomStep);
       zoomOut.disabled = world.disabled = !camera.zoomsBy(1 / zoomStep);
       onView?.(bounds);

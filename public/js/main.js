@@ -186,6 +186,7 @@ const screens = {
   quest: new QuestScreen(app),
 };
 const phaseLinks = $$('.path a');
+let saveUsername = null;
 if (account) {
   screens.fight = new FightScreen(app);
   screens.delve = new DelveScreen(app);
@@ -195,7 +196,7 @@ if (account) {
     app.refreshChip();
     screens.draft.build();
   });
-  initUsernameForm(account, () => {
+  saveUsername = initUsernameForm(account, () => {
     app.refreshChip();
     if (app.active === 'fight') {
       screens.fight.renderLobby();
@@ -272,7 +273,34 @@ function route() {
   }
   window.scrollTo(0, 0);
   void progress.refresh();
+  if (next === 'fight' || next === 'delve') setTimeout(askForName, 700);
 }
+
+// Other players see a stand-in name until the player picks one. Asks once per
+// account on this device, the first time they reach a screen where it shows.
+function askForName() {
+  const key = `skirry.asked-name.${account.account}`;
+  let asked = true;
+  try { asked = !!localStorage.getItem(key); } catch { /* storage unavailable: never nag */ }
+  if (asked || account.usernameSet || !['fight', 'delve'].includes(app.active)) return;
+  if (document.querySelector('dialog[open]') || screens.fight.net.state === 'searching' || combatModes.some((name) => screens[name]?.combatActive)) return;
+  try { localStorage.setItem(key, '1'); } catch { return; }
+  $('#name-prompt-now').textContent = account.username;
+  $('#name-prompt').showModal();
+}
+$('#name-prompt-later').addEventListener('click', () => $('#name-prompt').close());
+$('#name-prompt-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const save = $('#name-prompt-save'), status = $('#name-prompt-status');
+  if (save.disabled) return;
+  save.disabled = true;
+  status.hidden = true;
+  const problem = await saveUsername($('#name-prompt-input').value);
+  save.disabled = false;
+  if (!problem) { $('#name-prompt').close(); toast(`Other players will see you as ${account.username}.`); return; }
+  status.textContent = problem;
+  status.hidden = false;
+});
 window.addEventListener('hashchange', route);
 window.addEventListener('resize', () => screens[app.active]?.resize?.());
 
@@ -336,5 +364,5 @@ startScreenLoop(() => screens[app.active], globalThis, () => [screens.fight, scr
 if (!state.seenIntro) {
   state.seenIntro = true;
   app.save(true);
-  setTimeout(() => toast('Make a vessel in Draft, then teach its mind in Train. Each vessel has its own save slot.', 6000), 600);
+  setTimeout(() => { if (app.active === 'draft') toast('Make a vessel in Draft, then teach its mind in Train. Each vessel has its own save slot.', 6000); }, 600);
 }

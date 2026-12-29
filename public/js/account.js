@@ -408,6 +408,8 @@ async function openSession() {
   return guestSession();
 }
 
+// Fills the Account form and returns the save it uses, which answers with what
+// went wrong, or nothing.
 export function initUsernameForm(account, onSaved) {
   const form = document.getElementById('username-form');
   const input = document.getElementById('account-username');
@@ -445,31 +447,31 @@ export function initUsernameForm(account, onSaved) {
     }
   }
 
+  const submit = async (name) => {
+    try {
+      const response = await put(name);
+      if (response.ok) {
+        applied((await response.json()).username);
+        onSaved();
+        return '';
+      }
+      if (response.status === 400) return 'Use up to 18 letters, numbers, spaces, hyphens, or underscores, including at least one letter or number.';
+      if (response.status === 409) return 'Another player has that name, or one very close to it. Please pick another.';
+      if (response.status === 401 || response.status === 412) return 'Reload the page to check your sign-in.';
+    } catch { /* offline, or the server is restarting */ }
+    return 'Could not save your username. Please try again.';
+  };
+
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (save.disabled) return;
     save.disabled = true;
     input.readOnly = true;
     feedback.hidden = true;
-    try {
-      const response = await put(input.value);
-      if (response.ok) {
-        applied((await response.json()).username);
-        feedback.textContent = 'Username saved.';
-        onSaved();
-      } else if (response.status === 400) {
-        feedback.textContent = 'Use up to 18 letters, numbers, spaces, hyphens, or underscores, including at least one letter or number.';
-      } else if (response.status === 409) {
-        feedback.textContent = 'Another player has that name, or one very close to it. Please pick another.';
-      } else if (response.status === 401 || response.status === 412) {
-        feedback.textContent = 'Reload the page to check your sign-in.';
-      } else throw new Error('Username update failed');
-    } catch {
-      feedback.textContent = 'Could not save your username. Please try again.';
-    } finally {
-      feedback.hidden = false;
-      input.readOnly = false;
-      save.disabled = false;
-    }
+    feedback.textContent = await submit(input.value) || 'Username saved.';
+    feedback.hidden = false;
+    input.readOnly = false;
+    save.disabled = false;
   });
+  return submit;
 }

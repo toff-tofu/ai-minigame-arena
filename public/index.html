@@ -72,6 +72,22 @@
     </form>
   </dialog>
 
+  <dialog class="card-delete frame" id="name-prompt" aria-labelledby="name-prompt-title" aria-describedby="name-prompt-help">
+    <h2 class="ornate" id="name-prompt-title">What should other players call you?</h2>
+    <p id="name-prompt-help">For now you are <b id="name-prompt-now"></b>. You can change your name any time in Draft, under Account.</p>
+    <form id="name-prompt-form">
+      <label class="field">
+        <span>Public username. Use a nickname.</span>
+        <input id="name-prompt-input" maxlength="18" autocomplete="off" spellcheck="false" aria-describedby="name-prompt-status" required autofocus>
+      </label>
+      <p class="fine" id="name-prompt-status" role="status" hidden></p>
+      <div class="row card-delete-actions">
+        <button class="btn btn-quiet" id="name-prompt-later" type="button">Not now</button>
+        <button class="btn btn-primary" id="name-prompt-save" type="submit">Save name</button>
+      </div>
+    </form>
+  </dialog>
+
   <ul class="award-feed" id="award-feed" role="status"></ul>
   <dialog class="save-conflict away-dialog frame" id="away-dialog" aria-labelledby="away-title" aria-describedby="away-summary">
     <h2 class="ornate" id="away-title">While you were away</h2>
@@ -420,7 +436,7 @@
           </section>
 
           <section class="lobby-panel party frame" aria-labelledby="party-title">
-            <div class="panel-head"><h3 id="party-title">Party</h3><span class="party-code" id="party-code"></span></div>
+            <div class="panel-head"><h3 id="party-title">Party</h3><span class="party-code" id="party-code"></span><span id="party-share"></span></div>
             <div class="party-slots" id="party-slots"></div>
             <div class="row party-actions" id="party-actions"></div>
           </section>

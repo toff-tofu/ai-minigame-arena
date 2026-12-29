@@ -12,6 +12,7 @@ import { makeRng } from '../public/js/sim/rng.js';
 import { createMind, encodeParams } from '../public/js/sim/brain.js';
 import { Match } from '../public/js/sim/match.js';
 import { LOOK, MAX_HP } from '../public/js/sim/constants.js';
+import { createJournal } from '../server/journal.js';
 import { SEASON_DYES, TWISTS, applyTwist, dailyDelveFor, dailyFor, dailyScore, dayKey, feedFlame, flameOn, noteFeats, questsFor, seasonOf, softReset, titleOf } from '../public/js/sim/today.js';
 import { openStore } from '../server/db.js';
 
@@ -289,6 +290,55 @@ test('a new season rewards the last one and resets everyone halfway, once', asyn
   assert.equal(saved[idle.id].rating, 1250);
   assert.equal(saved[idle.id].journal, undefined, 'no reward without a fight');
   assert.equal(saved[early.id].rating, 1300, 'preseason ratings carry over');
+});
+
+// Starts a server whose clock is a few seconds short of a season's first moment.
+function beforeSeason(t, at, data) {
+  const clock = `const R=Date,o=${Date.parse(at) - 4000 - Date.now()};globalThis.Date=class extends R{constructor(...a){a.length?super(...a):super(R.now()+o)}static now(){return R.now()+o}}`;
+  return startServer(t, data, { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(clock)}` });
+}
+
+test('Season 1 starts for a player who is online, with their rating kept and a fresh fight count', async (t) => {
+  const port = await beforeSeason(t, '2027-01-01', seedData([profile(1, { rating: 1400, fights: 7, season: 'pre', seasonFights: 7 })]));
+  const c = await connect(t, port, 'Ash', 1, { id: hex(1), key: 'key-1' });
+  assert.equal((await c.wait('today')).season.id, 'pre');
+  const first = await c.wait('today', (m) => m.season.number === 1);
+  assert.equal(first.season.fights, 0, 'preseason fights never count');
+  assert.equal((await c.wait('ladder')).me.season, '2027-01');
+  assert.equal(c.seen.filter((m) => m.t === 'ladder').at(-1).me.rating, 1400);
+  assert.ok(!c.seen.some((m) => m.t === 'award' && /finished/.test(m.text)));
+});
+
+test('a player who is online when a season ends sees the reset and their rewards at once', async (t) => {
+  const bots = { [hex(11)]: record({ name: 'Ash', rating: 1400, fights: 9 }) };
+  const port = await beforeSeason(t, '2027-02-01', seedData([profile(1, { rating: 1600, fights: 9, season: '2027-01', seasonFights: 9, bots })]));
+  const c = await connect(t, port, 'Ash', 1, { id: hex(1), key: 'key-1' });
+  await c.wait('award', (m) => m.text === 'You finished the Frost Moon in place 1.');
+  const { me } = await c.wait('ladder', (m) => m.me.season === '2027-02');
+  assert.deepEqual([me.rating, me.bots[hex(11)].rating], [1300, 1200]);
+  const today = await c.wait('today', (m) => m.dyes.length);
+  assert.equal(today.season.fights, 0);
+  assert.equal((await c.wait('away')).items[0].kind, 'season');
+});
+
+test('a season that cannot be saved changes nothing, then closes once', async () => {
+  const season = seasonOf().id === '2027-01' ? '2027-02' : '2027-01';
+  const p = profile(1, { rating: 1600, season, seasonFights: 5, journal: { inbox: [] } });
+  const kept = p.journal, before = structuredClone(p), saves = [];
+  let down = true;
+  const journal = createJournal({
+    ladder: { [p.id]: p }, clients: new Map(), writeLadder: async (work) => work(),
+    store: { async saveProfiles(list) { if (down) throw new Error('down'); saves.push(structuredClone(list)); } },
+  });
+  await journal.rollSeasons();
+  assert.deepEqual(p, before);
+  down = false;
+  await journal.rollSeasons();
+  await journal.rollSeasons();
+  assert.equal(p.rating, 1300);
+  assert.equal(p.journal, kept, 'the journal is changed in place');
+  assert.equal(saves.length, 1);
+  assert.deepEqual(saves[0][0], p);
 });
 
 test('replays are pruned by age and by number', () => {

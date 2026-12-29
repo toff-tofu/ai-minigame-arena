@@ -438,6 +438,7 @@ export class FightScreen {
     const searching = n.state === 'searching' && n.queueMode === mode;
     const circle = mode === 'ffa' ? n.ffa : null;
     seal.hidden = !!circle;
+    seal.classList.toggle('has-code', mode === 'friendly' && !!this.roomCode && !live && n.state !== 'offline');
     seal.dataset.state = live ? 'fighting' : mode === 'self' ? 'idle' : searching ? 'searching' : n.state === 'offline' ? 'offline' : 'idle';
     $('#gate-auto-label').textContent = mode === 'self' ? 'Auto cards for your bot' : isSquad(mode) ? 'Auto cards for your lead vessel' : 'Auto cards for your vessel';
     if (live) {
@@ -520,7 +521,8 @@ export class FightScreen {
       onCreate: () => this.withServer(() => this.send({ t: 'partyCreate' })),
       onJoin: (code) => this.withServer(() => this.send({ t: 'partyJoin', code })),
       onLeave: () => this.send({ t: 'partyLeave' }),
-    }), el('button', { type: 'button', class: 'btn btn-quiet', text: `Share ${vessel.name}`, title: `Make a link that lets a friend fight ${vessel.name} without an account`,
+    }));
+    $('#party-share').replaceChildren(el('button', { type: 'button', class: 'btn btn-quiet', text: `Share ${vessel.name}`, title: `Make a link that lets a friend fight ${vessel.name} without an account`,
       onclick: () => this.withServer(() => { this.hello(); this.send({ t: 'link' }); }) }));
   }
 
@@ -610,7 +612,7 @@ export class FightScreen {
     const others = h?.others || [];
     const left = h?.left ?? others.filter((b) => b.ready).length;
     const busy = (this.match && !this.match.result) || this.net.state === 'searching';
-    const go = el('button', { type: 'button', class: 'btn', text: left ? `Duel a random bot (${left} left)` : 'All dueled today', title: left ? 'The hall picks a saved bot you have not dueled today. Rated.' : 'You have dueled every saved bot today. They are ready again after midnight UTC.' });
+    const go = el('button', { type: 'button', class: 'btn', text: left ? `Duel a random bot (${left} left)` : others.length ? 'All dueled today' : 'No bots to duel', title: left ? 'The hall picks a saved bot you have not dueled today. Rated.' : !others.length ? 'Other players\u2019 bots appear here after their rated fights.' : 'You have dueled every saved bot today. They are ready again after midnight UTC.' });
     go.disabled = !left || busy;
     go.addEventListener('click', () => this.challenge());
     $('#hall-note').replaceChildren(go);

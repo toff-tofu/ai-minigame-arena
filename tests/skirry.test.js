@@ -621,7 +621,7 @@ test('a bot keeps its own name, shown under its owner\'s public username', { tim
     method: 'PUT', headers: { ...sessionHeaders, 'Content-Type': 'application/json', 'X-Skirry-Account': account },
     body: JSON.stringify({ username }),
   });
-  assert.match((await getAccount()).username, /^Player-/);
+  assert.match((await getAccount()).username, /^[A-Z][a-z]+ [A-Z][a-z]+ \d{3}$/);
   assert.equal((await saveUsername('Bad<name')).status, 400);
   assert.equal((await saveUsername('Moon Fern', {})).status, 401);
   const saved = await saveUsername(' Moon Fern ');
