@@ -6,6 +6,7 @@
 import { DT, SPIRIT_MAX } from './constants.js';
 import { applyDamage, rad } from './sim.js';
 import { slow, TICK_KINDS } from './arcana.js';
+import { inTurn } from './turns.js';
 import { abyssOutMul, abyssInMul, abyssAfterDamage, abyssKnockout, abyssTick } from './abyss.js';
 
 const emit = (world, e) => world.events.push(e);
@@ -124,7 +125,7 @@ export function cloakTick(world) {
     world.martyrs.length = 0;
   }
   for (const f of fs) { f.dmgBuff = 1; f.spiritBuff = 1; }
-  for (const f of fs) {
+  for (const f of inTurn(world)) {
     if (f.mirrorCd > 0) f.mirrorCd -= DT;
     if (f.hourCd > 0) f.hourCd -= DT;
     if (f.wardT > 0) f.wardT -= DT;

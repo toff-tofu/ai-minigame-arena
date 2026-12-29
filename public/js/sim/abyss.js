@@ -15,6 +15,7 @@ import {
 } from './sim.js';
 import { weaponHit, slow, bounce, addArc, dropArc, mineArc, TICK_KINDS, WEAPON_KINDS } from './arcana.js';
 import { fieldNorm } from './field.js';
+import { inTurn } from './turns.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -1590,7 +1591,7 @@ export function abyssTick(world) {
   if (up && !world.moonUp) emit(world, { type: 'moonRise' });
   if (!up && world.moonUp) emit(world, { type: 'moonSet' });
   world.moonUp = up ? moon : null;
-  for (const f of fs) {
+  for (const f of inTurn(world)) {
     if (f.st === 'dead') { f.abySpeed = 1; continue; }
     const c = f.cloak;
     if (!f.abyInit) {
@@ -1721,7 +1722,7 @@ function hexLight(world, f) {
 
 // After physics: conditions that tick on fighters.
 export function abyssStatuses(world) {
-  for (const f of world.fighters) {
+  for (const f of inTurn(world)) {
     if (f.sawRev > 0 && f.st !== 'attack') f.sawRev = Math.max(0, f.sawRev - 3 * DT);
     if (f.twinT > 0) f.twinT -= DT;
     if (f.webT > 0) f.webT -= DT;

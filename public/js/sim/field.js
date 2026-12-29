@@ -12,6 +12,7 @@
 
 import { DT, EDGE_R, BODY_R } from './constants.js';
 import { applyDamage } from './sim.js';
+import { inTurn } from './turns.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -165,7 +166,7 @@ function segDist(x, y, x1, y1, x2, y2) {
 // Per step: traps fire, mires slow, and the minds' danger list is rebuilt.
 export function updateField(world) {
   const time = world.time;
-  const fs = world.fighters;
+  const fs = inTurn(world);
   for (const f of fs) f.fieldSlow = 1;
   const dangers = world.room ? null : (world.dangers = world.dangers || []);
   if (dangers) dangers.length = 0;

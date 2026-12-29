@@ -11,6 +11,7 @@ import {
   tryHit, enemies, foeOf, wallCut, closestOnSegment, clampToBounds, outOfBounds, rad, angleDiff, wrapAngle, swingReaches,
 } from './sim.js';
 import { freshCloakState } from './cloaks.js';
+import { inTurn } from './turns.js';
 import { fieldNorm } from './field.js';
 import { ABYSS_WEAPON_KINDS, ABYSS_TICK_KINDS, ABYSS_SHOTS, ABYSS_LOBS } from './abyss-kinds.js';
 import {
@@ -483,7 +484,7 @@ export function releaseArcanaSpell(world, f, kind) {
 
 // Conditions on fighters. Runs after physics, so tethers can pull bodies back.
 export function tickStatuses(world) {
-  for (const f of world.fighters) {
+  for (const f of inTurn(world)) {
     if (f.slowT > 0) { f.slowT -= DT; if (f.slowT <= 0) f.slowK = 1; }
     if (f.rootT > 0) f.rootT -= DT;
     if (f.silenceT > 0) f.silenceT -= DT;

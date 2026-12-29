@@ -6,6 +6,7 @@ import {
   DT, ARENA_R, EDGE_R, BODY_R, MAX_HP, MOVE_SPEED, ACCEL, KNOCK_DECAY, TURN_RATE,
   SPIRIT_MAX, SPIRIT_START, SPIRIT_REGEN, SPIRIT_PER_DMG, WEAPONS, SPELLS, CLOAKS, spellKind, weaponArt } from './constants.js';
 import { makeRng } from './rng.js';
+import { inTurn } from './turns.js';
 import {
   freshStatus, weaponRelease, swingDamage, afterSwingHit, afterWhiff, weaponHit, releaseArcanaSpell, updateArcana, tickStatuses, TICK_KINDS, slow,
 } from './arcana.js';
@@ -148,6 +149,7 @@ export function createWorld({ fighters, seed = 1, ring = null, hitstop = true, a
     rng,
     tick: 0,
     time: 0,
+    turnSeed: seed >>> 0, // decides who acts first in each step (turns.js)
     fighters: f,
     hazards: [], // pending blooms
     walls: [],
@@ -749,7 +751,7 @@ function ring(world) {
     const k = clamp((world.time - r.start) / Math.max(1e-3, r.end - r.start), 0, 1);
     world.borderR = r.from + (r.to - r.from) * k;
   }
-  for (const f of world.fighters) {
+  for (const f of inTurn(world)) {
     if (f.st === 'dead') continue;
     if (fieldNorm(world, f.x, f.y) > world.borderR) {
       f.burnT += DT;
@@ -770,7 +772,7 @@ export function step(world, actions) {
   world.events.length = 0;
   world.stop = 0;
   const ext = world.ext;
-  for (const f of world.fighters) {
+  for (const f of inTurn(world)) {
     if (world.delveFighting) delveRegen(f);
     if (f.mon && ext) ext.control(world, f);
     else control(world, f, actions[f.side] || {});

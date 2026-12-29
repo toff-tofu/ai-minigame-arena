@@ -131,7 +131,8 @@ export class DraftScreen {
       host.append(...buttons);
     };
     wrap($('#pick-weapon'), Object.entries(WEAPONS), 'weapon', (ctx, id, size) => drawWeaponIcon(ctx, id, size), CANDLE);
-    wrap($('#pick-spell'), Object.entries(SPELLS), 'spell', (ctx, id, size) => drawSpellIcon(ctx, id, size), WISP);
+    const spells = Object.entries(SPELLS).sort(([a], [b]) => unlockLevel('spell', a) - unlockLevel('spell', b));
+    wrap($('#pick-spell'), spells, 'spell', (ctx, id, size) => drawSpellIcon(ctx, id, size), WISP);
     wrap($('#pick-cloak'), Object.entries(CLOAKS).filter(([, c]) => !c.hidden), 'cloak', (ctx, id, size) => drawCloakIcon(ctx, id, size), BLOOD);
     $('#vessel-name').value = s.vessel.name;
     this.buildLook();
