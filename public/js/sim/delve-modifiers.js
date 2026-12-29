@@ -128,13 +128,15 @@ const AGAINST_DARK = new Set(['duskmantle', 'patient-flame', 'borrowed-light', '
 
 // A room rolls independently of layout and combat randomness, so the cards
 // never affect dungeon plans. `room` says what the cards would meet there:
-// { boss, traps, allies, hurt, fallen }. Without it any card can come up.
+// { boss, traps, allies, hurt, fallen }, with `dark` if the dark comes at once
+// anyway and `idle` for cards the room has no use for. Without it any card can
+// come up.
 export function rollDelveModifiers(seed, roomIndex, room = null) {
   const rng = makeRng(hashString(`delve-modifiers:${seed}:${roomIndex}`));
   const has = { ...room, onward: !room?.boss };
-  const useful = (card) => !room || !NEEDS[card.id] || has[NEEDS[card.id]];
+  const useful = (card) => !room || (!room.idle?.includes(card.id) && (!NEEDS[card.id] || has[NEEDS[card.id]]));
   const enemy = rng.pick(ENEMY_MODIFIERS.filter(useful));
   const party = rng.pick(PARTY_MODIFIERS.filter((card) => useful(card)
-    && (!room || !AGAINST_DARK.has(card.id) || enemy.effects.darkNow)));
+    && (!room || !AGAINST_DARK.has(card.id) || room.dark || enemy.effects.darkNow)));
   return { party, enemy };
 }

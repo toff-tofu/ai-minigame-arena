@@ -45,7 +45,7 @@ const LOOKS = {
   web: { core: '#ffffff', glow: '#bfe6ff' },
 };
 const lookOf = (k) => LOOKS[k] || LOOKS.orb;
-const STRIKE_COLOR = { thorn: '#5d7a3a', spike: '#c8c0b0', ice: '#bfe6ff', icicle: '#bfe6ff', tentacle: '#5a3a6a', hand: '#d9cfb8', reed: '#5c7a48', spore: '#9fd06a', fire: '#ff8a3a', pillar: '#ff8a3a', rune: '#c9a4ff', dust: '#8f8a7c', water: '#6a9a7a', sound: '#f4c56a' };
+const STRIKE_COLOR = { thorn: '#5d7a3a', spike: '#c8c0b0', ice: '#bfe6ff', icicle: '#bfe6ff', tentacle: '#5a3a6a', hand: '#d9cfb8', reed: '#5c7a48', spore: '#9fd06a', fire: '#ff8a3a', pillar: '#ff8a3a', rune: '#c9a4ff', star: '#ffe9a8', dust: '#8f8a7c', water: '#6a9a7a', sound: '#f4c56a' };
 
 // ---------------------------------------------------------------- room scenes
 
@@ -416,9 +416,9 @@ export class DungeonArena extends Arena {
       fx.ring(e.x, e.y, r * 0.3, r * 1.1, 0.4, col, 4);
       fx.dust(e.x, e.y, 10, r * 0.6, col, 12);
       snd('bloom', { pan, gap: 0.06 });
-    } else if (e.look === 'rune') {
-      fx.ring(e.x, e.y, 4, r * 1.2, 0.45, '#c9a4ff', 5);
-      fx.sparks(e.x, e.y, 10, 0, -1, 12, '#c9a4ff', 300);
+    } else if (e.look === 'rune' || e.look === 'star') {
+      fx.ring(e.x, e.y, 4, r * 1.2, 0.45, col, 5);
+      fx.sparks(e.x, e.y, 10, 0, -1, 12, col, 300);
       snd('bloom', { pan, gap: 0.06 });
     } else if (e.look === 'dust') {
       fx.ring(e.x, e.y, 10, r * 1.1, 0.34, BONE, big ? 7 : 4);
@@ -449,8 +449,10 @@ export class DungeonArena extends Arena {
     const R = w?.room || this.layout;
     if (!R) return super.updateCamera(dt, snap);
     // The whole room fits on screen; the view leans toward the party.
+    // `insets` is the height the screen's controls take at the top and bottom.
+    const { top, bottom } = this.opts.insets || { top: 22, bottom: 22 };
     const fitW = (this.W - 40) / (R.hw * 2 + 120);
-    const fitH = (this.H - 60) / ((R.hh * 2 + 140) * TILT + 120);
+    const fitH = (this.H - 16 - top - bottom) / ((R.hh * 2 + 140) * TILT + 120);
     let tz = Math.min(fitW, fitH);
     tz = clamp(tz, 0.35, this.opts.maxZoom);
     const vs = w.fighters.filter((f) => !f.mon && f.st !== 'dead');
@@ -466,6 +468,7 @@ export class DungeonArena extends Arena {
       cy += (c.focusY - cy) * k * 0.6;
       tz *= 1 + 0.25 * k;
     }
+    cy -= (top - bottom) / 2 / (tz * TILT);
     if (snap) { c.x = cx; c.y = cy; c.zoom = tz; return; }
     const k1 = 1 - Math.exp(-dt * 2.6), k2 = 1 - Math.exp(-dt * 2);
     c.x += (cx - c.x) * k1;
@@ -637,6 +640,7 @@ export class DungeonArena extends Arena {
     ctx.setTransform(base);
     this.fx.drawParticles(ctx, (x, y, zz) => this.project(x, y, zz), z, false);
     this.drawMonsterBars(ctx, w);
+    this.drawOverhead(ctx, w);
     this.drawSquadNames?.(ctx);
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -687,7 +691,7 @@ export class DungeonArena extends Arena {
     ctx.save();
     ctx.translate(sx, sy);
     if (f.st === 'hurt') ctx.translate((Math.random() - 0.5) * 3, 0);
-    ctx.scale(s * a.sx, s * a.sy);
+    ctx.scale(s * a.sx * (m.size || 1), s * a.sy * (m.size || 1));
     if (m.def.fades && !f.hidden) ctx.globalAlpha *= 0.65 + 0.3 * Math.sin(this.time * 2 + i);
     drawCreature(ctx, m.type, pose, Math.max(1.4, 2 / s));
     ctx.restore();
@@ -706,6 +710,39 @@ export class DungeonArena extends Arena {
       ctx.fillStyle = BLOOD;
       ctx.fillRect(sx - bw / 2, sy, bw * k, 2.5);
     }
+  }
+
+  // Snores over sleeping monsters, and stars on their way down.
+  drawOverhead(ctx, w) {
+    const z = this.cam.zoom;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = BONE; ctx.strokeStyle = INK; ctx.lineJoin = 'round';
+    for (const f of w.fighters) {
+      if (!f.mon || !(f.mon.asleep > 0) || f.st === 'dead' || f.mon.spawnT > 0) continue;
+      for (let i = 0; i < 3; i++) {
+        const k = (this.time * 0.45 + i / 3 + f.side * 0.21) % 1;
+        const [sx, sy] = this.project(f.x + 10 + k * 14, f.y, f.r * 2 + k * 34);
+        ctx.globalAlpha = Math.sin(k * Math.PI);
+        ctx.font = `700 ${Math.round((9 + k * 8) * z)}px sans-serif`;
+        ctx.lineWidth = 3 * z;
+        ctx.strokeText('z', sx, sy); ctx.fillText('z', sx, sy);
+      }
+    }
+    ctx.globalAlpha = 1;
+    for (const s of w.strikes || []) {
+      if (s.look !== 'star') continue;
+      const up = (1 - clamp(s.t / s.delay, 0, 1)) * 460;
+      const [sx, sy] = this.project(s.x + up * 0.35, s.y, up), [tx, ty] = this.project(s.x + (up + 90) * 0.35, s.y, up + 90);
+      const tail = ctx.createLinearGradient(sx, sy, tx, ty);
+      tail.addColorStop(0, alpha(STRIKE_COLOR.star, 0.9)); tail.addColorStop(1, alpha(STRIKE_COLOR.star, 0));
+      ctx.strokeStyle = tail; ctx.lineWidth = 7 * z; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(tx, ty); ctx.stroke();
+      ctx.fillStyle = '#fffbe6'; ctx.beginPath();
+      for (let i = 0; i < 10; i++) { const a = this.time * 6 + i * TAU / 10, d = (i % 2 ? 5 : 12) * z; ctx.lineTo(sx + Math.cos(a) * d, sy + Math.sin(a) * d); }
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
   }
 
   // ---------------------------------------------------------------- ground layers

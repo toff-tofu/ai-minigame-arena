@@ -11,7 +11,7 @@ import { MAX_HP, USUAL_CARD, XP_MULT, cardTarget } from '../sim/constants.js';
 import { createWorld } from '../sim/sim.js';
 import { DOOR_X, Dungeon, dungeonView, dungeonCardPick, MAX_PARTY, planRun, delveRewards, runXp, DELVE } from '../sim/dungeon.js';
 import { captureBattle, restoreBattle } from '../sim/battle-checkpoint.js';
-import { DOORS, RISK_XP, doorXp } from '../sim/delve-doors.js';
+import { DOORS, doorXp } from '../sim/delve-doors.js';
 import { MODIFIERS_BY_ID } from '../sim/delve-modifiers.js';
 import { PILOT_IDLE, initDungeonWorld, spawnMonster } from '../sim/monsters.js';
 import { DUNGEONS, DUNGEON_BY_ID, ALL } from '../sim/bestiary.js';
@@ -33,6 +33,7 @@ const loadId = () => { try { return JSON.parse(localStorage.getItem(ID_KEY) || '
 const needsSpot = (c) => cardTarget(c) === 'spot';
 const mmss = (s) => { const t = Math.max(0, Math.ceil(s)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 export const MAX_DELVE_BOTS = 2;
+const RISKY = '#ef8a99';
 const inText = (D) => D.name.replace(/^The /, 'the ');
 const lerpAngle = (a, b, k) => { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return a + d * k; };
 
@@ -50,6 +51,7 @@ export class DelveScreen {
     this.bossControls = new BossControls(this.arena, (m) => this.send(m));
     this.leaveDialog = $('#leave-delve');
     $('#dv-leave').addEventListener('click', () => this.askToLeave());
+    $('#screen-delve').addEventListener('pointerdown', (e) => { if (!e.target.closest('#dv-mod-cards')) this.closeDetails(); });
     this.leaveDialog.addEventListener('close', () => {
       const leaving = this.leaveDialog.returnValue === 'leave';
       this.leaveDialog.returnValue = '';
@@ -146,7 +148,7 @@ export class DelveScreen {
   enter() {
     this.connect();
     this.arena.resize();
-    if (this.run) { $('#dv-lobby').hidden = true; $('#dv-run').hidden = false; this.arena.resize(); return; }
+    if (this.run) { $('#dv-lobby').hidden = true; $('#dv-run').hidden = false; this.resize(); return; }
     if (this.party) this.hello();
     this.send({ t: 'dday' });
     this.renderLobby();
@@ -179,7 +181,7 @@ export class DelveScreen {
     const D = DUNGEON_BY_ID[d.dungeon], left = this.dailyLeft;
     $('#dv-daily-title').textContent = `Daily delve ${d.number}: ${D.name}`;
     $('#dv-daily-ends').textContent = `New in ${until(d.ends)}`;
-    $('#dv-daily-line').textContent = `Everyone gets the same rooms, doors and boss today, and goes in alone. Whichever dungeon comes up, it is as hard as ${inText(DUNGEON_BY_ID[d.tier])} and anyone can play it. Riskier rooms score double.`;
+    $('#dv-daily-line').textContent = `Everyone gets the same rooms, doors and boss today, and goes in alone. Whichever dungeon comes up, it is as hard as ${inText(DUNGEON_BY_ID[d.tier])} and anyone can play it. Riskier rooms score more.`;
     $('#dv-daily-best').textContent = d.best === null ? 'You have no score yet today.' : this.dailyStanding();
     const go = $('#dv-daily-go');
     go.textContent = left ? `Enter the daily delve (${left} left)` : 'No tries left today';
@@ -320,7 +322,7 @@ export class DelveScreen {
     const D = DUNGEON_BY_ID[cur];
     const rw = delveRewards(D.id), xp = (v) => fmt(Math.round(v * XP_MULT));
     const hard = D.hard, first = DUNGEONS[0].hard;
-    $('#dv-door-line').textContent = `${D.line} Eight to ten rooms, then one of its two bosses. After each room you pick between a safer door and a riskier one that pays double. The party heals fully before the boss.`;
+    $('#dv-door-line').textContent = `${D.line} Eight to ten rooms, then one of its two bosses. After each room you pick between a safer door and a riskier one that pays more. The party heals fully before the boss.`;
     $('#dv-rewards').replaceChildren(
       el('dt', { text: 'XP multiplier' }), el('dd', { text: `${rw.mul}×` }),
       el('dt', { text: 'XP for each room' }), el('dd', { text: `${[1, 2, 3].map((n) => xp(rw.room * n)).join(', ')} and rising` }),
@@ -560,7 +562,7 @@ export class DelveScreen {
     this.battleTime = restoreBattleTime(saved.simulatedAt);
     this.manualUntil = saved.manualFor ? this.battleTime + saved.manualFor : 0;
     this.paintAuto();
-    if (run.boss) this.bossIntro({ who: run.boss.side, boss: run.plan.boss }, false);
+    if (run.boss) this.bossIntro({ who: run.boss.side, boss: run.boss.mon.type }, false);
     if (run.result) this.finishRun(run.result, run.experience.lessonsFor(this.side), 0);
   }
 
@@ -648,6 +650,8 @@ export class DelveScreen {
     this.showModifiers(layout, this.run.phase === 'reveal');
     $('#dv-boss').hidden = true;
     this.bossSide = -1;
+    this.frameRoom();
+    this.arena.updateCamera(0, true);
     this.callout('');
   }
 
@@ -761,6 +765,7 @@ export class DelveScreen {
     notches.innerHTML = '';
     for (const ph of def.phases.slice(1)) notches.append(el('i', { style: `left:${ph.at * 100}%` }));
     bar.hidden = false;
+    this.frameRoom();
   }
 
   flashBossBar() {
@@ -787,13 +792,18 @@ export class DelveScreen {
     $('#dv-run .dv-mod-flight')?.remove();
     cards.replaceChildren();
     host.hidden = true;
-    if (!layout.modifiers) return;
+    const door = this.doorEffect(layout), boons = layout.modifiers || {};
 
-    $('#dv-mod-room').textContent = layout.kind === 'boss' ? 'Boss room' : `Room ${layout.i + 1}${this.doorLabel(layout)}`;
-    for (const [side, label, accent] of [['party', 'Party boon', CANDLE], ['enemy', 'Enemy boon', '#ef8a99']]) {
-      const modifier = MODIFIERS_BY_ID[layout.modifiers[side]];
+    $('#dv-mod-room').textContent = `${layout.kind === 'boss' ? 'Boss room' : `Room ${layout.i + 1}`}${door ? `: ${door.name}` : ''}`;
+    $('#dv-mod-line').textContent = door?.text || '';
+    $('#dv-mod-line').classList.toggle('risky', !!door?.risky);
+    for (const [side, label, accent, modifier] of [
+      ['room', door?.label, door?.risky ? RISKY : CANDLE, door],
+      ['party', 'Party boon', CANDLE, MODIFIERS_BY_ID[boons.party]],
+      ['enemy', 'Enemy boon', RISKY, MODIFIERS_BY_ID[boons.enemy]],
+    ]) {
       if (!modifier) continue;
-      const art = (ctx, size) => drawDelveGlyph(ctx, size, modifier.id, accent);
+      const art = (ctx, size) => drawDelveGlyph(ctx, size, modifier.glyph || modifier.id, accent);
       const face = tarotCanvas(180, 264, accent, true, (ctx, size) => {
         ctx.translate(0, -37);
         art(ctx, size * 0.7);
@@ -818,17 +828,41 @@ export class DelveScreen {
         },
       }, glyph, el('span', {},
         el('small', { text: label }), el('strong', { text: modifier.name })));
-      cards.append(el('article', { class: `dv-mod-card ${side}` }, face, button,
+      cards.append(el('article', { class: `dv-mod-card ${side}${modifier.risky ? ' risky' : ''}` }, face, button,
         el('p', { class: 'dv-mod-detail', id: detailId, text: modifier.text })));
     }
     host.classList.toggle('revealing', revealing);
     host.hidden = !cards.childElementCount;
   }
 
-  // What the party walked into, such as ": Full Nest, double XP".
-  doorLabel({ door, picked }) {
-    if (!DOORS[door]) return '';
-    return `: ${DOORS[door].name}${doorXp(picked) > 1 ? ', double XP' : ''}`;
+  // What the party walked into, worded from the door data. XP follows the door
+  // they picked, and a strange door has turned into another one by now.
+  doorEffect({ door, picked }) {
+    const D = DOORS[door];
+    if (!D) return null;
+    const xp = doorXp(picked);
+    return {
+      ...D,
+      risky: !!DOORS[picked]?.risky,
+      label: picked !== door && DOORS[picked] ? DOORS[picked].name : 'This room',
+      text: xp > 1 ? `${D.text} Clearing it pays ${xp}×\u00a0XP.` : D.text,
+    };
+  }
+
+  closeDetails() {
+    for (const b of document.querySelectorAll('#dv-mod-cards [aria-expanded="true"]')) b.setAttribute('aria-expanded', 'false');
+  }
+
+  // Tells the camera how much height the controls take, so the room sits between them.
+  frameRoom() {
+    const run = $('#dv-run');
+    if (!this.run || run.hidden) return;
+    const box = run.getBoundingClientRect();
+    if (!box.height) return;
+    const stacked = getComputedStyle($('#dv-party')).position === 'relative';
+    // The effects row is a full-screen reveal at first, so its height comes from here.
+    const above = stacked ? $('#dv-party').getBoundingClientRect().bottom + 42 : $('.dv-top', run).getBoundingClientRect().bottom;
+    this.arena.opts.insets = { top: above - box.top, bottom: box.bottom - $('#dv-commands').getBoundingClientRect().top };
   }
 
   // ---------------------------------------------------------------- picking a door
@@ -861,14 +895,14 @@ export class DelveScreen {
     const room = delveRewards(this.tier).room * (this.layoutNow.i + 2);
     $('#dv-choose-doors').replaceChildren(...choice.doors.map((id, k) => {
       const D = DOORS[id];
-      const accent = D.risky ? '#ef8a99' : CANDLE;
+      const accent = D.risky ? RISKY : CANDLE;
       const face = tarotCanvas(72, 90, accent, true, (ctx, size) => drawDelveGlyph(ctx, size, D.glyph, accent));
       face.setAttribute('aria-hidden', 'true');
-      const xp = fmt(Math.round(room * doorXp(id) * XP_MULT));
+      const times = doorXp(id), xp = fmt(Math.round(room * times * XP_MULT));
       return el('button', { type: 'button', class: `dv-door${D.risky ? ' risky' : ''}`, 'aria-pressed': 'false', onclick: () => this.pickDoor(k) },
         face, el('span', {},
           el('small', { text: D.risky ? 'Riskier' : 'Safer' }), el('strong', { text: D.name }),
-          el('span', { text: D.text }), el('b', { text: `${xp} XP${D.risky ? ` (${RISK_XP}×)` : ''}` }), el('em', { class: 'dv-door-votes' })));
+          el('span', { text: D.text }), el('b', { text: `${xp} XP${times > 1 ? ` (${times}×)` : ''}` }), el('em', { class: 'dv-door-votes' })));
     }));
     $('#dv-choose').hidden = false;
   }
@@ -883,12 +917,12 @@ export class DelveScreen {
   syncModifiers(phase) {
     const host = $('#dv-modifiers');
     if (phase === 'reveal' || host.hidden || !host.classList.contains('revealing')) return;
-    const cards = [...host.querySelectorAll('.dv-mod-card')];
+    const cards = [...host.querySelectorAll('.dv-mod-card:not(.room)')];
     const run = $('#dv-run');
     const animate = this.app.active === 'delve' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
     const start = animate ? cards.map((card) => card.getBoundingClientRect()) : [];
     host.classList.remove('revealing');
-    cards.forEach((card) => { card.querySelector('button').tabIndex = 0; });
+    host.querySelectorAll('button').forEach((button) => { button.tabIndex = 0; });
     if (!animate || !start[0]?.width) return;
 
     const bounds = run.getBoundingClientRect();
@@ -982,7 +1016,7 @@ export class DelveScreen {
     if (this.bossSide >= 0) {
       const b = w.fighters[this.bossSide];
       if (b) $('#dv-boss .bar > i').style.width = `${Math.max(0, b.hp / b.maxHp) * 100}%`;
-      if (b && b.st === 'dead') $('#dv-boss').hidden = true;
+      if (b && b.st === 'dead' && !$('#dv-boss').hidden) { $('#dv-boss').hidden = true; this.frameRoom(); }
     }
     this.arena.opts.doorOpen = cleared || phase === 'end';
     this.paintCommands();
@@ -1011,7 +1045,7 @@ export class DelveScreen {
       if (this.targeting?.card === i) { this.stopTargeting(); return; }
       this.targeting = { card: i };
       $('#dv-run').classList.add('targeting');
-      $('#dv-hint').innerHTML = `Choose where to <b>${card.name}</b>: click the floor. Esc cancels.`;
+      $('#dv-hint').innerHTML = `Choose where to <b>${card.name}</b>: ${usesTouch() ? 'tap the floor.' : 'click the floor. Esc cancels.'}`;
       play('pick');
       return;
     }
@@ -1227,6 +1261,7 @@ export class DelveScreen {
   }
 
   endRunView() {
+    this.arena.opts.insets = null;
     if (this.onlineActivity) {
       this.dismissedActivity = this.onlineActivity.id;
       this.send({ t: 'dleave', activity: this.dismissedActivity });
@@ -1286,7 +1321,7 @@ export class DelveScreen {
     this.arena.frame(dt);
   }
 
-  resize() { this.arena.resize(); }
+  resize() { this.arena.resize(); this.frameRoom(); }
 }
 
 // A dungeon's door card: an arch opening onto its boss's silhouette.

@@ -573,17 +573,20 @@
 
       <div class="match delve-run" id="dv-run" hidden>
         <div class="dv-top">
-          <div class="hud-clock" id="dv-clock" role="timer">
-            <div class="clock" id="dv-timer"></div>
-            <div class="clock-note" id="dv-clock-note"></div>
+          <div class="dv-strip">
+            <div class="hud-clock" id="dv-clock" role="timer">
+              <div class="clock" id="dv-timer"></div>
+              <div class="clock-note" id="dv-clock-note"></div>
+            </div>
+            <ol class="rosary" id="dv-rosary" aria-label="Rooms of the dungeon"></ol>
           </div>
-          <ol class="rosary" id="dv-rosary" aria-label="Rooms of the dungeon"></ol>
           <div class="bossbar" id="dv-boss" hidden><b></b><small></small><div class="bar"><i></i><span class="notches"></span></div></div>
           <p class="target-hint" id="dv-hint" role="status"></p>
         </div>
         <div class="dv-party" id="dv-party" aria-label="Your party"></div>
-        <section class="dv-modifiers" id="dv-modifiers" aria-label="Room modifiers" aria-live="polite" hidden>
+        <section class="dv-modifiers" id="dv-modifiers" aria-label="Room effects" aria-live="polite" hidden>
           <h2 id="dv-mod-room"></h2>
+          <p class="dv-mod-line" id="dv-mod-line"></p>
           <div class="dv-mod-cards" id="dv-mod-cards"></div>
         </section>
         <section class="dv-choose" id="dv-choose" aria-labelledby="dv-choose-title" hidden>

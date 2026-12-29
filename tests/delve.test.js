@@ -11,15 +11,16 @@ import { makeRng } from '../public/js/sim/rng.js';
 import { createMind, encodeParams, decodeParams } from '../public/js/sim/brain.js';
 import { applyDamage, createWorld, step } from '../public/js/sim/sim.js';
 import { DELVE, delveRewards, runXp, Dungeon, planRun, dungeonView, packDungeonWorld, MAX_PARTY } from '../public/js/sim/dungeon.js';
-import { dropHeart, initDungeonWorld, spawnMonster } from '../public/js/sim/monsters.js';
+import { dropHeart, initDungeonWorld, liveMonsters, spawnMonster } from '../public/js/sim/monsters.js';
 import { spellCostOf } from '../public/js/sim/cloaks.js';
 import { HATS, MAX_HP } from '../public/js/sim/constants.js';
-import { DOORS, countVotes, rollDoors, throughDoor } from '../public/js/sim/delve-doors.js';
+import { DOORS, countVotes, doorXp, openDoor, rollDoors, throughDoor } from '../public/js/sim/delve-doors.js';
 import { PARTY_MODIFIERS, ENEMY_MODIFIERS, rollDelveModifiers } from '../public/js/sim/delve-modifiers.js';
 import { DELVE_GLYPHS } from '../public/js/render/delve-glyphs.js';
 import { DUNGEONS, MONSTERS, BOSSES, MONSTER_IDS, BOSS_IDS, ALL } from '../public/js/sim/bestiary.js';
 import { beatDungeon, deepestOpen, dungeonOpen, earnHat, readDelveProgress } from '../public/js/sim/delve-unlocks.js';
 import { dailyDelveFor, delveScore } from '../public/js/sim/today.js';
+import { captureBattle, restoreBattle } from '../public/js/sim/battle-checkpoint.js';
 import { createDelve } from '../server/delve.js';
 
 const rivals = (() => {
@@ -284,7 +285,7 @@ test('each cleared room offers one safer and one riskier door, except on the way
   while (d.roomIndex === 0) d.tick([]);
   const before = d.xp;
   clearToDoors(d);
-  assert.equal(d.xp - before, room * 2 * 2, 'the riskier door pays double');
+  assert.equal(d.xp - before, room * 2 * doorXp(d.picked), 'the riskier door pays more');
   // Nobody votes, so the party takes the safer door.
   for (let t = 0; t < DELVE.choose * 60 + 120 && d.roomIndex === 1; t++) d.tick([]);
   assert.equal(d.roomIndex, 2);
@@ -306,9 +307,14 @@ test('doors change the room behind them, and a party goes with the most votes', 
   assert.ok(size(throughDoor(plan, 'quiet', 5)) < size(plan));
   assert.equal(throughDoor(plan, 'savage', 5), plan);
   const seen = new Set();
-  for (let seed = 1; seed < 300; seed++) for (const id of rollDoors(seed, 3)) seen.add(id);
+  for (let seed = 1; seed < 300; seed++) for (const id of rollDoors(seed, 5)) seen.add(id);
   assert.deepEqual([...seen].toSorted(), Object.keys(DOORS).toSorted(), 'every door can come up');
-  for (let seed = 1; seed < 300; seed++) assert.ok(!rollDoors(seed, 3, false).includes('hearth'), 'a hearth needs a wound');
+  for (let seed = 1; seed < 300; seed++) {
+    for (const id of rollDoors(seed, 1, {})) assert.ok(!DOORS[id].needs, `${id} needs something this room lacks`);
+    const run = Array.from({ length: 8 }, (_, k) => rollDoors(seed, k + 1)).flat();
+    assert.equal(new Set(run).size, run.length, 'no door comes up twice in a run');
+    assert.ok(doorXp(openDoor(seed, 5, 'strange')) <= doorXp('strange'), 'a strange door never pays less than what it hides');
+  }
 
   const d = new Dungeon({ vessels: [...rivals.slice(0, 2), { ...rivals[2], bot: true }], dungeon: 'grove', seed: 5 });
   clearToDoors(d);
@@ -318,6 +324,65 @@ test('doors change the room behind them, and a party goes with the most votes', 
   d.voteDoor(1, 0); d.tick([]);
   assert.equal(d.phase, 'travel');
   assert.equal(d.choice.pick, 0);
+});
+
+// Steps into room `i` of a delve through a door, and on until the fight begins.
+function behind(door, { n = 1, i = 4, seed = 5 } = {}) {
+  const d = new Dungeon({ vessels: rivals.slice(0, n), dungeon: 'grove', seed });
+  d.enterRoom(i, [], door);
+  while (d.phase !== 'fight') d.tick([]);
+  for (const f of d.world.fighters) if (f.mon) f.mon.spawnT = 0;
+  return d;
+}
+
+test('every door has words that fit, and a room that can be played and shown', () => {
+  const glyphs = new Set();
+  for (const [id, D] of Object.entries(DOORS)) {
+    assert.ok(D.name.length <= 16 && D.text.length <= 60 && /\.$/.test(D.text), id);
+    assert.ok(DELVE_GLYPHS[D.glyph] && !glyphs.has(D.glyph), `${id} has a picture of its own`);
+    glyphs.add(D.glyph);
+    const d = behind(id, { n: 2 });
+    for (let t = 0; t < 300; t++) d.tick([]);
+    for (const f of d.world.fighters) assert.ok([f.x, f.y, f.hp].every(Number.isFinite), id);
+    const view = dungeonView(JSON.parse(JSON.stringify(d.snapshot(true))), d.vessels, d.layout(), null);
+    d.world.fighters.forEach((f, k) => { if (f.mon) assert.ok(Math.abs(view.fighters[k].r - f.r) < 0.01, `${id} shows monsters at their size`); });
+    const [saved, again] = [d, restoreBattle('delve', structuredClone(captureBattle(d)))];
+    for (let t = 0; t < 120; t++) { saved.tick([]); again.tick([]); }
+    assert.deepEqual(again.snapshot(), saved.snapshot(), `${id} survives a reload`);
+  }
+});
+
+test('some doors change the rules of the room', () => {
+  const foes = (d) => liveMonsters(d.world);
+  const fell = (d) => { const f = foes(d)[0]; f.hp = 0; f.st = 'dead'; d.monsterFell(f); return f; };
+
+  const hydra = behind('hydra');
+  const before = foes(hydra).length;
+  const parent = fell(hydra);
+  assert.equal(foes(hydra).length, before + 1, 'one falls and two small ones come');
+  const child = foes(hydra).at(-1);
+  assert.ok(child.r < parent.r && child.maxHp < parent.maxHp);
+  child.hp = 0; child.st = 'dead'; hydra.monsterFell(child);
+  assert.equal(foes(hydra).length, before, 'small ones stay down');
+
+  const bombs = behind('bombs');
+  fell(bombs);
+  assert.ok(bombs.world.strikes.some((s) => s.team === -1 && s.look === 'fire'));
+
+  const nap = behind('nap');
+  assert.ok(foes(nap).every((f) => f.mon.asleep > 0));
+
+  const chapel = behind('chapel', { n: 3 });
+  for (let t = 0; t < 1200 && !chapel.result && chapel.phase === 'fight'; t++) { const out = []; chapel.tick(out); assert.ok(!out.some((e) => e.type === 'cast' && e.who < 3)); }
+
+  const champion = behind('champion');
+  assert.equal(champion.room.waves.flat().length, 1);
+
+  const guest = behind('guest');
+  assert.ok(foes(guest)[0].mon.boss && foes(guest)[0].mon.type !== guest.plan.boss, 'the other boss drops in');
+  guest.finish(false, []);
+  assert.equal(guest.result.reachedBoss, false);
+  assert.equal(guest.result.bossLeft, null, 'and does not count as the boss');
 });
 
 test('a snapshot rebuilds the room for a client', () => {

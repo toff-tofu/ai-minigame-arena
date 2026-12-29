@@ -1,9 +1,10 @@
 // A dungeon run for a party of up to six vessels: 8 to 10 rooms of monsters,
 // traps and breakable things, then a boss room. Each room has a timer; when it
 // runs out the candles gutter and the dark closes in from the walls. Clearing
-// every monster opens two doors, one safer and one that pays double, and the
-// party picks which to walk through (delve-doors.js). Vessels that fell get back up in the next room; the run is lost only
-// when the whole party is down at once.
+// every monster opens two doors, one safer and one that pays more, and the
+// party picks which to walk through (delve-doors.js). Vessels that fell get
+// back up in the next room; the run is lost only when the whole party is down
+// at once.
 //
 // Runs in the page (a party of you plus house rivals) and on the server
 // (parties of players), exactly like Match.
@@ -13,11 +14,11 @@ import { mindController } from './brain.js';
 import { CombatExperience } from './combat-experience.js';
 import { markPoint, headRules } from './rules.js';
 import { DT, DECIDE_EVERY, MAX_CARDS, MAX_HP, SPIRIT_MAX, WEAPONS, SPELLS, CLOAKS, cardTarget } from './constants.js';
-import { initDungeonWorld, spawnMonster, liveMonsters, dropHeart } from './monsters.js';
+import { addStrike, initDungeonWorld, spawnMonster, liveMonsters, dropHeart } from './monsters.js';
 import { DUNGEON_BY_ID, MONSTERS, ALL, TYPE_LIST, TYPE_INDEX } from './bestiary.js';
 import { makeRng } from './rng.js';
 import { MODIFIERS_BY_ID, rollDelveModifiers } from './delve-modifiers.js';
-import { DOORS, countVotes, doorXp, openDoor, rollDoors, throughDoor } from './delve-doors.js';
+import { DOORS, countVotes, doorXp, nextRoom, openDoor, rollDoors, throughDoor, withDoor } from './delve-doors.js';
 import { delveSpell, delveWeapon } from './delve-effects.js';
 import { STATES } from './match.js';
 import { packArcana, unpackArcana, packStatus, unpackStatus } from './arcana.js';
@@ -57,6 +58,12 @@ export const DELVE = {
   xpRoom: 40, xpBoss: 120, xpWin: 6300,
   // The boss pays in full the first time a player beats a dungeon, then this share.
   repeatShare: 0.25,
+  // Rooms with rules of their own (see DOORS).
+  starEvery: 2, starDmg: 8, // how often a star falls, and what it does
+  blastDmg: 15, // what a fallen monster's blast does
+  broodSize: 0.65, broodHp: 0.45, // the two small ones a fallen monster leaves
+  guestHp: 0.4, // a boss met on the way, next to the one at the end
+  napTime: 20, // sleeping monsters wake by themselves after this
   // A boss fight against a player pays this to each side, whatever the dungeon.
   bossFightWin: 400, bossFightLose: 150,
 };
@@ -302,9 +309,10 @@ export class Dungeon {
     this.experience?.endStretch(true);
     this.roomIndex = i;
     this.picked = picked;
-    const door = this.door = picked && openDoor(this.seed, i, picked);
+    const hurt = this.vesselState.some((v) => v.hp < MAX_HP);
+    const door = this.door = picked && openDoor(this.seed, i, picked, nextRoom(this.plan.rooms[i], hurt));
     this.choice = null;
-    if (door) this.plan.rooms[i] = throughDoor(this.plan.rooms[i], door, this.seed);
+    if (door) this.plan.rooms[i] = throughDoor(this.plan.rooms[i], door, this.seed, this.plan.boss);
     const behind = DOORS[door] || {};
     const R = this.room;
     const boss = R.kind === 'boss';
@@ -313,9 +321,9 @@ export class Dungeon {
     const health = this.vesselState.map((v) => v.hp);
     const { party, enemy } = rollDelveModifiers(this.seed, i, {
       boss, traps: R.traps.length > 0, allies: this.vessels.length > 1,
-      hurt: health.some((hp) => hp < MAX_HP), fallen: health.some((hp) => hp <= 0),
+      hurt: health.some((hp) => hp < MAX_HP), fallen: health.some((hp) => hp <= 0), dark: !!behind.enemy?.darkNow, idle: behind.idle,
     });
-    const P = party.effects, E = enemy.effects;
+    const P = withDoor(party.effects, behind.party), E = withDoor(enemy.effects, behind.enemy);
     this.modifiers = { party: party.id, enemy: enemy.id };
     this.darkAt = Math.max(0, (E.darkNow ? 0 : R.limit) + (P.darkDelay ?? 0) + (E.darkDelay ?? 0));
     this.darkDuration = 24 * (P.darkDuration ?? 1) * (E.darkDuration ?? 1);
@@ -344,7 +352,8 @@ export class Dungeon {
     w.delveCombatTime = 0;
     initDungeonWorld(w, {
       ...this.scale,
-      bossHp: this.scale.bossHp * (this.D.ease?.[R.boss] ?? 1),
+      bossHp: this.scale.bossHp * (this.D.ease?.[boss ? R.boss : R.waves[0][0]] ?? 1) * (behind.guest ? DELVE.guestHp : 1),
+      adds: this.scale.adds * (behind.guest ? 0.5 : 1),
       hp: this.scale.hp * (behind.hp ?? 1),
       dmg: this.scale.dmg * (E.damage ?? 1) * (behind.dmg ?? 1),
       pace: this.scale.pace * (E.pace ?? 1),
@@ -378,6 +387,7 @@ export class Dungeon {
     this.wave = 0;
     this.roomTime = 0;
     this.dark = false;
+    this.starT = 0;
     this.boss = null;
     this.marks = this.vessels.map((_, k) => (this.marks[k] && this.marks[k].target !== 'spot' ? this.marks[k] : null));
     out.push({ type: 'room', index: i, boss });
@@ -399,8 +409,9 @@ export class Dungeon {
       out.push({ type: 'bossIntro', who: this.boss.side, boss: R.boss });
       return;
     }
-    const list = extra && wave.length ? [...wave, wave[0]] : wave;
-    const rng = world.rng;
+    const rng = world.rng, { size = 1, asleep = false } = DOORS[this.door] || {};
+    // One that holds the room alone brings company of the usual kind.
+    const list = extra && wave.length ? [...wave, R.alone ? this.D.enemies[0] : wave[0]] : wave;
     list.forEach((type, k) => {
       const def = ALL[type];
       // Spread them over the far two thirds of the room, away from the party.
@@ -412,7 +423,11 @@ export class Dungeon {
         const onTrap = world.traps.some((t) => Math.hypot(t.x - x, t.y - y) < 60);
         if (!near && !onTrap) break;
       }
-      spawnMonster(world, type, x, y, 0.8 + k * 0.12 + (def.lurks ? 0 : 0));
+      const alone = R.alone && k === 0;
+      const f = spawnMonster(world, type, x, y, 0.8 + k * 0.12, {
+        size: R.alone && !alone ? 1 : size, tough: alone ? R.alone : 1, asleep: asleep && DELVE.napTime,
+      });
+      if (def.boss) { this.boss = f; out.push({ type: 'bossIntro', who: f.side, boss: type }); }
     });
     out.push({ type: 'wave', index: w });
   }
@@ -483,6 +498,8 @@ export class Dungeon {
       this.roomTime += DT;
       this.fightTime += DT;
       w.delveCombatTime = this.roomTime;
+      if (w.delveParty.silent) for (let i = 0; i < n; i++) w.fighters[i].silenceT = 0.5;
+      if (DOORS[this.door]?.stars) this.dropStars();
       if (w.delveEnemy.lateDamage && this.roomTime >= 25) w.scale.dmg = this.baseDmg * w.delveEnemy.lateDamage;
     }
     const fighting = this.phase === 'fight' || this.phase === 'clear' || this.phase === 'choose';
@@ -497,7 +514,11 @@ export class Dungeon {
     if (this.phase === 'fight') this.experience?.beforeStep(w, this.acts, this.controllers, this.marks);
     const events = step(w, this.acts);
     if (this.phase === 'fight') this.experience?.afterStep(w, events);
-    for (const e of events) { this.tally(e); out.push(e); }
+    for (const e of events) {
+      this.tally(e);
+      out.push(e);
+      if (e.type === 'ko' && e.who >= n && this.phase === 'fight') this.monsterFell(w.fighters[e.who]);
+    }
     if (w.stop > 0) this.freeze = Math.min(w.stop, 0.1);
     this.phaseT += DT;
     this.totalTime += DT;
@@ -543,6 +564,28 @@ export class Dungeon {
     }
   }
 
+  // Stars fall on or near the vessels, marked on the floor a second ahead.
+  dropStars() {
+    const w = this.world;
+    this.starT -= DT;
+    if (this.starT > 0) return;
+    const up = w.fighters.filter((f) => !f.mon && f.st !== 'dead');
+    if (!up.length) return;
+    this.starT = DELVE.starEvery / Math.sqrt(up.length);
+    const at = w.rng.pick(up), a = w.rng.range(0, TAU), d = w.rng.range(0, 90);
+    addStrike(w, { x: at.x + Math.cos(a) * d, y: at.y + Math.sin(a) * d, r: 62, delay: 1.1, dmg: DELVE.starDmg, team: -1, owner: -1, look: 'star' });
+  }
+
+  // What some rooms do when a monster falls.
+  monsterFell(f) {
+    const w = this.world, { brood, blast } = DOORS[this.door] || {};
+    if (blast) addStrike(w, { x: f.x, y: f.y, r: 84, delay: 0.9, dmg: DELVE.blastDmg, team: -1, owner: -1, look: 'fire' });
+    if (!brood || f.mon.brood || f.mon.boss) return;
+    for (const side of [-1, 1]) {
+      spawnMonster(w, f.mon.type, f.x + side * 28, f.y, 0.45, { size: DELVE.broodSize, tough: DELVE.broodHp, brood: true });
+    }
+  }
+
   setOff(out) {
     this.phase = 'travel';
     this.phaseT = 0;
@@ -551,7 +594,7 @@ export class Dungeon {
 
   offerDoors(out) {
     const hurt = this.world.fighters.some((f) => !f.mon && (f.st === 'dead' || f.hp < MAX_HP));
-    this.choice = { doors: rollDoors(this.seed, this.roomIndex + 1, hurt), votes: this.vessels.map(() => null), pick: null };
+    this.choice = { doors: rollDoors(this.seed, this.roomIndex + 1, nextRoom(this.plan.rooms[this.roomIndex + 1], hurt)), votes: this.vessels.map(() => null), pick: null };
     this.phase = 'choose';
     this.phaseT = 0;
     out.push({ type: 'doors' });
@@ -626,7 +669,7 @@ export class Dungeon {
     this.phase = 'end';
     this.result = {
       won, dungeon: this.plan.dungeon, tier: this.tier, bossFight: !!this.pilot, boss: this.plan.boss, rooms: this.roomsCleared, total: this.roomCount,
-      reachedBoss: this.isBoss, bossLeft: won || !this.boss ? null : Math.max(0, this.boss.hp / this.boss.maxHp), time: Math.round(this.totalTime), fightTime: Math.round(this.fightTime), risks: this.risks, xp: this.xp, stats: this.stats,
+      reachedBoss: this.isBoss, bossLeft: won || !this.isBoss || !this.boss ? null : Math.max(0, this.boss.hp / this.boss.maxHp), time: Math.round(this.totalTime), fightTime: Math.round(this.fightTime), risks: this.risks, xp: this.xp, stats: this.stats,
     };
     out.push({ type: 'end', ...this.result });
   }
@@ -678,7 +721,7 @@ export function packDungeonWorld(w) {
         f.mark ? [r1(f.mark.x), r1(f.mark.y)] : 0];
       if (f.mon) {
         const m = f.mon;
-        a.push([TYPE_INDEX[m.type], f.maxHp, m.move ? m.move.id : 0, m.mp, r2(m.mt), r2(m.spawnT), m.phase, r2(m.roar), r1(f.z || 0), m.lurking ? 1 : 0, r2(m.hop)]);
+        a.push([TYPE_INDEX[m.type], f.maxHp, m.move ? m.move.id : 0, m.mp, r2(m.mt), r2(m.spawnT), m.phase, r2(m.roar), r1(f.z || 0), m.lurking ? 1 : 0, r2(m.hop), m.size || 1, m.asleep > 0 ? 1 : 0]);
       }
       return a;
     }),
@@ -727,12 +770,12 @@ export function dungeonView(snap, vessels, layout, view) {
     if (!f) {
       if (mon) {
         const type = TYPE_LIST[mon[0]], def = ALL[type];
-        f = { side: i, team: 1, name: def.name, look: null, loadout: { weapon: 'sword', spell: 'none', cloak: 'none' }, r: def.r, mon: { type, def, boss: !!def.boss, cd: {} } };
+        f = { side: i, team: 1, name: def.name, look: null, loadout: { weapon: 'sword', spell: 'none', cloak: 'none' }, r: def.r * (mon[11] || 1), mon: { type, def, size: mon[11] || 1, boss: !!def.boss, cd: {} } };
       } else {
         const v = vessels[i];
         f = { side: i, team: 0, name: v.name, look: v.look, loadout: v.loadout, weapon: WEAPONS[v.loadout.weapon], spell: SPELLS[v.loadout.spell], cloak: CLOAKS[v.loadout.cloak] || CLOAKS.none };
       }
-      const effects = MODIFIERS_BY_ID[layout.modifiers?.party]?.effects;
+      const effects = withDoor(MODIFIERS_BY_ID[layout.modifiers?.party]?.effects, DOORS[layout.door]?.party);
       if (!mon && effects) {
         if (f.weapon) f.weapon = delveWeapon(f.weapon, effects);
         if (f.spell) f.spell = delveSpell(f.spell, effects);
@@ -756,7 +799,7 @@ export function dungeonView(snap, vessels, layout, view) {
       const m = f.mon;
       f.maxHp = mon[1];
       m.move = mon[2] ? m.def.attacks.find((x) => x.id === mon[2]) || null : null;
-      m.mp = mon[3]; m.mt = mon[4]; m.spawnT = mon[5]; m.phase = mon[6]; m.roar = mon[7]; f.z = mon[8]; m.lurking = !!mon[9]; m.hop = mon[10];
+      m.mp = mon[3]; m.mt = mon[4]; m.spawnT = mon[5]; m.phase = mon[6]; m.roar = mon[7]; f.z = mon[8]; m.lurking = !!mon[9]; m.hop = mon[10]; m.asleep = mon[12] || 0;
     }
   });
   view.fighters.length = snap.f.length;

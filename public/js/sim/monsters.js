@@ -49,17 +49,19 @@ export function initDungeonWorld(world, scale) {
 export function spawnMonster(world, type, x, y, delay = 0.9, extra = {}) {
   const def = ALL[type];
   if (!def) return null;
-  const p = clampToBounds(world, x, y, def.r + 6);
+  // `size` also widens what can hit it, and `tough` multiplies its health.
+  const { size = 1, tough = 1 } = extra;
+  const p = clampToBounds(world, x, y, def.r * size + 6);
   const side = world.allocateSide?.() ?? world.fighters.length;
   const sc = world.scale;
   const effects = world.delveEnemy;
   delay *= effects?.spawnTime ?? 1;
-  const hpMul = (def.boss ? sc.bossHp ?? sc.hp : sc.hp) * (effects?.health ?? 1);
+  const hpMul = (def.boss ? sc.bossHp ?? sc.hp : sc.hp) * (effects?.health ?? 1) * tough;
   const f = makeFighter(side, { name: def.name, team: 1, hp: Math.round(def.hp * hpMul), loadout: { weapon: 'sword', spell: 'blast', cloak: 'none' } }, p.x, p.y, Math.PI / 2);
   f.loadout = { weapon: 'sword', spell: 'none', cloak: 'none' };
   f.delve = effects;
-  f.r = def.r;
-  f.mass = def.mass ?? Math.max(0.6, (def.r / 18) ** 2);
+  f.r = def.r * size;
+  f.mass = (def.mass ?? Math.max(0.6, (def.r / 18) ** 2)) * size;
   f.cloak = { name: '', kbMul: def.kbMul ?? 1, stunMul: def.stunMul ?? 1 };
   const reach = Math.max(50, ...def.attacks.filter((a) => a.kind === 'bite').map((a) => a.reach + a.lunge * 0.15));
   f.weapon = { reach, arc: 2, combo: [{ windup: 0.4, active: 0.1, recover: 0.4, dmg: 8, kb: 100, lunge: 0, stun: 0.1 }], moveMul: 1, slowDuring: 1 };
@@ -72,11 +74,11 @@ export function spawnMonster(world, type, x, y, delay = 0.9, extra = {}) {
     think: 0.5 + world.rng.next() * 0.8, target: -1, retarget: 0,
     spawnT: delay, phase: 0, pace: sc.pace || 1, roar: 0,
     wander: world.rng.range(0, TAU), wanderT: 0, hopT: world.rng.range(0, 0.6), hop: 0,
-    trailT: 0, onHitCd: 0, lurking: !!def.lurks, lurkT: 0, orbitDir: world.rng.chance(0.5) ? 1 : -1,
+    trailT: 0, onHitCd: 0, lurking: !!def.lurks && !extra.asleep, lurkT: 0, orbitDir: world.rng.chance(0.5) ? 1 : -1,
     dead: false, ...extra,
   };
   world.fighters.push(f);
-  emit(world, { type: 'summon', who: side, x: f.x, y: f.y, r: def.r, delay, boss: !!def.boss, lurk: !!def.lurks });
+  emit(world, { type: 'summon', who: side, x: f.x, y: f.y, r: f.r, delay, boss: !!def.boss, lurk: !!def.lurks });
   return f;
 }
 
@@ -103,7 +105,7 @@ function ringOfBolts(world, f, n, offset, a) {
   for (let i = 0; i < n; i++) fireBolt(world, f, offset + (i / n) * TAU, a);
 }
 
-function addStrike(world, s) {
+export function addStrike(world, s) {
   const st = { id: nextId(world), t: 0, shape: 'circle', team: 1, kb: 200, stun: 0.25, look: 'dust', ...s };
   if (st.dmg) st.dmg *= world.scale.dmg;
   world.strikes.push(st);
@@ -884,6 +886,8 @@ function control(world, f) {
     return;
   }
   if (world.delveFighting === false) return;
+  // Asleep until something hits it, or the clock wakes it.
+  if (m.asleep > 0) { m.asleep -= DT; steer(f, 0, 0, 10); return; }
   for (const k in m.cd) if (m.cd[k] > 0) m.cd[k] -= DT * (f.delve?.cooldownRate ?? 1);
   if (m.onHitCd > 0) m.onHitCd -= DT;
 
@@ -1319,6 +1323,7 @@ function buildDangers(world) {
 function adjust(world, t, src, dmg, dx, dy, kind) {
   const m = t.mon;
   if (m.roar > 0 || m.spawnT > 0) return 0;
+  if (m.asleep > 0) m.asleep = 0;
   // Shields turn aside blows that come from in front.
   if (m.def.shield && src && kind !== 'burn' && kind !== 'trap') {
     const toSrc = Math.atan2(src.y - t.y, src.x - t.x);

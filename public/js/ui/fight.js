@@ -11,6 +11,7 @@ import { Arena } from '../render/arena.js';
 import { portrait, iconCanvas, idlePose, drawVessel, WISP, BLOOD } from '../render/art.js';
 import { $, el, heartsHTML, drawSealTicks, lobbyCard, partyInviteControls, partySlot, renderCommandCards, toast, fmt } from './widgets.js';
 import { SelfFightControls } from './self-fight-controls.js';
+import { usesTouch } from './touch-stick.js';
 import { CombatRoster, captureCombatContext, combatContext, restoreCombatContext, vesselForFight, addSparring } from '../store.js';
 import { Today, replayLink, shareText, watchReplay } from './today.js';
 import { play } from '../audio.js';
@@ -158,7 +159,7 @@ export class FightScreen {
     this.targeting = { card };
     $('#match').classList.add('targeting');
     const c = this.vessels[this.cs].cards[card];
-    $('#target-hint').innerHTML = `Choose where to <b>${c.name}</b>: click the ground. Esc cancels.`;
+    $('#target-hint').innerHTML = `Choose where to <b>${c.name}</b>: ${usesTouch() ? 'tap the ground.' : 'click the ground. Esc cancels.'}`;
     if (this.pointer) this.arena.opts.ghostMark = { ...this.pointer, side: this.cs, sigil: c.sigil, name: c.name };
   }
 
