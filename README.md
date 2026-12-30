@@ -150,6 +150,9 @@ loopback URL you open as `APP_ORIGIN` and register its callback separately.
 Google sign-in gives each account its own ladder profile. Vessel and training
 progress is saved locally and synced to the server while signed in. Open
 Skirry with the same account on another device to pick up your synced progress.
+While you play, each change is kept on your device at once and uploaded at most
+every two minutes, and again when you leave the page. The server then sends
+Supabase only the part of the save that changed.
 An open Draft tab also checks for newer account progress when you return to it.
 The Account tab shows sync status and has a **Sync now** button.
 If the device and account saves have diverged, choose which copy to keep in the

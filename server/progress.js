@@ -77,6 +77,7 @@ export function fileProgressStore(dataDir) {
       const state = readProgress(path(id));
       return { state, version: version(state) };
     },
+    readRevision: (id) => readProgress(path(id)).revision,
     saveProgress(id, expected, state) {
       if (version(readProgress(path(id))) !== expected) return false;
       mkdirSync(dir, { recursive: true });
@@ -128,7 +129,7 @@ export async function handleProgress(req, res, store, level40Grant, seen = () =>
   const expected = req.headers['x-relay-save-account'];
   if ((expected || req.method === 'PUT') && expected !== id) return res.writeHead(412).end();
   if (req.method === 'HEAD') {
-    const { state: { revision } } = await store.readProgress(id);
+    const revision = await store.readRevision(id);
     if (revision) res.setHeader('X-Relay-Save-Revision', revision);
     return res.writeHead(200).end();
   }

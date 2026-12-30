@@ -12,6 +12,10 @@ const syncStatus = document.getElementById('progress-sync-status');
 const syncButton = document.getElementById('progress-sync');
 const PROGRESS_URL = '/api/account/progress';
 const CHECK_INTERVAL = 30_000;
+// Training changes the save every few seconds, and each upload carries every
+// mind in it. This device keeps each change at once. The account gets the
+// latest one this often, and whenever the page is hidden.
+const UPLOAD_GAP = 120_000;
 const SESSION_TIMEOUT = 10_000;
 const SESSION_RETRIES = [1000, 3000];
 
@@ -48,6 +52,7 @@ async function fingerprint(save) {
 async function restoreProgress(account) {
   const key = `${SAVE_KEY}.${account}`;
   const baselineKey = key + '.synced';
+  const parentKey = key + '.parent';
   const cache = await openAccountCache();
   let cached;
   let localWrite;
@@ -56,6 +61,11 @@ async function restoreProgress(account) {
   let synced;
   let running;
   let retry;
+  let waiting = 0;
+  let uploadedAt = -Infinity;
+  let urgent = false;
+  // The account save that this page's progress continues from, as a fingerprint.
+  let parent = null;
   let paused = false;
   let ended = false;
   let flushGame;
@@ -71,13 +81,30 @@ async function restoreProgress(account) {
       if (cached === save) cached = undefined;
       return false;
     });
+    void noteParent(save);
     return localWrite;
+  }
+
+  // Naming the save as well means another tab's save can't borrow this parent.
+  async function noteParent(save) {
+    const from = parent;
+    if (!from) return;
+    try {
+      const hash = await fingerprint(save);
+      if (cached === save && parent === from) await cache.write(parentKey, JSON.stringify({ save: hash, parent: from }));
+    } catch { /* storage unavailable */ }
   }
 
   let device;
   try { device = JSON.parse(await cache.read(key)); } catch { /* unreadable copy */ }
   let hasAccountCopy = Boolean(device);
   device ??= await readGuestSave(cache);
+  if (hasAccountCopy) {
+    try {
+      const noted = JSON.parse(await cache.read(parentKey));
+      if (noted && noted.save === await fingerprint(JSON.stringify(device))) parent = noted.parent;
+    } catch { /* no parent on record */ }
+  }
   let startingSave = normalizeSaveXp(device);
   const normalizedDevice = device && startingSave !== device ? JSON.stringify(startingSave) : null;
   if (startingSave && !startingSave.pristine) {
@@ -109,7 +136,9 @@ async function restoreProgress(account) {
     synced = save;
     hasAccountCopy = true;
     const hash = await fingerprint(save);
+    parent = hash;
     try { await cache.write(baselineKey, hash); } catch { /* storage unavailable */ }
+    if (cached && cached !== save) void noteParent(cached);
   }
 
   function stopSync() {
@@ -165,6 +194,12 @@ async function restoreProgress(account) {
       const comparedSave = deviceSave === normalizedDevice && device ? JSON.stringify(device) : deviceSave;
       const changed = local && !wouldLoseProgress(local, remote.save) && await fingerprint(comparedSave) !== previous;
       if (deviceSave !== pending) continue;
+      // Nobody has touched the account save since this device's progress
+      // continued from it, so there is nothing to choose between.
+      if (changed && parent && parent === await fingerprint(cloud)) {
+        revision = remote.revision;
+        return true;
+      }
       if (changed) {
         const choice = await chooseSave(local, remote.save);
         if (choice !== 'device' && choice !== 'account') return false;
@@ -189,11 +224,18 @@ async function restoreProgress(account) {
   async function runSync(inGame) {
     if (revision !== undefined && pending === synced) return;
     clearTimeout(retry);
+    clearTimeout(waiting);
+    waiting = 0;
     syncStatus.textContent = 'Syncing progress…';
     try {
       if (revision === undefined) paused = !await reconcile(inGame);
       while (!paused && !ended && pending && pending !== synced) {
-        if (await upload(pending)) continue;
+        uploadedAt = Date.now();
+        urgent = false;
+        if (await upload(pending)) {
+          if (urgent) continue;
+          break;
+        }
         // Review the new revision before attempting another write.
         revision = undefined;
         synced = undefined;
@@ -204,7 +246,10 @@ async function restoreProgress(account) {
         syncStatus.textContent = 'Sync paused. Select Sync now to choose a save.';
         showStatus('Progress sync is paused. You can resume it from the Account tab.');
       } else {
-        syncStatus.textContent = synced ? 'Progress synced to your Google account.' : 'Your progress will sync here as you play.';
+        if (pending !== synced) {
+          syncLater();
+          syncStatus.textContent = 'Progress saved on this device. It syncs to your Google account every two minutes, and when you leave the page.';
+        } else syncStatus.textContent = synced ? 'Progress synced to your Google account.' : 'Your progress will sync here as you play.';
         showStatus('');
       }
     } catch {
@@ -212,6 +257,17 @@ async function restoreProgress(account) {
       showStatus('Progress could not sync. Skirry will try again.');
       retry = setTimeout(sync, 15_000);
     }
+  }
+
+  function syncLater() {
+    if (waiting) return;
+    waiting = setTimeout(() => { waiting = 0; void sync(); }, Math.max(0, uploadedAt + UPLOAD_GAP - Date.now()));
+  }
+
+  // Uploads the latest save without waiting, even if an older one is on its way.
+  function syncNow() {
+    urgent = true;
+    return sync();
   }
 
   function sync(inGame = true) {
@@ -258,11 +314,13 @@ async function restoreProgress(account) {
     void cacheSave(save);
     if (save !== pending) {
       pending = save;
-      void sync();
+      if (running) return;
+      if (Date.now() - uploadedAt >= UPLOAD_GAP) void sync();
+      else syncLater();
     }
   });
   window.addEventListener('online', async () => {
-    await sync();
+    await syncNow();
     void checkForUpdates();
   });
   await sync(false);
@@ -277,6 +335,9 @@ async function restoreProgress(account) {
       window.addEventListener('focus', checkForUpdates);
       document.addEventListener('visibilitychange', checkForUpdates);
       setInterval(checkForUpdates, CHECK_INTERVAL);
+      const leaving = () => { flush(); void syncNow(); };
+      window.addEventListener('pagehide', leaving);
+      document.addEventListener('visibilitychange', () => { if (document.hidden) leaving(); });
       syncButton.hidden = false;
       syncButton.addEventListener('click', async () => {
         syncButton.disabled = true;
@@ -285,7 +346,7 @@ async function restoreProgress(account) {
         revision = undefined;
         paused = false;
         flush();
-        await sync();
+        await syncNow();
         syncButton.disabled = ended;
       });
 
@@ -293,7 +354,7 @@ async function restoreProgress(account) {
         signOut.disabled = true;
         try {
           flush();
-          await sync();
+          await syncNow();
           if (!await localWrite && pending && pending !== synced) {
             showStatus('Your latest progress could not be saved. Try syncing again before logging out.');
             return;

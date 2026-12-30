@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import { addTotals } from './counts.js';
@@ -51,6 +52,41 @@ async function writeRecords(db, kind, records) {
   }
 }
 
+const md5 = (bytes) => createHash('md5').update(bytes).digest('hex');
+
+// Keeps the account saves this server last read or wrote, so only what changed
+// has to cross the network. The database always decides whether a copy is
+// current, so an old one is never trusted.
+const MAX_COPIES = 48 * 1024 * 1024;
+function saveCopies() {
+  const copies = new Map();
+  let size = 0;
+  function drop(id) {
+    size -= copies.get(id)?.bytes.length ?? 0;
+    copies.delete(id);
+  }
+  return {
+    drop,
+    get: (id) => copies.get(id),
+    keep(id, version, bytes, hash = md5(bytes)) {
+      drop(id);
+      if (bytes.length > MAX_COPIES) return;
+      copies.set(id, { version, bytes, hash });
+      size += bytes.length;
+      while (size > MAX_COPIES) drop(copies.keys().next().value);
+    },
+  };
+}
+
+// The bytes that two saves share at the start and at the end.
+function sharedEnds(a, b) {
+  const most = Math.min(a.length, b.length);
+  let head = 0, tail = 0;
+  while (head < most && a[head] === b[head]) head++;
+  while (tail < most - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  return { head, tail };
+}
+
 export async function openSupabaseStore(pool) {
   const { rowCount } = await pool.query("select 1 from skirry.records where kind='meta' and id=$1", [IMPORTED]);
   if (!rowCount) throw new Error('This Supabase database has no completed Skirry import. Check that SKIRRY_DATABASE_URL points to the production project.');
@@ -79,6 +115,7 @@ export async function openSupabaseStore(pool) {
     if (kind === 'username' && Object.hasOwn(profiles, id)) profiles[id].username = JSON.parse(body).username;
   }
   const { startedAt, ids } = JSON.parse(meta.get(GRANT));
+  const copies = saveCopies();
   return {
     profiles,
     hall: readRecords('hall'),
@@ -104,23 +141,51 @@ export async function openSupabaseStore(pool) {
       });
     },
     async readProgress(id) {
+      const copy = copies.get(id);
       const { rows: [row] } = await pool.query(
-        "select body,version from skirry.records where kind='progress' and id=$1", [id],
+        `select version, case when version=$2 and md5(convert_to(body,'UTF8'))=$3 then null else body end as body
+         from skirry.records where kind='progress' and id=$1`, [id, copy?.version ?? null, copy?.hash ?? null],
       );
-      return row ? { state: JSON.parse(row.body), version: row.version } : { state: { revision: null, save: null }, version: null };
+      if (!row) { copies.drop(id); return { state: { revision: null, save: null }, version: null }; }
+      if (row.body !== null) copies.keep(id, row.version, Buffer.from(row.body));
+      return { state: JSON.parse(row.body ?? copy.bytes.toString()), version: row.version };
+    },
+    // Open tabs ask for this every 30 seconds, so the save itself stays put.
+    async readRevision(id) {
+      const { rows: [row] } = await pool.query(
+        "select body::json->>'revision' as revision from skirry.records where kind='progress' and id=$1", [id],
+      );
+      return row?.revision ?? null;
     },
     async saveProgress(id, version, state) {
-      const body = JSON.stringify(state);
-      const { rowCount } = version === null
-        ? await pool.query(
-          "insert into skirry.records(kind,id,body) values ('progress',$1,$2) on conflict (kind,id) do nothing",
+      const body = JSON.stringify(state), bytes = Buffer.from(body);
+      const copy = copies.get(id);
+      copies.drop(id);
+      let result;
+      if (version === null) {
+        result = await pool.query(
+          "insert into skirry.records(kind,id,body) values ('progress',$1,$2) on conflict (kind,id) do nothing returning version",
           [id, body],
-        )
-        : await pool.query(
-          "update skirry.records set body=$2,version=version+1 where kind='progress' and id=$1 and version=$3",
+        );
+      } else if (copy?.version === version) {
+        // Send only the part that changed. The hash proves that the database
+        // holds the exact save this part was cut from.
+        const { head, tail } = sharedEnds(copy.bytes, bytes);
+        result = await pool.query(
+          `update skirry.records set version=version+1, body=convert_from(
+             substring(convert_to(body,'UTF8') from 1 for $4::int) || $2::bytea || substring(convert_to(body,'UTF8') from $5::int), 'UTF8')
+           where kind='progress' and id=$1 and version=$3 and md5(convert_to(body,'UTF8'))=$6 returning version`,
+          [id, bytes.subarray(head, bytes.length - tail), version, head, copy.bytes.length - tail + 1, copy.hash],
+        );
+      } else {
+        result = await pool.query(
+          "update skirry.records set body=$2,version=version+1 where kind='progress' and id=$1 and version=$3 returning version",
           [id, body, version],
         );
-      return rowCount === 1;
+      }
+      if (result.rowCount !== 1) return false;
+      copies.keep(id, result.rows[0].version, bytes);
+      return true;
     },
     async saveExtra(kind, id, data) {
       if (!extras) { if (kind === 'replay') return; throw new Error('The extras table is missing.'); }
