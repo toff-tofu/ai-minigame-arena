@@ -1,9 +1,10 @@
 // Which dungeons a player has opened. They open one at a time: beating a
 // dungeon opens the next one. Players keep this with their other progress as
 // { open, beaten }, where `open` counts how many dungeons past the first are
-// open and `beaten` lists the ones they have beaten, even as a guest.
+// open and `beaten` lists the ones they have beaten, even as a guest. Beating a
+// dungeon also opens its strange side, which is listed in `beaten` once won.
 
-import { DUNGEONS } from './bestiary.js';
+import { DUNGEONS, DUNGEON_BY_ID } from './bestiary.js';
 
 const depthOf = (id) => DUNGEONS.findIndex((D) => D.id === id);
 
@@ -14,14 +15,27 @@ export function readDelveProgress(raw, lastChosen) {
   const beaten = Array.isArray(raw?.beaten) ? raw.beaten : [];
   return {
     open: Math.max(0, Math.min(DUNGEONS.length - 1, open)),
-    beaten: DUNGEONS.map((D) => D.id).filter((id) => beaten.includes(id)),
+    beaten: Object.keys(DUNGEON_BY_ID).filter((id) => beaten.includes(id)),
   };
 }
 
-export const dungeonOpen = (delve, id) => depthOf(id) <= delve.open;
+export function dungeonOpen(delve, id) {
+  const { of } = DUNGEON_BY_ID[id];
+  return of ? dungeonFinished(delve, of) : depthOf(id) <= delve.open;
+}
+
+// Beaten, and not only as a guest: a guest's win does not count until they
+// have opened what comes after it.
+export function dungeonFinished(delve, id) {
+  if (!delve.beaten.includes(id)) return false;
+  const depth = depthOf(id);
+  return depth < 0 || delve.open >= Math.min(depth + 1, DUNGEONS.length - 1);
+}
 
 // The dungeon to beat before this one opens.
-export const dungeonBefore = (id) => DUNGEONS[depthOf(id) - 1] || null;
+export const dungeonBefore = (id) => DUNGEON_BY_ID[DUNGEON_BY_ID[id].of] || DUNGEONS[depthOf(id) - 1] || null;
+
+export const strangeSideOf = (id) => DUNGEON_BY_ID[`strange-${id}`] || null;
 
 export const deepestOpen = (delve) => DUNGEONS[delve.open];
 

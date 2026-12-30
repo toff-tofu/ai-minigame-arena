@@ -15,6 +15,10 @@ const sessionCookie = secure ? '__Host-relay_session' : 'relay_session';
 const lifetime = 30 * 24 * 60 * 60;
 // Accounts whose verified Google email earns boosted XP, and by how much.
 const XP_BOOSTS = { 'hfanggamedev@gmail.com': 20 };
+// Who may open the player counts: SKIRRY_OWNER_EMAIL, or several with commas.
+// Their session carries a mark made from the email, never the email itself.
+const ownerMark = (email) => createHmac('sha256', clientSecret).update('relay-owner:' + email).digest('base64url');
+const ownerMarks = origin ? (process.env.SKIRRY_OWNER_EMAIL ?? '').split(',').map((email) => email.trim().toLowerCase()).filter(Boolean).map(ownerMark) : [];
 const token = () => randomBytes(32).toString('base64url');
 const digest = (value) => createHash('sha256').update(value).digest('base64url');
 const signature = (value) => createHmac('sha256', clientSecret).update('relay-session:' + value).digest('base64url');
@@ -39,14 +43,16 @@ function redirect(res, location, cookies) {
 
 export function accountSession(req) {
   if (!origin) return null;
-  const session = /^([\w-]{43})\.(\d{10,13})(?:\.x(\d{1,3}))?(\.max)?\.([\w-]{43})$/.exec(cookie(req, sessionCookie));
+  const session = /^([\w-]{43})\.(\d{10,13})(?:\.x(\d{1,3}))?(\.max)?(?:\.o([\w-]{43}))?\.([\w-]{43})$/.exec(cookie(req, sessionCookie));
   if (!session) return null;
   // Verify older cookies as signed so their owners can still use their accounts.
-  const [, id, expires, boost, retiredGrant = '', mac] = session;
-  const signed = id + '.' + expires + (boost ? '.x' + boost : '') + retiredGrant;
+  const [, id, expires, boost, retiredGrant = '', owner, mac] = session;
+  const signed = id + '.' + expires + (boost ? '.x' + boost : '') + retiredGrant + (owner ? '.o' + owner : '');
   if (Number(expires) <= Date.now() || !equal(mac, signature(signed))) return null;
-  return { id: 'google-' + id, signedInAt: Number(expires) - lifetime * 1000, xpBoost: boost ? Number(boost) : 1 };
+  return { id: 'google-' + id, signedInAt: Number(expires) - lifetime * 1000, xpBoost: boost ? Number(boost) : 1, owner: ownerMarks.includes(owner) };
 }
+
+export const isOwner = (req) => accountSession(req)?.owner === true;
 
 export function accountId(req) {
   return accountSession(req)?.id ?? null;
@@ -67,6 +73,7 @@ export async function handleAccount(req, res, url, accountUsername, hasUsername 
         username: account ? accountUsername(account) : null,
         usernameSet: Boolean(account && hasUsername(account)),
         xpBoost: session?.xpBoost ?? 1,
+        ...(session?.owner && { owner: true }),
       }));
     return true;
   }
@@ -108,7 +115,8 @@ export async function handleAccount(req, res, url, accountUsername, hasUsername 
       if (typeof sub !== 'string' || !sub) throw new Error('Missing account identifier');
       const known = verified === true && typeof email === 'string' ? email.toLowerCase() : '';
       const boost = XP_BOOSTS[known];
-      const session = digest('relay-google:' + sub) + '.' + (Date.now() + lifetime * 1000) + (boost ? '.x' + boost : '');
+      const session = digest('relay-google:' + sub) + '.' + (Date.now() + lifetime * 1000) + (boost ? '.x' + boost : '')
+        + (known && ownerMarks.includes(ownerMark(known)) ? '.o' + ownerMark(known) : '');
       redirect(res, new URL('/', origin).href, [expired, setCookie(sessionCookie, session + '.' + signature(session), lifetime)]);
     } catch {
       redirect(res, new URL('/?signin=failed', origin).href, [expired]);

@@ -117,7 +117,8 @@ export function openLevel40Grant(dataDir, ladderAccounts) {
   return { startedAt, accounts };
 }
 
-export async function handleProgress(req, res, store, level40Grant) {
+// `seen` hears about every save an account loads or stores.
+export async function handleProgress(req, res, store, level40Grant, seen = () => {}) {
   res.setHeader('Cache-Control', 'no-store');
   const session = accountSession(req);
   if (!session) return res.writeHead(401).end();
@@ -138,6 +139,7 @@ export async function handleProgress(req, res, store, level40Grant) {
       if (next !== state && !await store.saveProgress(id, version, next)) continue;
       const { revision, save, level40Granted } = next;
       const level40GrantAvailable = eligible && !level40Granted;
+      seen(id, save);
       return res.writeHead(200, { 'Content-Type': 'application/json' })
         .end(JSON.stringify({ revision, save: normalizeSaveXp(save), ...(level40GrantAvailable && { level40GrantAvailable }) }));
     }
@@ -176,5 +178,6 @@ export async function handleProgress(req, res, store, level40Grant) {
   if (!await store.saveProgress(id, version, { revision, save, ...(level40Granted && { level40Granted }) })) {
     return res.writeHead(409).end();
   }
+  seen(id, save);
   return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ revision }));
 }

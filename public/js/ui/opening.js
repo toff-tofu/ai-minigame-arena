@@ -7,6 +7,7 @@ import { Arena } from '../render/arena.js';
 import { portrait } from '../render/art.js';
 import { initAudio, setSound } from '../audio.js';
 import { keepVessel } from '../newcomer.js';
+import { newcomerArrived, notNew, step, visited } from '../counts.js';
 import { Trainer } from '../train/trainer.js';
 import { decodeHalf, decodeParams } from '../sim/brain.js';
 import { FIGHT } from '../sim/constants.js';
@@ -31,6 +32,8 @@ async function loadJson(url) {
 }
 
 export async function playOpening({ canSignIn }) {
+  newcomerArrived();
+  visited();
   const [raised, bramble] = await Promise.all([loadJson('newcomer.json'), loadJson('rivals/bramble.json')]);
   const me = { ...raised, cards: [], params: decodeHalf(raised.params) };
   const foe = { ...bramble, cards: [], params: decodeParams(bramble.params) };
@@ -81,7 +84,7 @@ export async function playOpening({ canSignIn }) {
     sound.setAttribute('aria-pressed', String(soundOn));
     sound.title = soundOn ? 'Sound on' : 'Sound off';
   });
-  skip.addEventListener('click', leave);
+  skip.addEventListener('click', () => { step('skip'); leave(); });
 
   function loop(now) {
     const dt = Math.min(0.1, (now - previous) / 1000);
@@ -211,14 +214,16 @@ export async function playOpening({ canSignIn }) {
     await ask('Watch it fight', picture(me),
       el('h1', { text: `Meet ${me.name}` }),
       el('p', { text: `${me.name} is yours, and only half trained. Vessels fight on their own. You teach the mind, and it does the rest. First up is Bramble, who swings a hammer.` }),
-      canSignIn ? el('p', { class: 'fine' }, 'Played before? ', el('a', { href: '/auth/google', text: 'Sign in' })) : null);
+      canSignIn ? el('p', { class: 'fine' }, 'Played before? ', el('a', { href: '/auth/google', text: 'Sign in', onclick: notNew })) : null);
     await watch((fight) => fight.phase === 'intro' ? 'You are on the left, in gold.'
       : fight.result ? 'Bramble wins.'
         : fight.fightTime > 2.5 ? `${me.name} gets in close, but it never uses its dagger.` : `${me.name} fights on its own.`);
     if (over) return;
+    step('watch');
     await ask('Praise dagger hits', picture(me),
       el('h1', { text: `${me.name} lost` }),
       el('p', { text: `It knows how to move and how to dash, but nobody has taught it to use its dagger. Vessels learn from praise. Praise every dagger hit, and ${me.name} will work out the rest by practicing.` }));
+    step('praise');
     await practice();
     for (;;) {
       if (over) return;
@@ -233,6 +238,7 @@ export async function playOpening({ canSignIn }) {
       await ask('Practice some more', picture(me), el('h1', { text: 'Not yet' }), el('p', { text: `${me.name} needs a little more practice.` }));
       await practice();
     }
+    step('win');
     await keep();
   }
 

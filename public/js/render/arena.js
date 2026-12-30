@@ -1031,7 +1031,7 @@ export class Arena {
   drawFighter(ctx, f, i) {
     const a = this.anim[i];
     const [sx, sy] = this.project(f.x, f.y, 0);
-    const s = this.cam.zoom * 1.18;
+    const s = this.cam.zoom * 1.18 * (f.size || 1);
     const pose = this.poseFor(f, a);
     if (pose.dead) pose.alpha = clamp(1.6 - a.deadT * 0.35, 0.45, 1);
     // Abyss states: a faded wraith, a phasing body, a night-maul leap in the air.

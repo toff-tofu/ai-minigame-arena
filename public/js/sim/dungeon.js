@@ -13,12 +13,12 @@ import { createWorld, step, rad } from './sim.js';
 import { mindController } from './brain.js';
 import { CombatExperience } from './combat-experience.js';
 import { markPoint, headRules } from './rules.js';
-import { DT, DECIDE_EVERY, MAX_CARDS, MAX_HP, SPIRIT_MAX, WEAPONS, SPELLS, CLOAKS, cardTarget } from './constants.js';
+import { BODY_R, DT, DECIDE_EVERY, MAX_CARDS, MAX_HP, SPIRIT_MAX, WEAPONS, SPELLS, CLOAKS, cardTarget } from './constants.js';
 import { addStrike, initDungeonWorld, spawnMonster, liveMonsters, dropHeart } from './monsters.js';
 import { DUNGEON_BY_ID, MONSTERS, ALL, TYPE_LIST, TYPE_INDEX } from './bestiary.js';
 import { makeRng } from './rng.js';
 import { MODIFIERS_BY_ID, rollDelveModifiers } from './delve-modifiers.js';
-import { DOORS, countVotes, doorXp, nextRoom, openDoor, rollDoors, throughDoor, withDoor } from './delve-doors.js';
+import { countVotes, doorXp, nextRoom, openDoor, rollDoors, roomRules, strangeRoom, throughDoor, withDoor } from './delve-doors.js';
 import { delveSpell, delveWeapon } from './delve-effects.js';
 import { STATES } from './match.js';
 import { packArcana, unpackArcana, packStatus, unpackStatus } from './arcana.js';
@@ -63,6 +63,7 @@ export const DELVE = {
   blastDmg: 15, // what a fallen monster's blast does
   broodSize: 0.65, broodHp: 0.45, // the two small ones a fallen monster leaves
   guestHp: 0.4, // a boss met on the way, next to the one at the end
+  giantBoss: 1.3, // the biggest a strange side makes its boss, so it still fits the room
   napTime: 20, // sleeping monsters wake by themselves after this
   // A boss fight against a player pays this to each side, whatever the dungeon.
   bossFightWin: 400, bossFightLose: 150,
@@ -107,7 +108,10 @@ export function planRun(dungeonId, seed, partySize, opts = {}) {
   const tier = DUNGEON_BY_ID[opts.tier] ? opts.tier : D.id;
   const sc = partyScale(partySize, DUNGEON_BY_ID[tier].hard);
   const rooms = [];
-  for (let i = 0; i < count; i++) rooms.push(planRoom(D, i, count, rng, sc));
+  for (let i = 0; i < count; i++) {
+    const room = planRoom(D, i, count, rng, sc);
+    rooms.push(D.twist ? strangeRoom(room, D.twist, seed) : room);
+  }
   const boss = opts.boss && D.bosses.includes(opts.boss) ? opts.boss : rng.pick(D.bosses);
   rooms.push(planBossRoom(D, boss, rng));
   return { dungeon: D.id, tier, seed, rooms, boss };
@@ -303,6 +307,9 @@ export class Dungeon {
   // Whether this room ends in two doors. The way to the boss is a single one.
   get forks() { return this.roomIndex + 2 < this.roomCount; }
 
+  // What the door and the dungeon's strange side do to this room.
+  get rules() { return roomRules(this.door, this.D); }
+
   // Builds the world for room i, entered by the door that was picked. Vessels
   // keep their health between rooms.
   enterRoom(i, out, picked = null) {
@@ -310,10 +317,10 @@ export class Dungeon {
     this.roomIndex = i;
     this.picked = picked;
     const hurt = this.vesselState.some((v) => v.hp < MAX_HP);
-    const door = this.door = picked && openDoor(this.seed, i, picked, nextRoom(this.plan.rooms[i], hurt));
+    const door = this.door = picked && openDoor(this.seed, i, picked, nextRoom(this.plan.rooms[i], hurt, this.D.skip));
     this.choice = null;
     if (door) this.plan.rooms[i] = throughDoor(this.plan.rooms[i], door, this.seed, this.plan.boss);
-    const behind = DOORS[door] || {};
+    const behind = this.rules;
     const R = this.room;
     const boss = R.kind === 'boss';
     // The party rests at the last door, so a boss is never met half dead.
@@ -353,7 +360,7 @@ export class Dungeon {
     initDungeonWorld(w, {
       ...this.scale,
       bossHp: this.scale.bossHp * (this.D.ease?.[boss ? R.boss : R.waves[0][0]] ?? 1) * (behind.guest ? DELVE.guestHp : 1),
-      adds: this.scale.adds * (behind.guest ? 0.5 : 1),
+      adds: this.scale.adds * (behind.guest ? 0.5 : 1) * (this.D.twist?.count ?? 1),
       hp: this.scale.hp * (behind.hp ?? 1),
       dmg: this.scale.dmg * (E.damage ?? 1) * (behind.dmg ?? 1),
       pace: this.scale.pace * (E.pace ?? 1),
@@ -372,6 +379,7 @@ export class Dungeon {
       const prev = this.vesselState[k];
       f.delve = vesselEffects;
       f.weapon = delveWeapon(f.weapon, P);
+      resize(f, P);
       f.spell = delveSpell(f.spell, vesselEffects);
       const extra = P.bonusHealth ?? 0;
       f.maxHp = MAX_HP + extra;
@@ -403,13 +411,13 @@ export class Dungeon {
     if (!wave) return;
     const extra = world.delveEnemy.extraEnemy;
     if (R.kind === 'boss') {
-      this.boss = spawnMonster(world, R.boss, 0, -R.hh * 0.32, 1.4);
+      this.boss = spawnMonster(world, R.boss, 0, -R.hh * 0.32, 1.4, { size: Math.min(DELVE.giantBoss, this.rules.size ?? 1) });
       if (this.pilot) this.boss.mon.pilot = this.pilot;
       if (extra) spawnMonster(world, this.D.enemies[0], R.hw * 0.3, -R.hh * 0.2, 1.4);
       out.push({ type: 'bossIntro', who: this.boss.side, boss: R.boss });
       return;
     }
-    const rng = world.rng, { size = 1, asleep = false } = DOORS[this.door] || {};
+    const rng = world.rng, { size = 1, asleep = false } = this.rules;
     // One that holds the room alone brings company of the usual kind.
     const list = extra && wave.length ? [...wave, R.alone ? this.D.enemies[0] : wave[0]] : wave;
     list.forEach((type, k) => {
@@ -425,7 +433,7 @@ export class Dungeon {
       }
       const alone = R.alone && k === 0;
       const f = spawnMonster(world, type, x, y, 0.8 + k * 0.12, {
-        size: R.alone && !alone ? 1 : size, tough: alone ? R.alone : 1, asleep: asleep && DELVE.napTime,
+        size: R.alone && !alone ? 1 : def.boss ? Math.min(DELVE.giantBoss, size) : size, tough: alone ? R.alone : 1, asleep: asleep && DELVE.napTime,
       });
       if (def.boss) { this.boss = f; out.push({ type: 'bossIntro', who: f.side, boss: type }); }
     });
@@ -499,7 +507,7 @@ export class Dungeon {
       this.fightTime += DT;
       w.delveCombatTime = this.roomTime;
       if (w.delveParty.silent) for (let i = 0; i < n; i++) w.fighters[i].silenceT = 0.5;
-      if (DOORS[this.door]?.stars) this.dropStars();
+      if (this.rules.stars) this.dropStars();
       if (w.delveEnemy.lateDamage && this.roomTime >= 25) w.scale.dmg = this.baseDmg * w.delveEnemy.lateDamage;
     }
     const fighting = this.phase === 'fight' || this.phase === 'clear' || this.phase === 'choose';
@@ -578,7 +586,7 @@ export class Dungeon {
 
   // What some rooms do when a monster falls.
   monsterFell(f) {
-    const w = this.world, { brood, blast } = DOORS[this.door] || {};
+    const w = this.world, { brood, blast } = this.rules;
     if (blast) addStrike(w, { x: f.x, y: f.y, r: 84, delay: 0.9, dmg: DELVE.blastDmg, team: -1, owner: -1, look: 'fire' });
     if (!brood || f.mon.brood || f.mon.boss) return;
     for (const side of [-1, 1]) {
@@ -594,7 +602,7 @@ export class Dungeon {
 
   offerDoors(out) {
     const hurt = this.world.fighters.some((f) => !f.mon && (f.st === 'dead' || f.hp < MAX_HP));
-    this.choice = { doors: rollDoors(this.seed, this.roomIndex + 1, nextRoom(this.plan.rooms[this.roomIndex + 1], hurt)), votes: this.vessels.map(() => null), pick: null };
+    this.choice = { doors: rollDoors(this.seed, this.roomIndex + 1, nextRoom(this.plan.rooms[this.roomIndex + 1], hurt, this.D.skip)), votes: this.vessels.map(() => null), pick: null };
     this.phase = 'choose';
     this.phaseT = 0;
     out.push({ type: 'doors' });
@@ -698,7 +706,7 @@ export class Dungeon {
 
   layout() {
     const R = this.room;
-    return { i: this.roomIndex, n: this.roomCount, kind: R.kind, hw: R.hw, hh: R.hh, limit: this.darkAt, boss: R.boss || null, forks: this.forks, door: this.door, picked: this.picked, modifiers: this.modifiers, traps: this.roomTraps, props: R.props.map((p) => ({ ...p })) };
+    return { dungeon: this.D.id, i: this.roomIndex, n: this.roomCount, kind: R.kind, hw: R.hw, hh: R.hh, limit: this.darkAt, boss: R.boss || null, forks: this.forks, door: this.door, picked: this.picked, modifiers: this.modifiers, traps: this.roomTraps, props: R.props.map((p) => ({ ...p })) };
   }
 
   snapshot(withLayout = false) {
@@ -709,6 +717,13 @@ export class Dungeon {
       ...(withLayout && { L: this.layout() }),
     };
   }
+}
+
+// A strange side can shrink the party: what hits it, and how it is drawn.
+export function resize(f, { size = 1 }) {
+  if (size === 1) return;
+  f.size = size;
+  f.r = BODY_R * size;
 }
 
 export function packDungeonWorld(w) {
@@ -775,12 +790,13 @@ export function dungeonView(snap, vessels, layout, view) {
         const v = vessels[i];
         f = { side: i, team: 0, name: v.name, look: v.look, loadout: v.loadout, weapon: WEAPONS[v.loadout.weapon], spell: SPELLS[v.loadout.spell], cloak: CLOAKS[v.loadout.cloak] || CLOAKS.none };
       }
-      const effects = withDoor(MODIFIERS_BY_ID[layout.modifiers?.party]?.effects, DOORS[layout.door]?.party);
-      if (!mon && effects) {
+      const effects = withDoor(MODIFIERS_BY_ID[layout.modifiers?.party]?.effects || {}, roomRules(layout.door, DUNGEON_BY_ID[layout.dungeon]).party);
+      if (!mon) {
+        resize(f, effects);
         if (f.weapon) f.weapon = delveWeapon(f.weapon, effects);
         if (f.spell) f.spell = delveSpell(f.spell, effects);
       }
-      const maxHp = MAX_HP + (mon ? 0 : effects?.bonusHealth ?? 0);
+      const maxHp = MAX_HP + (mon ? 0 : effects.bonusHealth ?? 0);
       Object.assign(f, { maxHp, atk: { i: 0, phase: 0, t: 0 }, cast: { phase: 0, t: 0 }, rollDir: { x: 1, y: 0 }, x: a[0], y: a[1], px: a[0], py: a[1] });
       if (!f.weapon) f.weapon = { reach: 50, arc: 2, combo: [{}] };
       view.fighters[i] = f;

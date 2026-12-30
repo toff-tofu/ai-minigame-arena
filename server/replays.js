@@ -10,7 +10,7 @@ const FRAME_S = 1 / 15;
 const MAX_CHARS = 6_000_000; // about ten times a long 5v5
 const IN_MEMORY = 30;
 export const REPLAY_DAYS = 7;
-export const REPLAYS_KEPT = 300;
+export const REPLAYS_KEPT = 500; // a full tournament makes about 80
 export const REPLAY_ID = /^[a-z0-9]{9}[a-f0-9]{12}$/;
 
 // Ids sort by age, so old replays can be found without reading them.

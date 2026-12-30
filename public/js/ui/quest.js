@@ -1,3 +1,4 @@
+import { played } from '../counts.js';
 import { createWorld } from '../sim/sim.js';
 import { initDungeonWorld } from '../sim/monsters.js';
 import { QUEST_AREA_CHARTS, QUEST_CAMPS, QUEST_HALF, QUEST_LANDMARKS, QUEST_PIERS, QUEST_REGIONS, QUEST_SEED, QUEST_SQUAD_LIMIT, QUEST_START_CAMP, Tidelands, questCampById, questCampUnlocks, questMarch, questMoveInput, questRegion, questShore, questSiteSubarea } from '../sim/quest-data.js';
@@ -294,6 +295,7 @@ export class QuestScreen {
     });
     this.app.refreshCombat();
     this.send({ t: 'qEnter', vessels, camp: this.selectedCamp });
+    played('quest', 'run');
   }
 
   toggle(slot) {

@@ -490,5 +490,5 @@ export function createJournal({ ladder, hall, store, replays, send, saveLadder, 
     return false;
   }
 
-  return { of, count, played, finished, startDaily, delveView, startDelve, finishDelve, hello, left, takeRevenge, onMessage, sendToday, rollSeasons, closeSeason, serveLink, titleFor: (p, bot) => titleOf(bot, p?.journal?.crowns) };
+  return { of, put, award, runBout, sendAway, count, played, finished, startDaily, delveView, startDelve, finishDelve, hello, left, takeRevenge, onMessage, sendToday, rollSeasons, closeSeason, serveLink, titleFor: (p, bot) => titleOf(bot, p?.journal?.crowns) };
 }

@@ -4,6 +4,7 @@ import { XP_MULT, ARENAS } from '../sim/constants.js';
 import { portrait } from '../render/art.js';
 import { play } from '../audio.js';
 import { addSparring } from '../store.js';
+import { runText, Tourney } from './tourney.js';
 import { $, el, fmt, toast } from './widgets.js';
 
 const GEAR = { weapon: 'sword', spell: 'blast', cloak: 'moth' };
@@ -46,6 +47,7 @@ export class Today {
     this.away = null;
     this.awards = [];
     this.rooms = []; // solo delve rooms the server has not heard about yet
+    this.tourney = new Tourney(app, fight, watchReplay);
     const chip = $('#today-chip');
     chip.addEventListener('click', () => { location.hash = '#fight'; $('#lobby-tab-today').click(); });
     $('#replay-dialog').addEventListener('close', () => $('#replay-frame').replaceChildren());
@@ -66,6 +68,7 @@ export class Today {
 
   // Returns true when the message was for this module.
   onNet(m) {
+    if (this.tourney.onNet(m)) { this.render(); return true; }
     switch (m.t) {
       case 'today': {
         this.data = m;
@@ -126,6 +129,7 @@ export class Today {
     const foe = i.byBot ? (i.by ? `${i.byBot} (${i.by})` : i.byBot) : i.by;
     if (i.kind === 'link') return `${times(i.n, 'visit')} to your challenge link for ${i.bot}`;
     if (i.kind === 'season') return `You finished ${i.season} in place ${i.place} of ${i.of}${i.dye ? ' and earned its cloak dye' : ''}${i.crown ? ', and your bots can wear a champion\'s title' : ''}`;
+    if (i.kind === 'tourney') return runText(i);
     if (i.ally) return `${i.bot} fought beside ${foe}`;
     if (i.kind === 'away') return `${i.bot} ${i.score === 1 ? 'beat' : i.score === 0 ? 'lost to' : 'drew with'} ${foe} in a practice bout`;
     return `${i.bot} ${i.score === 1 ? 'held off' : i.score === 0 ? 'fell to' : 'drew with'} ${foe}`;
@@ -204,6 +208,7 @@ export class Today {
             el('p', { class: 'fine', text: `Against ${daily.foes.map((f) => f.name).join(' and ')} in the ${arena}. The same fight for everyone.` }),
             daily.best === null ? null : el('p', { html: `Your best: <b>${daily.best}</b>, ranked ${daily.rank} of ${daily.players}` }))),
         el('div', { class: 'row' }, go, share), board),
+      this.tourney.section(until),
       el('section', {},
         el('div', { class: 'panel-head' }, el('h3', { text: 'Quests' }), el('span', { text: `All three: +${Math.round(d.allXp * XP_MULT)} XP` })),
         el('ul', { class: 'quest-list' }, ...d.quests.map((q) => el('li', { class: q.done ? 'done' : '' },

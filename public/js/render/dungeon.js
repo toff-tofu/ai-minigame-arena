@@ -52,7 +52,9 @@ const STRIKE_COLOR = { thorn: '#5d7a3a', spike: '#c8c0b0', ice: '#bfe6ff', icicl
 const scenes = new Map();
 
 function buildRoomScene(dungeonId, layout, seed) {
-  const key = `${dungeonId}:${layout.i}:${seed}`;
+  const tint = DUNGEON_BY_ID[dungeonId]?.tint;
+  dungeonId = DUNGEON_BY_ID[dungeonId]?.of || dungeonId; // a strange side is built from the same place
+  const key = `${dungeonId}:${tint}:${layout.i}:${seed}`;
   if (scenes.has(key)) return scenes.get(key);
   if (scenes.size > 6) scenes.delete(scenes.keys().next().value);
   const D = DUNGEON_BY_ID[dungeonId] || DUNGEON_BY_ID.grove;
@@ -131,6 +133,14 @@ function buildRoomScene(dungeonId, layout, seed) {
   };
   for (let x = -hw; x <= hw; x += 22) { if (northDoors(layout).every((d) => Math.abs(x - d) > 64)) ledge(x + rng.range(-6, 6), -hh - rng.range(0, 10)); if (Math.abs(x) > 64) ledge(x + rng.range(-6, 6), hh + rng.range(0, 10)); }
   for (let y = -hh; y <= hh; y += 22) { ledge(-hw - rng.range(0, 10), y + rng.range(-6, 6)); ledge(hw + rng.range(0, 10), y + rng.range(-6, 6)); }
+  // On the strange side the whole floor takes on another color.
+  if (tint) {
+    g.save();
+    g.globalCompositeOperation = 'color';
+    g.fillStyle = alpha(tint, 0.42);
+    g.fillRect(0, 0, size, size);
+    g.restore();
+  }
   // Darkness creeping in at the corners.
   const vg = g.createRadialGradient(W(0), W(0), S(Math.min(hw, hh) * 0.7), W(0), W(0), S(Math.hypot(hw, hh) * 1.05));
   vg.addColorStop(0, 'rgba(15,11,19,0)');
@@ -200,7 +210,8 @@ export class DungeonArena extends Arena {
 
   // A room was entered: rebuild the floor and props for it.
   setRoom(dungeonId, layout, seed = 1) {
-    this.dungeonId = dungeonId;
+    this.dungeonId = DUNGEON_BY_ID[dungeonId]?.of || dungeonId;
+    this.tint = DUNGEON_BY_ID[dungeonId]?.tint;
     this.layout = layout;
     this.scene = buildRoomScene(dungeonId, layout, seed);
     this.reset(false);
@@ -213,7 +224,7 @@ export class DungeonArena extends Arena {
   // A door on offer glows for what is behind it: red for the risky one.
   doorGlow(k) {
     const id = this.opts.doorIds?.[k];
-    return id ? (DOORS[id].risky ? '#ff4a5e' : '#ffd27a') : this.D.flame;
+    return id ? (DOORS[id].risky ? '#ff4a5e' : '#ffd27a') : this.tint || this.D.flame;
   }
 
   get D() { return DUNGEON_BY_ID[this.dungeonId] || DUNGEON_BY_ID.grove; }

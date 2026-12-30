@@ -59,9 +59,11 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 - **Returning to an active run.** You can browse any tab during Quest, Fight or Delve. Finish or leave the active run before starting another combat mode. Open Fight or Delve again to return to the same encounter. Solo encounters catch up from the checkpoint in your browser, and online encounters keep running on the server while you are away. If the encounter has ended, the results show the XP you earned. Training carries on while you are in Draft. It pauses in Quest, Fight and Delve, or when you switch vessels, and picks up when you open Train with that vessel again. Reload the same browser tab to resume training from the latest saved round.
 - **Stand-ins.** If nobody turns up within 20 seconds, other players' saved bots close to your rating step in and the fight stays rated. Rating changes shrink each time you meet the same player's bots in a day, and after three meetings house rivals step in instead, unrated.
 - **Today.** This tab holds the daily challenge (the same foe, arena and twist for everyone, three tries, one leaderboard), three quests, your flame, the season and your bots' news. Days change at midnight UTC. The flame grows by one each day you finish a fight or clear a Delve room. One missed day costs nothing, and each further one dims it by two.
+- **Weekend tournament.** Enter a copy of one bot in the **Today** tab during the week. On Saturday at 20:00 UTC (noon Pacific in winter) the bracket is drawn, best rated first, and the server fights one round an hour. Every match is the best of three, with a draw fought again. A bracket holds up to 32 players' bots, and house rivals fill empty seats. Bouts are unrated, bots call their own cards, and every bout can be watched for seven days. Everyone earns XP for taking part and for each match won, and the champion bot earns a title.
 - **While you were away.** When you return, a report lists the challenges your saved bots faced. If you were gone three hours or more, they also spar up to three unrated bouts. Watch any of them, train against the foe, or take revenge once on a bot that beat yours.
 - **Titles, scars and rivalries.** Bots earn titles from rated fights, and a scar each time they win with a heart or less left (up to three). Pick a title in the Hall. Players you meet often appear under Rivalries in Standing.
 - **Replays and links.** Rated fights and daily challenges can be watched and shared for seven days, and the last seconds saved as a video clip. **Share** in the Party panel makes a link that lets anyone fight a copy of your vessel without an account.
+- **Friends.** Signed-in players can add each other by username from the Friends button in the header, on any screen. Once both agree, each sees the other's level, rating, record, bots, flame, Delve and Quest progress, whether they are on, and their rated fights from the last seven days to watch. Vessel slot names stay private. A declined request does not come back, and the player who sent it is not told.
 - **Seasons.** From January 2027 each month (UTC) is a season. At its end every rating moves halfway back to 1000. Five rated fights earn the season's cloak dye, and the top three earn a champion's title.
 - **Parties.** Start a party and share its code so a friend can fight beside you.
 - **Ladder.** Rated fights move an Elo rating with tiers from Ash to Abyss (Ash, Wick, Candle, Lantern, Pyre, Eclipse, Starfall, Abyss). Your record, win rate, knockouts, damage per fight and recent fights sit beside the top 25.
@@ -80,6 +82,7 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 **Be the boss.** In an invite circle, one player can be one of the dungeon's two bosses. The rest go straight to the boss room. The boss walks with WASD, the arrow keys or a drag, aims at the vessel nearest the pointer, and attacks with buttons or number keys, with the same windups and cooldowns as ever. If its player stops for five seconds, it fights on its own. The winning side gets 400 XP and the losing side 150, before the usual multiplier. These fights open no dungeons and earn no hats.
 
 - Five dungeons open one at a time: the Hollow Grove, the Ossuary, Rime Hollow, the Cinder Shrine and the Drowned Mire. Beating one opens the next. Saves from before this rule keep the dungeon they last chose, and every one before it. Anyone can join a friend's party in a dungeon the leader has opened. A win there pays XP as usual, but it only opens the next dungeon for players who had already opened that one. Each dungeon has six monsters and two bosses, 30 monsters and 10 bosses in all, every one with its own art and attacks.
+- Every dungeon has a strange side that opens when you beat it, listed under **Strange sides** in the lobby. The same two rules bend every room of the run, the boss's too, on top of the doors. The Towering Grove shrinks your party and doubles the monsters. The Silent Ossuary allows no spells, and fallen monsters split in two. The Giants' Hollow has half the monsters, all huge, and every hit sends its target flying. The Powder Shrine has exploding monsters and falling stars. The Mixed-Up Mire has monsters from other dungeons, and everyone hits twice as hard. They pay about one and a half times as much as the original, with a full boss payout of their own for the first win. Doors that would repeat a rule stay away. They are data in `public/js/sim/delve-sides.js`.
 - Each deeper dungeon is a step harder and pays more: 1x, 1.8x, 2.7x, 3.8x and 5x the XP of the Hollow Grove. The doors show the multiplier, and the panel under them shows XP for each room, XP for beating the boss and how hard the monsters are.
 - Each room pays more than the one before: 52 XP for the first room of the Hollow Grove, 104 for the second, and so on. The boss pays the most: the full amount the first time you beat a dungeon, and a quarter of it after that. You keep the XP for cleared rooms if the party falls, but leaving early pays nothing.
 - A run is 8 to 10 rooms, then a larger boss room. Monsters summon in on red circles, some rooms send a second wave, and the far door opens once every monster is dead. Rooms have spike plates, flame vents, spinning blades, rune circles, falling icicles, pools and brambles. Traps hurt monsters too. Urns break and sometimes drop a heart.
@@ -118,7 +121,9 @@ Open http://localhost:4173. To fight a friend on the same network, have them ope
 - `public/js/sim/field.js` holds each arena's outline (as a distance measure, so the closing ring follows the shape), its pillars and its beat traps. `public/js/sim/cloaks.js` runs the deep cloaks.
 - `public/js/render/terrain.js` paints the ground: fractal noise lit as a height field, domain-warped patches of material and Voronoi stones, flagstones and cobbles, with grass, leaves, cinders and snow sparkle stroked on top. Arenas and dungeon rooms both use it.
 - `public/js/render/` draws everything procedurally on a 2D canvas: the 3/4 camera, depth-sorted vessels and props, ink splatters that stay on the floor, hitstop, trauma-based screen shake and particles.
-- `public/js/sim/today.js` holds the rules for the daily challenge, quests, flame, titles and seasons. `server/journal.js` applies them and keeps each player's journal inside their ladder profile. `server/bout-worker.js` runs away bouts on a separate thread.
+- `public/js/sim/today.js` holds the rules for the daily challenge, quests, flame, titles and seasons. `server/journal.js` applies them and keeps each player's journal inside their ladder profile. `server/bout-worker.js` runs away bouts and tournament bouts on a separate thread.
+- `server/friends.js` keeps who each player has added inside their journal, and answers `/api/friends`. Two players are friends when each has added the other. It also copies a few counts (level, rounds, dungeons beaten) from each save as it loads or syncs, so a friend's page never has to read the whole save. `public/js/ui/friends.js` is the window.
+- `public/js/sim/tourney.js` holds the tournament's calendar, bracket and prizes, and `server/tourney.js` runs it. The bracket and the entered bots are saved with the ladder profiles, under ids that start with `tourney-`, so they need no database change. The bracket is saved after every bout. A server that slept or restarted carries on from there and fights any rounds it missed, so on Render's free plan the results can come late but are never lost.
 - `server/replays.js` records the snapshots sent to players, so replays look the same in every browser. `public/play.html` plays them and hosts friend duels without an account.
 - `server/assets.js` sends the files in `public/`, compressed. Pages load their code from `/v/<version>/`, where the version is a hash of every public file, so browsers keep the code until the next push changes it. New files need no setup. Refer to them by relative address, or through `import.meta.url` in a module.
 - `server/` serves the game, runs matchmaking (duels, pair fights, parties) and referees online fights with a small built-in WebSocket implementation. It runs every mind and streams state to the players, who only send card calls and marker spots.
@@ -162,6 +167,8 @@ level 40.
 - `SKIRRY_DATABASE_URL`: the Supabase **Session pooler** connection string (port
   5432). Render has no outbound IPv6, so Supabase's direct
   `db.<project>.supabase.co` address does not work there.
+- `SKIRRY_OWNER_EMAIL`: the Google email that may open the player counts. Separate
+  several with commas. Leave it empty to keep the page closed to everyone.
 - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: keep the existing secret. It also
   signs the players' sessions.
 
@@ -172,6 +179,19 @@ The free service sleeps after 15 minutes without a request or a message from a
 player and takes about a minute to wake. Fights, Delve runs and matchmaking live
 in memory, so they end if it restarts. Its disk is temporary, so the server
 refuses to start on Render without `SKIRRY_DATABASE_URL`. Run a single instance.
+
+## Player counts
+
+`/stats` shows the game's owner how many people play, how far new players get,
+which modes they pick and which dungeons they reach. Set `SKIRRY_OWNER_EMAIL`, then
+log out and sign in again with that Google account. Draft > Account then links to
+the page. Everyone else is refused the numbers.
+
+`public/js/counts.js` reports what happened, without saying who it was, and
+`server/counts.js` keeps one set of totals for each day. Players are told apart
+only by a note in their own browser, so somebody on two devices counts twice. In
+Supabase the totals are `meta` rows in `skirry.records` with ids like
+`counts:2027-01-01`. They need no migration.
 
 ## Persistent data
 
@@ -191,7 +211,7 @@ Replays and friend links use a separate table, `skirry.extras`. The server creat
 it at startup from `supabase/migrations/20261224200000_replays_and_friend_links.sql`.
 If its database user may not create tables, it logs a warning and the game runs
 without them until you run that file in Supabase. Replays are deleted after seven
-days, and only the newest 300 are kept.
+days, and only the newest 500 are kept.
 
 Local development without `SKIRRY_DATABASE_URL` uses SQLite and files in
 `server/data`. Override the directory with `SKIRRY_DATA` or `RELAY_DATA`.

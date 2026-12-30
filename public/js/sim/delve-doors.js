@@ -2,6 +2,7 @@
 // is harder but pays more. Each door makes a different kind of room. Shared by
 // the room simulation and the Delve HUD.
 import { DUNGEON_BY_ID, DUNGEONS, MONSTERS } from './bestiary.js';
+import { SPELL_CARDS } from './delve-sides.js';
 import { hashString, makeRng } from './rng.js';
 
 export const RISK_XP = 2;
@@ -17,7 +18,7 @@ export const RISK_XP = 2;
 //                     rules of the room itself, run by dungeon.js
 // needs               what the next room must have for the door to come up
 // idle                cards that would do nothing in there
-const SPELL_CARDS = ['open-well', 'spirit-spring', 'full-chalice', 'silver-tithe', 'quick-chant', 'echo-bell', 'star-script', 'keen-siphon', 'soul-catcher', 'echo-tax', 'spirit-famine', 'toll-keeper', 'spirit-moth'];
+// The strange side of a dungeon uses the same terms (delve-sides.js).
 export const DOORS = {
   quiet: { name: 'Quiet Hall', text: 'A quarter fewer monsters.', glyph: 'quiet-moss', count: 0.75 },
   sleepy: { name: 'Sleepy Den', text: 'Monsters hit 20% softer.', glyph: 'patient-flame', dmg: 0.8 },
@@ -71,11 +72,12 @@ function shuffle(list, rng) {
   for (let i = out.length - 1; i > 0; i--) { const j = rng.int(i + 1); [out[i], out[j]] = [out[j], out[i]]; }
   return out;
 }
-const works = (id, next) => !DOORS[id].needs || next[DOORS[id].needs];
+const works = (id, next) => (!DOORS[id].needs || next[DOORS[id].needs]) && !next.skip?.includes(id);
 
-// What the planned room behind the doors has that a door could need.
-export function nextRoom(room, hurt) {
-  return { hurt, traps: room.traps.length > 0, grown: room.waves.flat().some((id) => MONSTERS[id].tier > 1), deep: room.i >= 3 };
+// What the planned room behind the doors has that a door could need, and the
+// doors a strange side keeps shut.
+export function nextRoom(room, hurt, skip = []) {
+  return { skip, hurt, traps: room.traps.length > 0, grown: room.waves.flat().some((id) => MONSTERS[id].tier > 1), deep: room.i >= 3 };
 }
 
 // The two doors into room `room`, left then right. A run deals them from two
@@ -116,6 +118,19 @@ export function withDoor(effects, more) {
     out[key] = out[key] === undefined || typeof v === 'boolean' ? v : ADDS.has(key) ? out[key] + v : out[key] * v;
   }
   return out;
+}
+
+// Everything that bends one room: the door it was entered by, on top of the
+// rules of the dungeon's strange side, if this is one.
+export function roomRules(door, dungeon) {
+  const D = DOORS[door] || {}, S = dungeon?.twist;
+  if (!S) return D;
+  const times = (key) => (S[key] ?? 1) * (D[key] ?? 1);
+  return {
+    ...S, ...D, hp: times('hp'), dmg: times('dmg'), size: times('size'),
+    party: withDoor(S.party || {}, D.party), enemy: withDoor(S.enemy || {}, D.enemy),
+    idle: [...(S.idle || []), ...(D.idle || [])],
+  };
 }
 
 // ---------------------------------------------------------------- the room behind a door
@@ -214,9 +229,14 @@ const PLANS = {
 // run. In a room with `alone` a single monster holds the room, with that many
 // times its usual health.
 export function throughDoor(room, id, seed, last = null) {
-  const { count, plan } = DOORS[id] || {};
+  return reshape(room, DOORS[id], roller(seed, room.i, 'waves'), last);
+}
+
+// A planned room under the rules of a strange side.
+export const strangeRoom = (room, twist, seed) => reshape(room, twist, roller(seed, room.i, 'side'));
+
+function reshape(room, { count, plan } = {}, rng, last = null) {
   if (!count && !plan) return room;
-  const rng = roller(seed, room.i, 'waves');
   const out = { ...room, ...(plan && PLANS[plan](room, rng, last)) };
   if (count) {
     out.waves = out.waves.map((wave) => {

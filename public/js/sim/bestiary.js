@@ -18,6 +18,7 @@
 // a half of a heart, and two or three good combos fell most of them. Bosses
 // hit for a heart or more and change pattern as they weaken.
 
+import { SIDES } from './delve-sides.js';
 import { QUEST_ENCOUNTERS, questCreatureType } from './quest-encounters.js';
 import { QUEST_FRONTIER_EXPANSION } from './quest-expansion.js';
 import { QUEST_COAST_WILDLIFE, QUEST_WILDLIFE } from './quest-wildlife.js';
@@ -72,7 +73,10 @@ export const DUNGEONS = [
     traps: ['pool', 'rune', 'spikes', 'vent'],
   },
 ];
-export const DUNGEON_BY_ID = Object.fromEntries(DUNGEONS.map((d) => [d.id, d]));
+// The strange side of each dungeon: the same monsters, bosses and traps under
+// rules of its own. `of` names the dungeon that has to be beaten first.
+export const STRANGE_DUNGEONS = DUNGEONS.map((d) => ({ ...d, ...SIDES[d.id], id: `strange-${d.id}`, of: d.id }));
+export const DUNGEON_BY_ID = Object.fromEntries([...DUNGEONS, ...STRANGE_DUNGEONS].map((d) => [d.id, d]));
 
 // ---------------------------------------------------------------- shorthand
 

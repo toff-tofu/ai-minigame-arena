@@ -14,11 +14,11 @@ import { DELVE, delveRewards, runXp, Dungeon, planRun, dungeonView, packDungeonW
 import { dropHeart, initDungeonWorld, liveMonsters, spawnMonster } from '../public/js/sim/monsters.js';
 import { spellCostOf } from '../public/js/sim/cloaks.js';
 import { HATS, MAX_HP } from '../public/js/sim/constants.js';
-import { DOORS, countVotes, doorXp, openDoor, rollDoors, throughDoor } from '../public/js/sim/delve-doors.js';
+import { DOORS, countVotes, doorXp, nextRoom, openDoor, rollDoors, roomRules, throughDoor } from '../public/js/sim/delve-doors.js';
 import { PARTY_MODIFIERS, ENEMY_MODIFIERS, rollDelveModifiers } from '../public/js/sim/delve-modifiers.js';
 import { DELVE_GLYPHS } from '../public/js/render/delve-glyphs.js';
-import { DUNGEONS, MONSTERS, BOSSES, MONSTER_IDS, BOSS_IDS, ALL } from '../public/js/sim/bestiary.js';
-import { beatDungeon, deepestOpen, dungeonOpen, earnHat, readDelveProgress } from '../public/js/sim/delve-unlocks.js';
+import { DUNGEONS, DUNGEON_BY_ID, STRANGE_DUNGEONS, MONSTERS, BOSSES, MONSTER_IDS, BOSS_IDS, ALL } from '../public/js/sim/bestiary.js';
+import { beatDungeon, deepestOpen, dungeonBefore, dungeonOpen, earnHat, readDelveProgress } from '../public/js/sim/delve-unlocks.js';
 import { dailyDelveFor, delveScore } from '../public/js/sim/today.js';
 import { captureBattle, restoreBattle } from '../public/js/sim/battle-checkpoint.js';
 import { createDelve } from '../server/delve.js';
@@ -383,6 +383,72 @@ test('some doors change the rules of the room', () => {
   guest.finish(false, []);
   assert.equal(guest.result.reachedBoss, false);
   assert.equal(guest.result.bossLeft, null, 'and does not count as the boss');
+});
+
+test('beating a dungeon opens its strange side, but a guest win does not', () => {
+  const delve = readDelveProgress();
+  assert.equal(dungeonBefore('strange-grove').id, 'grove');
+  assert.ok(!dungeonOpen(delve, 'strange-grove'));
+  beatDungeon(delve, 'crypt');
+  assert.ok(!dungeonOpen(delve, 'strange-crypt'), 'a guest win opens nothing');
+  beatDungeon(delve, 'grove');
+  assert.ok(dungeonOpen(delve, 'strange-grove') && !dungeonOpen(delve, 'strange-crypt'));
+  assert.equal(beatDungeon(delve, 'strange-grove'), null);
+  assert.equal(delve.open, 1, 'a strange win opens no dungeon');
+  assert.deepEqual(readDelveProgress(JSON.parse(JSON.stringify(delve))).beaten, ['grove', 'crypt', 'strange-grove'], 'and it is saved');
+  for (const id of ['crypt', 'frost', 'ember', 'bog']) beatDungeon(delve, id);
+  assert.ok(STRANGE_DUNGEONS.every((D) => dungeonOpen(delve, D.id)));
+});
+
+test('a strange side bends every room of the run, the boss room too', () => {
+  const enter = (id, room, n = 2) => {
+    const d = new Dungeon({ vessels: rivals.slice(0, n), dungeon: `strange-${id}`, seed: 5 });
+    d.enterRoom(room < 0 ? d.roomCount - 1 : room, []);
+    while (d.phase !== 'fight') d.tick([]);
+    d.tick([]);
+    return d;
+  };
+  const monsters = (d) => d.world.fighters.filter((f) => f.mon), party = (d) => d.world.fighters.filter((f) => !f.mon);
+  const count = (id) => planRun(id, 5, 2).rooms.slice(0, -1).map((r) => r.waves.flat().length);
+
+  const twice = count('strange-grove'), usual = planRun('grove', 5, 2).rooms.map((r) => r.waves.flat().length);
+  assert.ok(twice.every((n, i) => n >= usual[i] * 1.5), 'far more monsters in every room');
+  for (const room of [0, 4, -1]) {
+    assert.ok(party(enter('grove', room)).every((f) => f.r === 12 && f.size === 0.6), 'a tiny party');
+    assert.ok(party(enter('crypt', room)).every((f) => f.silenceT > 0), 'no spells');
+    assert.ok(monsters(enter('frost', room)).every((f) => f.mon.size === (f.mon.boss ? DELVE.giantBoss : 1.6)), 'giants');
+    const stars = enter('ember', room);
+    for (let t = 0; t < 30 && !stars.world.strikes.some((s) => s.look === 'star'); t++) stars.tick([]);
+    assert.ok(stars.world.strikes.some((s) => s.look === 'star'), 'falling stars');
+    const glass = enter('bog', room).world;
+    assert.equal(glass.delveEnemy.damage >= 2 && glass.delveParty.damage >= 2, true, 'everyone hits harder');
+  }
+  assert.ok(planRun('strange-bog', 5, 2).rooms.slice(0, -1).flatMap((r) => r.waves.flat()).every((m) => MONSTERS[m].biome !== 'bog'), 'strangers');
+  // The door adds to it.
+  const rules = roomRules('stubborn', DUNGEON_BY_ID['strange-frost']);
+  assert.equal(rules.hp, DUNGEON_BY_ID['strange-frost'].twist.hp * DOORS.stubborn.hp);
+});
+
+test('every strange side has words, doors that fit it, and survives the network and a reload', () => {
+  for (const D of STRANGE_DUNGEONS) {
+    const usual = DUNGEON_BY_ID[D.of];
+    assert.ok(delveRewards(D.id).win > delveRewards(usual.id).win);
+    assert.ok(DELVE_GLYPHS[D.glyph] && D.rules.length === 2 && D.rules.every(([name, text]) => name && /\.$/.test(text)), D.id);
+    assert.ok(D.skip.every((id) => DOORS[id]), D.id);
+    for (let seed = 0; seed < 40; seed++) for (let room = 1; room < 9; room++) {
+      const next = nextRoom(planRun(D.id, seed, 1).rooms[Math.min(room, 7)], true, D.skip);
+      const doors = rollDoors(seed, room, next);
+      assert.ok(doors.every((id) => DOORS[id] && !D.skip.includes(openDoor(seed, room, id, next))), D.id);
+      assert.equal(doors.filter((id) => DOORS[id].risky).length, 1);
+    }
+    const d = new Dungeon({ vessels: rivals.slice(0, 2), dungeon: D.id, seed: 8 });
+    for (let t = 0; t < 700; t++) d.tick([]);
+    const view = dungeonView(JSON.parse(JSON.stringify(d.snapshot(true))), d.vessels, d.layout(), null);
+    d.world.fighters.forEach((f, k) => assert.ok(Math.abs((view.fighters[k].r || 20) - (f.r || 20)) < 0.01, `${D.id} shows everyone at their size`));
+    const again = restoreBattle('delve', structuredClone(captureBattle(d)));
+    for (let t = 0; t < 120; t++) { d.tick([]); again.tick([]); }
+    assert.deepEqual(again.snapshot(), d.snapshot(), D.id);
+  }
 });
 
 test('a snapshot rebuilds the room for a client', () => {

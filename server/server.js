@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { accountId, handleAccount, onlineAccount } from './accounts.js';
+import { accountId, handleAccount, isOwner, onlineAccount } from './accounts.js';
 import { fileProgressStore, handleProgress, openLevel40Grant, resetFileProgress } from './progress.js';
 import { defaultUsername } from './usernames.js';
 import { createAssets } from './assets.js';
@@ -14,6 +14,9 @@ import { handleUpgrade } from './ws.js';
 import { createDelve } from './delve.js';
 import { createQuest } from './quest.js';
 import { createJournal } from './journal.js';
+import { createFriends } from './friends.js';
+import { createCounts } from './counts.js';
+import { createTourney } from './tourney.js';
 import { createReplays, replayId, shownVessel, Tape } from './replays.js';
 import { openStore } from './db.js';
 import { openSupabaseStore, supabasePool } from './postgres.js';
@@ -35,12 +38,15 @@ const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://local');
     if (await handleAccount(req, res, url, accountUsername, (id) => typeof ladder[id]?.username === 'string')) return;
     if (url.pathname === '/api/account/username') return await updateUsername(req, res);
-    if (url.pathname === '/api/account/progress') return await handleProgress(req, res, progressStore, level40Grant);
+    if (url.pathname === '/api/account/progress') return await handleProgress(req, res, progressStore, level40Grant, friends.noteProgress);
+    if (url.pathname === '/api/friends' || url.pathname.startsWith('/api/friends/')) return await friends.serve(req, res, url.pathname.slice(13));
     if (url.pathname === '/health') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ ok: true, online: clients.size, matches: matches.size, waiting: waitingCounts() }));
       return;
     }
+    if (url.pathname === '/api/counts') return await counts.serve(req, res);
+    if (url.pathname === '/stats') url.pathname = '/stats.html';
     if (url.pathname.startsWith('/api/replay/')) return await replays.serve(req, res, url.pathname.slice(12));
     if (url.pathname.startsWith('/api/duel/')) return await journal.serveLink(req, res, url.pathname.slice(10));
     await serveAsset(req, res, url.pathname);
@@ -1050,7 +1056,13 @@ function leaveLastMatches(...group) {
 
 // Party dungeons (Delve) live in their own module.
 const replays = createReplays(store);
+const counts = createCounts({
+  store, ladder, isOwner,
+  // One player can hold a connection each for Quest, Fight and Delve.
+  live: () => ({ players: new Set([...clients.values()].map((c) => c.account ?? c.profile?.id ?? c.questKey).filter(Boolean)).size, fights: matches.size }),
+});
 const journal = createJournal({ ladder, hall, store, replays, send, saveLadder, writeLadder, clients, rivals, cleanVessel, profileName, hallKey, hallVessel, sendStanding });
+const tourney = createTourney({ ladder, rivals, replays, journal, send, saveLadder, writeLadder, clients, cleanVessel, hallVessel, freshBot, profileName });
 const delve = createDelve({
   send, makeCode, cleanVessel, blocked,
   onClear(c) {
@@ -1079,6 +1091,19 @@ const quest = createQuest({
   },
 });
 
+// What a player is doing right now, as their friends see it. Null when away.
+// Solo delves run in the player's own page, so those only show as online.
+function doing(account) {
+  const open = [...clients.values()].filter((c) => c.account === account && c.ws.open);
+  if (!open.length) return null;
+  if ([...matches].some((m) => !m.match.result && m.players.some((p) => p.match === m && p.account === account))) return 'fight';
+  return open.some(delve.hasRun) ? 'delve' : open.some(quest.hasRun) ? 'quest' : 'online';
+}
+const friends = createFriends({
+  ladder, createProfile, saveLadder, profileName, nameKey, rankOf, doing,
+  titleFor: journal.titleFor, questOf: (account) => ladder[questJournalId(account)],
+});
+
 function blocked(c, mode, announce = true) {
   let active;
   if (mode !== 'quest' && quest.hasRun(c)) active = 'Quest';
@@ -1097,7 +1122,7 @@ function onMessage(c, raw) {
   if (!msg || typeof msg.t !== 'string') return;
   if (msg.t[0] === 'q' && msg.t !== 'queue') { quest.onMessage(c, msg); return; }
   if (typeof msg?.t === 'string' && msg.t[0] === 'd' && delve.onMessage(c, msg)) return;
-  if (journal.onMessage(c, msg)) return;
+  if (journal.onMessage(c, msg) || tourney.onMessage(c, msg)) return;
   if (fightRequests.has(msg.t) && blocked(c, 'fight')) return;
   switch (msg.t) {
     case 'hello': {
@@ -1127,7 +1152,7 @@ function onMessage(c, raw) {
       const first = !c.greeted;
       c.greeted = true;
       // Delve and Fight each open a connection. Only the Fight one keeps the journal.
-      if (first && !msg.delve) journal.hello(c);
+      if (first && !msg.delve) { journal.hello(c); tourney.show(c); }
       broadcastOnline();
       break;
     }
@@ -1307,6 +1332,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
     server.close();
     quest.saveRuns();
     await flushLadder();
+    await counts.flush();
     await store.close();
     process.exit(0);
   });
@@ -1315,6 +1341,9 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
 // Seasons turn over at midnight UTC on the first, or when the server next wakes.
 await journal.rollSeasons();
 setInterval(() => { if (!shuttingDown) void journal.rollSeasons(); }, 5_000).unref();
+// A tournament round is due once an hour on Saturdays, or as soon as the server wakes.
+void tourney.tick();
+setInterval(() => { if (!shuttingDown) void tourney.tick(); }, 10_000).unref();
 void replays.prune();
 setInterval(() => void replays.prune(), 6 * 3600_000).unref();
 

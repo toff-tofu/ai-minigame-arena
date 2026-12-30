@@ -6,6 +6,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
+import { addTotals } from './counts.js';
 
 export const DB_NAME = 'skirry.db';
 
@@ -119,6 +120,17 @@ export function openStore(dir) {
     // Drops everything before the id `before`, then all but the newest `keep`.
     pruneExtra(kind, before, keep) {
       db.prepare('DELETE FROM extras WHERE kind = ? AND (id < ? OR id NOT IN (SELECT id FROM extras WHERE kind = ? ORDER BY id DESC LIMIT ?))').run(kind, before, kind, keep);
+    },
+    // Daily player counts. Adding, not replacing, so nothing already saved is lost.
+    addCounts(day, more) {
+      transaction(() => {
+        const id = 'counts:' + day;
+        putMeta.run(id, JSON.stringify(addTotals(JSON.parse(getMeta.get(id)?.value ?? '{}'), more)));
+      });
+    },
+    readCounts() {
+      return Object.fromEntries(db.prepare("SELECT key, value FROM meta WHERE key LIKE 'counts:%'").all()
+        .map(({ key, value }) => [key.slice(7), JSON.parse(value)]));
     },
     close() { db.close(); },
   };

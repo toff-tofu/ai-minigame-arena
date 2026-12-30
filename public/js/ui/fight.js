@@ -1,5 +1,6 @@
 // Fight: matchmaking, invite codes, house rivals, and direct play against your bot.
 
+import { played } from '../counts.js';
 import { MAX_HP, HEARTS, SPIRIT_MAX, FIGHT, FFA_MIN, FFA_MAX, USUAL_CARD, ARENA_R, ARENAS, XP, XP_MULT, MAX_LEVEL, cardTarget, unlockLevel } from '../sim/constants.js';
 import { Match, viewFromSnapshot } from '../sim/match.js';
 import { captureBattle, restoreBattle } from '../sim/battle-checkpoint.js';
@@ -1011,6 +1012,7 @@ export class FightScreen {
 
   startPractice(vessels, slot, playerAction = null) {
     this.battleId = newActivityId();
+    played('fight', playerAction ? 'self' : 'practice');
     const match = new Match({ vessels, seed: (Math.random() * 1e9) | 0, playerAction, learn: [playerAction ? 1 : 0], arena: this.myArena() });
     this.openPractice(match, combatContext(slot));
   }
@@ -1126,6 +1128,7 @@ export class FightScreen {
     this.app.checkpoint('fight');
     if (m.resumed && !location.hash) location.hash = '#fight';
     if (m.completed) return;
+    if (!m.resumed) played('fight', m.mode);
     if (this.app.active === 'fight') play('pick');
     if (m.resumed && this.app.active === 'fight') {
       toast('Back in the fight. Your vessel kept fighting while you were away.', 4000);

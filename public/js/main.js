@@ -5,6 +5,7 @@ import { initAccount, initUsernameForm } from './account.js';
 import { battleReceipt, freshVessel, learnFromCombat, loadState, MAX_VESSELS, saveState } from './store.js';
 import { loadActivity, openActivityStore, saveActivity } from './activity-checkpoint.js';
 import { initAudio, setSound } from './audio.js';
+import { alreadyBeaten, muteCounts, step, visited } from './counts.js';
 import { portrait } from './render/art.js';
 import './render/hats.js';
 import { Trainer } from './train/trainer.js';
@@ -18,12 +19,18 @@ import { TrainScreen } from './ui/train.js';
 import { FightScreen } from './ui/fight.js';
 import { DelveScreen } from './ui/delve.js';
 import { QuestScreen } from './ui/quest.js';
+import { Friends } from './ui/friends.js';
 import { bindAutoCards } from './ui/auto-cards.js';
 import { $, $$, toast, fmt, initFolios } from './ui/widgets.js';
 
 const { session: account, progress } = await initAccount();
 const state = loadState(progress.save);
 document.body.classList.remove('booting');
+if (account?.owner) { muteCounts(); $('#stats-link').hidden = false; }
+visited();
+step('game');
+if (account) step('signin');
+alreadyBeaten(state.progress.delve.beaten);
 function applyLevel40() {
   const minimum = levelXp(40);
   if (state.progress.xp >= minimum) return false;
@@ -192,6 +199,7 @@ if (account) {
   screens.fight = new FightScreen(app);
   screens.delve = new DelveScreen(app);
   bindAutoCards(app, screens.fight, screens.delve);
+  app.friends = new Friends(app);
   progress.connect(() => app.save(), () => app.active === 'draft' && !app.trainer.running && !screens.quest.combatActive && !screens.delve.run && !screens.fight.match, () => {
     if (!applyLevel40()) return;
     app.refreshChip();

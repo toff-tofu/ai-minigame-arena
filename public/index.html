@@ -37,6 +37,10 @@
       <span class="chip-portrait" id="chip-portrait"></span>
       <span class="chip-text"><strong id="chip-name">Vessel</strong><span id="chip-mind">A fresh mind</span></span>
       <span class="chip-level" id="chip-level" title="Your level"><b id="chip-lv">1</b><i><em id="chip-xp"></em></i></span>
+      <button class="icon-btn friends-open" id="friends-open" type="button" title="Friends" aria-label="Friends" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 19.5c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6" fill="currentColor"/><path d="M15.5 5a3.3 3.3 0 0 1 0 6.3M18 14.2c2.2.9 3.5 2.8 3.5 5.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <b id="friends-badge" hidden></b>
+      </button>
       <button class="icon-btn" id="sound-toggle" type="button" aria-pressed="true" title="Sound on">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h4l5 4V6L8 10H4z" fill="currentColor"/><path class="wave" d="M16 8.5c1.2 1 1.8 2.2 1.8 3.5s-.6 2.5-1.8 3.5M18.5 6c2 1.7 3 3.7 3 6s-1 4.3-3 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       </button>
@@ -94,6 +98,27 @@
     <p id="away-summary"></p>
     <ol class="recent news" id="away-list"></ol>
     <form method="dialog"><button class="btn btn-primary">Continue</button></form>
+  </dialog>
+  <dialog class="save-conflict friends-dialog" id="friends-dialog" aria-labelledby="friends-title">
+    <form method="dialog" class="friends-close"><button class="btn btn-quiet">Close</button></form>
+    <h2 class="ornate" id="friends-title">Friends</h2>
+    <form id="friends-form">
+      <label class="field">
+        <span>Add a friend by username</span>
+        <input id="friends-name" maxlength="18" autocomplete="off" spellcheck="false" required>
+      </label>
+      <button class="btn btn-primary" id="friends-add" type="submit">Add</button>
+      <p class="fine">Friends can add you as <b id="friends-me"></b>. They see your progress, your rated fights from the last 7 days and when you were last on.</p>
+    </form>
+    <p class="friends-status" id="friends-status" role="status" hidden></p>
+    <div class="friends-body" id="friends-body"></div>
+  </dialog>
+  <dialog class="tourney-dialog" id="tourney-dialog" aria-labelledby="tourney-title" aria-describedby="tourney-line">
+    <h2 class="ornate" id="tourney-title">Weekend tournament</h2>
+    <p id="tourney-line"></p>
+    <div class="tourney-bracket" id="tourney-bracket" tabindex="0" role="group" aria-label="Bracket"></div>
+    <p class="fine" id="tourney-champions"></p>
+    <form method="dialog"><button class="btn btn-primary">Close</button></form>
   </dialog>
   <dialog class="replay-dialog" id="replay-dialog" aria-label="Replay">
     <div id="replay-frame"></div>
@@ -185,6 +210,7 @@
               <button class="btn btn-quiet" type="submit">Save username</button>
               <p class="fine" id="username-status" role="status" hidden></p>
             </form>
+            <a class="btn btn-quiet" id="stats-link" href="/stats" hidden>Player counts</a>
             <a class="btn btn-primary" id="google-signin" role="link" aria-disabled="true">Sign in with Google</a>
             <button class="btn btn-quiet" id="google-signout" type="button" hidden>Log out</button>
           </section>
@@ -577,6 +603,11 @@
               </details>
             </section>
             <div class="panel-head"><h3 id="dv-doors-title">Choose a dungeon</h3></div>
+            <div class="seg mode-seg dv-side" id="dv-side" role="radiogroup" aria-label="Side of the dungeons">
+              <button type="button" role="radio" data-side="usual" class="on" aria-checked="true">Dungeons</button>
+              <button type="button" role="radio" data-side="strange" aria-checked="false">Strange sides</button>
+            </div>
+            <p class="fine" id="dv-side-line" hidden>Beat a dungeon to open its strange side, where the same rules bend every room. It pays about half as much XP again.</p>
             <div class="lobby-cards" id="dv-doors" role="radiogroup" aria-label="Dungeon"></div>
             <details class="dungeon-details">
               <summary>Dungeon details</summary>

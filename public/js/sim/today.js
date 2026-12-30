@@ -126,6 +126,7 @@ const GIANT_GAP = 150;
 
 // Earned by a bot, best first. A bot wears the best one unless its owner picks another.
 export const TITLES = [
+  { id: 'tourney', name: 'Tournament champion', how: 'Win a weekend tournament', got: (b) => (b.tourneys || 0) >= 1 },
   { id: 'unbroken', name: 'the Unbroken', how: 'Win 10 rated fights in a row', got: (b) => (b.topStreak || 0) >= 10 },
   { id: 'giant', name: 'Giant-slayer', how: `Beat 5 bots rated ${GIANT_GAP} or more above it`, got: (b) => (b.giants || 0) >= 5 },
   { id: 'warden', name: 'Warden of the hall', how: 'Hold off 10 challengers while you are away', got: (b) => (b.holds || 0) >= 10 },

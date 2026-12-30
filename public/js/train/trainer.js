@@ -8,6 +8,7 @@
 // stops. The mind's strongest version is kept, and training that makes it
 // clearly weaker is set aside.
 
+import { played } from '../counts.js';
 import { planRound, planObedience, shapeScores, esUpdate, lessonFor } from '../sim/es.js';
 import { readSkills } from '../sim/episode.js';
 import { makeRng } from '../sim/rng.js';
@@ -100,6 +101,7 @@ export class Trainer {
 
   start() {
     if (this.running) return;
+    played('train');
     this.cancelTest();
     this.beginSession();
     this.workers = this.makeWorkers();

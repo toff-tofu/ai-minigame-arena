@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
+import { addTotals } from './counts.js';
 
 const GRANT = 'level-40-accounts.json';
 const EXTRAS = new URL('../supabase/migrations/20261224200000_replays_and_friend_links.sql', import.meta.url);
@@ -139,6 +140,21 @@ export async function openSupabaseStore(pool) {
         `delete from skirry.extras where kind=$1 and (id < $2 or id not in (
            select id from skirry.extras where kind=$1 order by id desc limit $3))`, [kind, before, keep],
       );
+    },
+    // Daily player counts live beside the rollout records, so they need no new
+    // table. Locking the row keeps two servers from losing each other's counts
+    // while a new version takes over.
+    async addCounts(day, more) {
+      const id = 'counts:' + day;
+      await transaction(pool, async (db) => {
+        await db.query("insert into skirry.records (kind,id,body) values ('meta',$1,'{}') on conflict (kind,id) do nothing", [id]);
+        const { rows: [row] } = await db.query("select body from skirry.records where kind='meta' and id=$1 for update", [id]);
+        await db.query("update skirry.records set body=$2,version=version+1 where kind='meta' and id=$1", [id, JSON.stringify(addTotals(JSON.parse(row.body), more))]);
+      });
+    },
+    async readCounts() {
+      const { rows } = await pool.query("select id,body from skirry.records where kind='meta' and id like 'counts:%'");
+      return Object.fromEntries(rows.map(({ id, body }) => [id.slice(7), JSON.parse(body)]));
     },
     close: () => pool.end(),
   };
